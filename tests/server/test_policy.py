@@ -540,7 +540,7 @@ UNDER = [
     ("/project/../project/x", True), ("/../project/x", True),
     ("/project/..", False), ("/project/../etc/passwd", False), ("/project/a/../../etc", False),
     ("/project2/x", False), ("/projectx", False), ("/proj", False), ("/", False), ("/etc/passwd", False),
-    ("//project//x", False),               # POSIX keeps exactly two leading slashes: not the same lexical prefix
+    ("//project//x", True),                # Linux treats a leading '//' as '/' (POSIX normpath keeps it; that let `//etc` dodge a deny)
     ("project/x", False), ("./project/x", False), ("../project/x", False), ("", False), ("~/project", False),
     ("/PROJECT/x", False),
     ("/project\x00/x", False), ("/project/x\x00", False),
@@ -593,8 +593,9 @@ class TestPathOps:
         p = pol([rule("no-out", "deny", tool="write_*", args=[arg("path", "not_under", "/project")]),
                  rule("ok", "allow", tool="write_*", args=[arg("path", "under", "/project")])])
         assert p.evaluate("s", "write_file", {"path": "/project/a.txt"}).verdict == "allow"
-        for hostile in ("/project/../etc/passwd", "/project2/x", "relative.txt", "/project\x00/x", "//project//x", None, 7,
-                        ["/project/a"]):
+        assert p.evaluate("s", "write_file", {"path": "//project//x"}).verdict == "allow"      # is /project/x on Linux
+        for hostile in ("/project/../etc/passwd", "/project2/x", "relative.txt", "/project\x00/x", None, 7,
+                        ["/project/a"], "//etc/passwd", "//project/../etc/x", "/project//../../etc/x"):
             assert p.evaluate("s", "write_file", {"path": hostile}).verdict == "deny", hostile
         assert p.evaluate("s", "write_file", {}).verdict == "deny"
 

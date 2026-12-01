@@ -204,6 +204,10 @@ class TestBuildToolUnder:
         r = build_rule("allow", "tool_under", "fs", "t", {key: "/a/b/c"})
         assert r["when"]["args"] == [{"path": key, "op": "under", "value": "/a/b"}]
 
+    def test_engine_knows_the_same_path_keys(self):
+        # policy.py duplicates PATH_KEYS (it cannot import this module: policy_writer imports policy); D33 treats them as paths
+        assert P.WRITER_PATH_KEYS == W.PATH_KEYS
+
     def test_semantics_with_policy(self):
         r = rule_for(tool="write_file", path="/project/a/b.txt", verdict="allow")
         pol = P.Policy({"version": 1, "default": "deny", "rules": [r]})

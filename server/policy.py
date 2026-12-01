@@ -102,6 +102,8 @@ class ArgCond:
     path: tuple
     op: str
     value: Any
+    two_forms: bool = False       # path-valued name, equals/in/glob (+ negations): judged on the written AND the normal form (D33)
+    norm: Any = None              # ... the rule value the normal form is compared to (glob: the patterns as written)
 
 
 @dataclass(frozen=True)
@@ -160,8 +162,43 @@ def _pattern_list(v, where: str, errs: list) -> tuple | None:
     return tuple(out) if ok else None
 
 
+_LEADING_SLASHES = re.compile(r"^/{2,}")
+_PATH_CMP_OPS = frozenset({"equals", "not_equals", "in", "not_in", "glob", "not_glob"})
+
+
+def normalize_path(s: str) -> str:
+    """Lexical normal form of a POSIX path: '.' and '..' segments resolved, runs of '/' collapsed, and a leading '//' read as '/'
+    (posixpath.normpath keeps exactly two leading slashes; Linux treats them as one). '' stays ''. Symlinks are not resolved (D31)."""
+    if not s:
+        return s
+    return _LEADING_SLASHES.sub("/", posixpath.normpath(s))
+
+
+# names whose value is a filesystem path (D33). Narrower than is_path_like: url / uri / name / profile hold other things.
+WRITER_PATH_KEYS = ("path", "file", "filename", "dir", "directory", "target")   # = policy_writer.PATH_KEYS (a test keeps them equal)
+_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "filenames", "pathname", "folder", "folderpath",
+                          "cwd", "workdir", "files", "dirs", "directories", "src", "dest", "dirpath", "basepath", "rootpath", "subpath",
+                          "relpath", "abspath"})
+# suffixes after a separator only: a bare "...path" suffix would also catch xpath / jsonpath / classpath, which hold no file path
+_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_file", "_files")
+_CAMEL = re.compile(r"(?<=[a-z0-9])([A-Z])|(?<=[A-Z])([A-Z][a-z])")   # targetPath -> target_path, URLPath -> url_path
+
+
+def is_path_valued(segs: tuple) -> bool:
+    """The last segment of an argument path that is not a list index holds a filesystem path (`paths.0` -> paths, `opts.target_dir`)."""
+    for k in reversed(segs):
+        if not (k.isascii() and k.isdigit()):
+            k = _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower()
+            return k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
+    return False
+
+
+def _in_normal_form(p: str) -> bool:
+    return normalize_path(p) == p
+
+
 def _norm_value_path(p: str) -> str:
-    return posixpath.normpath(p)
+    return normalize_path(p)
 
 
 def _check_arg(a, where: str, errs: list) -> ArgCond | None:
@@ -249,7 +286,15 @@ def _check_arg(a, where: str, errs: list) -> ArgCond | None:
             out = val
     if len(errs) > n0 or not segs:
         return None
-    return ArgCond(segs, op, out)
+    norm, two = None, op in _PATH_CMP_OPS and is_path_valued(segs)
+    if two:       # D33: the normal form of the value is compared to these
+        if op in ("equals", "not_equals"):
+            norm = normalize_path(out) if isinstance(out, str) else out
+        elif op in ("in", "not_in"):
+            norm = tuple(normalize_path(x) if isinstance(x, str) else x for x in out)
+        else:
+            norm = out                                    # glob patterns as written
+    return ArgCond(segs, op, out, two, norm)
 
 
 def _show(v) -> str:
@@ -564,7 +609,7 @@ def _same(a, b) -> bool:
 def _under(v, prefix: str):
     if not isinstance(v, str) or "\x00" in v or not v.startswith("/"):
         return None                                       # not a string / NUL / relative: cannot say
-    n = posixpath.normpath(v)
+    n = normalize_path(v)
     if prefix == "/":
         return n.startswith("/")
     return n == prefix or n.startswith(prefix + "/")
@@ -640,7 +685,7 @@ def _positive(op: str, val, v):
     return None
 
 
-def _arg_holds(c: ArgCond, args: Any) -> bool:
+def _arg_holds(c: ArgCond, args: Any, verdict: str) -> bool:
     v = _lookup(args, c.path)
     if c.op == "exists":
         return v is not _MISSING
@@ -649,6 +694,18 @@ def _arg_holds(c: ArgCond, args: Any) -> bool:
     neg = c.op in _NEG_OF
     if v is _MISSING:
         return neg                                        # unknown: false for positive ops, true for negative ones
+    if c.two_forms and isinstance(v, str):          # no URL exemption: `x://../.env` is the relative path .env on Linux (D33)
+        # D33: a path-valued name is judged on the value as written AND its normal form. allow: the condition must hold for both
+        # (an odd spelling can only ask); deny / ask: it holds if it holds for either (no spelling dodges it).
+        allow = verdict == "allow"
+        if "\x00" in v:
+            if allow:
+                return False                              # cannot be evaluated: never satisfies an allow, positive or negative
+        else:
+            pos = _NEG_OF.get(c.op, c.op)
+            r1, r2 = _positive(pos, c.value, v), _positive(pos, c.norm, normalize_path(v))
+            h1, h2 = ((not r1), (not r2)) if neg else (r1, r2)
+            return (h1 and h2) if allow else (h1 or h2)
     r = _positive(_NEG_OF.get(c.op, c.op), c.value, v)
     if r is None:
         return neg
@@ -760,7 +817,7 @@ def _rule_matches(rule: Rule, ctx: _Ctx) -> bool:
     if rule.arg_keys is not None and not _keys_within(ctx.args, rule.arg_keys, rule.verdict):
         return False
     for c in rule.args:
-        if not _arg_holds(c, ctx.args):
+        if not _arg_holds(c, ctx.args, rule.verdict):
             return False
     if rule.destination is not None and rule.destination != "any":
         if not _dest_holds(rule.destination, ctx.resolution()):
@@ -836,6 +893,17 @@ class Policy:
                         warns.append(f"rule {r.id}: \"confine\": {{}} says no argument is a path, but {', '.join(like)} looks like one: the "
                                      f"proxy would run the call UNCONFINED. Give each a \"confine\" entry (\"read\" or \"list\"), or keep {{}} "
                                      f"only if it is not a path")
+        for r in self.rules:
+            if r.verdict != "allow":
+                continue
+            # a glob pattern that is not in normal form matches no normal-form value, so an allow (which needs both forms) is dead.
+            # Not for equals/in: their rule value is normalised too, so an odd exact spelling still matches itself.
+            dead = sorted({".".join(c.path) for c in r.args if c.two_forms and c.op == "glob"
+                           and any(isinstance(x, str) and not _in_normal_form(x)
+                                   for x in (c.value if isinstance(c.value, tuple) else (c.value,)))})
+            if dead:
+                warns.append(f"rule {r.id}: allow glob pattern(s) on {', '.join(dead)} not in normal form ('//', '.' or '..' segments, "
+                             f"a trailing '/'): an allow needs the written AND the normal form of a path to match, so it can never match (D33)")
         for r in self.rules:
             if r.arg_keys is None:
                 continue
