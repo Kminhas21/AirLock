@@ -32,7 +32,7 @@ Out of the box the hub holds EVERY call. For a usable start set `SENTINEL_POLICY
 
 ```bash
 git clone https://github.com/Kminhas21/AirLock.git && cd AirLock
-git checkout fix/verified-gate-and-bug-fixes          # the branch of PR #1, which holds all of this work (check whether it has been merged yet)
+git checkout alpha                                     # the integration branch (main may lag behind it)
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt                    # backend + seismograph (torch via sentence-transformers) + proxy + test deps
 cd frontend && npm ci && cd ..
@@ -117,7 +117,7 @@ Needs `OPENROUTER_API_KEY` (or `OLLAMA_BASE_URL=http://localhost:11434/v1` for a
 9. Behind a load balancer start uvicorn with `--proxy-headers --forwarded-allow-ips='*'` (trusting only your ALB's subnet if you can) so the sign-in throttle sees the real client address, not the ALB's. I have not tested this combination; check it with a deliberately failing login.
 10. Keep the identity file, `SENTINEL_LOG_KEY` and webhook secrets in Secrets Manager/SSM and write them to a 0600 file or environment at start. The identity file holds only token digests, but treat it as sensitive.
 
-**Recipe A, one EC2 instance (simplest; recommended first)**
+**Recipe A, one EC2 instance (simplest; recommended first).** Step by step, with a setup script: `docs/DEPLOY_AWS.md`.
 1. t3.large (MiniLM runs on CPU; 8 GB RAM is comfortable), Ubuntu 24.04, 30 GB gp3 root + a separate 10 GB gp3 volume mounted at `/var/lib/sentinel`. Security group: 443 from where you need it, 22 from your IP only.
 2. Install Python 3.13 (deadsnakes/pyenv/uv; 3.12 is untested), clone the repo at a **tag or commit you tested**, `pip install -r server/requirements.txt -r seismograph/requirements.txt` into a venv, run once with network to cache MiniLM, then set `HF_HUB_OFFLINE=1`.
 3. Create the identity file with `identity_cli` (first admin, an agent per CI runner/laptop); put it in `/var/lib/sentinel/identity.json` (0600, owned by a dedicated `sentinel` user).

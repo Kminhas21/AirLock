@@ -50,4 +50,4 @@ Sandbox environment variables for `scripts/docker_test.sh`: `SENTINEL_DOCKER_TES
 * The default `EMBEDDINGS=1` + CPU-torch path was not run end to end in the development sandbox (the CPU wheel index was
   unreachable and the CUDA stack did not fit the disk); the `EMBEDDINGS=0` build is what the container tests ran against.
 * The Landlock/netns sandbox (`docs/boundary.md`) has not been exercised inside a container (it needs the right seccomp/caps).
-* No TLS in the image (put an ALB/Caddy in front), no Terraform/CDK yet; see `docs/RUNNING.md` for the AWS recipes.
+* No TLS in the image (put an ALB/Caddy in front), no Terraform/CDK yet; see `docs/RUNNING.md` for the AWS recipes and `docs/DEPLOY_AWS.md` (+ `deploy/aws/setup_ec2.sh`) for the one-machine EC2/Lightsail + Caddy setup.
