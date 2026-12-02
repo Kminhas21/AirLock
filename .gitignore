@@ -19,3 +19,7 @@ CLAUDE_BRAVO.md
 !.env.example
 # The CI workflow must be tracked although `.*` ignores dotfiles (DECISIONS.md D30)
 !.github/
+# Screenshots and other PNG images are never committed: journey and e2e shots live in git-ignored folders
+# (frontend/journeys/.shots/, test-results/). tests/test_repo_hygiene.py fails if one is tracked anyway.
+*.png
+*.PNG
