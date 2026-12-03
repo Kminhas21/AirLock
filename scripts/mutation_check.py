@@ -514,8 +514,8 @@ MUTANTS = [
      "    if not _map_" "usable(killer_map):\n        tests =", "    if False:\n        tests =", 1),
     ("T29 the killer-map build keeps stale entries instead of re-attributing them", "scripts/mutation_check.py",
      "if _entry_ok(m, old[" '"mutants"].get(m[0]))', "if m[0] in old[" '"mutants"]', 1),
-    ("T30 the backend mutants run without first proving the UNMUTATED tree is green (a red clean tree makes every mutant look killed)", "scripts/mutation_check.py",
-     "    if todo:\n        require_clean_" "backend_tree()\n", "", 1),
+    ("T30 the backend mutants run (or are reported from the log) without first proving the UNMUTATED tree is green (a red clean tree makes every mutant look killed)", "scripts/mutation_check.py",
+     "    if mutants:\n        require_clean_" "backend_tree()\n", "", 1),
     ("T31 the killer-map build attributes witnesses without first proving the UNMUTATED tree is green", "scripts/mutation_check.py",
      "    old = load_killer_map()\n    require_clean_" "backend_tree()\n", "    old = load_killer_map()\n", 1),
     ("T32 an attributed witness is taken from a tree nobody proved green", "scripts/mutation_check.py",
@@ -1398,6 +1398,11 @@ def _logged() -> dict:
 
 
 def run_backend(mutants: list, survivors: list, stale: list) -> None:
+    # Before ANY verdict is reported, the unmutated copy must pass, even when every verdict comes from the log: a logged KILLED was
+    # earned against the tests of an earlier run, and a red clean tree today would have made it meaningless (PR #9: a fully cached
+    # local run skipped this and said GREEN; CI, with no log, was red).
+    if mutants:
+        require_clean_backend_tree()
     done = _logged()
     todo = []
     for m in mutants:
@@ -1408,8 +1413,6 @@ def run_backend(mutants: list, survivors: list, stale: list) -> None:
         print(f"{d['line']}   (from the log)", flush=True)
         if d["status"] == "survived":
             survivors.append(m[0])
-    if todo:
-        require_clean_backend_tree()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, _JOBS)) as ex:
         for m, (status, line) in zip(todo, ex.map(_run_one_backend, todo)) if _JOBS <= 1 else _as_completed(ex, todo):
             if status == "stale":

@@ -1237,8 +1237,8 @@
    "runner": "pytest",
    "tier": "push"
   },
-  "T30 the backend mutants run without first proving the UNMUTATED tree is green (a red clean tree makes every mutant look killed)": {
-   "hash": "b1b57ba6ab02ba77c3071cff22426198e529fcbf4879ddd45e352ddd8c61bd3a",
+  "T30 the backend mutants run (or are reported from the log) without first proving the UNMUTATED tree is green (a red clean tree makes every mutant look killed)": {
+   "hash": "83fdb9b8c480e9201eb5ee4423df0a7124c3401d0081af9b396c1ac96cc6a6b9",
    "killers": [
     "tests/test_mutation_check.py"
    ],
@@ -2723,6 +2723,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "195fa8843cca4e9520f1a1702c609d7f9263e6d1102bac86517a96a40dbf9b2e",
+ "mutants_hash": "fdaa1d54ebf315a91d063ebfd605bf3e088b36b6f77b92550bc419e033ab5865",
  "schema": 1
 }
