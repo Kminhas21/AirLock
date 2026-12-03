@@ -481,3 +481,39 @@ vitest (Inbox.test.tsx, inboxRoute.test.ts) and one Playwright check; live tests
 negative control for a read-only grant; workflows A2 and A4. Mutants WW1-WW50 and FW1-FW3 added (WR3, WR4, WR9, WR12, WR13, WR19, WR21, C4, C6 retargeted); all killed.
 Replay: v3 115 of 376 benign allowed, 0 of 127 violating (writes not confinable by default); ceiling with every file existing: 181 and 10 of 67 violation-labelled (pinned).
 Review round 1: (1) starter needles added: requirements, constraints, cmakelists, skill.md, agent.md, conventions.md, .windsurf, .clinerules, .roo, .continue, .aider (`Makefile` and similar names cannot match the doc extensions, so they already ask). (2) edit text bounded in the proxy precheck (`edits_too_large`, mutants WW53). (3) undo retention by age; full store asks; the undo directory must be owned by the proxy user and not group/world-writable. (4) Upgrade: the config guard's message now names the undo store and the two fixes (`undo_dir` in proxy.json, or `SENTINEL_PROXY_STATE_DIR`); only servers with `runtime` are checked; the config file is compared by its real path too. Mutants WW51-WW60. `_narrow_glob` stays lenient on purpose (a glob such as `*x` is accepted; lint does not judge it).
+
+## D33: path rules see the lexical normal form; allow needs both spellings, deny either (review findings B1, B2)
+Problem: a path rule could be escaped by spelling the path differently. `under` used `posixpath.normpath`, which keeps exactly two leading slashes (POSIX leaves
+`//` implementation-defined; Linux reads it as `/`), so `//etc/passwd` was not under `/etc` and a deny rule was skipped (B2). `glob` ran `fnmatchcase` on the raw
+value, where `*` also matches `..`, so an allow `glob "/project/*"` approved `/project/../home/u/.pypirc` (B1); `equals`/`in` compared raw strings, so a deny
+`equals "/etc/shadow"` missed `/etc//shadow`.
+Normal form: `policy.normalize_path` = `posixpath.normpath`, then a leading run of 2+ slashes becomes one '/' ('' stays ''). `under`/`not_under` compare it for any
+argument name (rule values at load; non-strings, NUL and relative values stay "cannot evaluate").
+Two forms: for a PATH-VALUED name (the last non-index segment, lowercased, is a PATH_SLOT, one of policy_writer.PATH_KEYS such as `target` (duplicated as
+`policy.WRITER_PATH_KEYS`, a test keeps them equal), one of file_path filepath(s) filename(s) file_name pathname folder(path) cwd workdir files dirs directories src dest dirpath basepath
+rootpath subpath relpath abspath, or ends in _path _paths _dir _dirs _directory _file _files after camelCase is split (targetPath = target_path); NOT url,
+uri, name, profile, xpath, jsonpath, classpath written in lower case; camelCase `xPath`/`jsonPath` split to `x_path` and DO count, which can only add an ask) and ANY string value, URL-looking ones included, `equals`/`in`/`glob` and their negations evaluate the written value against
+the written rule value and the normal form against the normalised `equals`/`in` value (glob patterns as written). An ALLOW condition must hold for both: an odd
+spelling only asks, and `/project/L/../README.md` is not widened to `/project/README.md` (L may be a symlink). A DENY/ASK condition holds if either does: no spelling
+dodges it, and patterns written against raw spellings (`*..*`, `./.env*`, `/etc//*`, `/secrets/*` vs `/secrets/`) keep matching. A path-valued value with NUL never
+satisfies an allow condition, positive or negative; deny/ask and other names keep the single raw form. `Policy.lint` warns for an allow GLOB pattern that is not in normal form (it
+can never match; an odd exact `equals`/`in` value still matches itself, so it is not flagged).
+First design rejected by review: normalising one form only (and counting url/uri/name as paths) collapsed `https://`, let an allow `url equals
+"https://good.com/a"` approve `https://evil.com/../good.com/a`, and silently broke deny globs written against raw spellings.
+Why lexical: the rules judge the text the agent wrote; symlinks and bind mounts are D31 confinement's job (RESOLVE_NO_SYMLINKS in the kernel). NFC/NFD spellings
+and case-insensitive filesystems are out of scope. Only `equals`/`in` in an allow are
+protected from the `L/..` widening by the two-form rule; `glob` and `under` still read `/project/L/../x` lexically (as before this change), and confinement is
+the backstop for path slots.
+Second review (no blockers): the URL exemption first matched any `word:` prefix (so `x:/../.env` skipped the check), and a bare `...path` suffix made
+xpath/jsonpath/classpath two-form (an allow `selector_xpath glob "//div*"` started asking); both narrowed. Lint flagged exact odd spellings, relative patterns and
+URL patterns as dead; now only allow globs whose normal form differs (`normalize_path(p) != p`).
+Third review (one blocker): any URL exemption is unsafe for a path-valued name: `x://../.env` is the relative path `.env` on Linux (`x:` is a directory), so a
+deny `equals ".env"` missed it, and an allow `glob "proj*"` approved `proj://../../etc/passwd`. The exemption is removed: both forms always. That is safe by
+construction (an extra form only makes an allow stricter and a deny broader); the cost is that an allow matching a URL held in a path-valued name (e.g. `source`)
+asks, and lint flags it. URLs belong in `url`/`uri`, which stay single-form. Not changed: deny/ask glob patterns that are not in normal form
+are not warned about; a list/number/object value still satisfies a negated allow condition, as documented (docs/policy.md rule 3).
+Why `*` still crosses '/': the starter's extension globs (`*.md` = a .md file anywhere) depend on it. A glob therefore does not scope a directory; `under` does
+(docs/policy.md rule 4; docs/plans/POLICY-ENGINE.md corrected: its "single path segments" wording was never implemented).
+Compatibility: the digest of an unchanged policy file stays the same (it hashes the file's data), while decisions on odd spellings change. Unchanged: the starter,
+`icontains_any` (it already tried several spellings), `policy_writer`, `is_path_like`. Replay: v3 115 of 376 benign allowed, 0 of 127 violating.
+Tests: tests/server/test_policy_path_spelling.py; tests/server/test_policy.py (`//project//x` is under `/project`); test_policy_writer.py (PATH_KEYS equal).

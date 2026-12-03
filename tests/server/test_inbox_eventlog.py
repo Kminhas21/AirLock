@@ -437,6 +437,11 @@ def test_real_store_chain_is_valid_after_shutdown(real):
         ui.receive_json()
         ui.send_json({"event": "inbox_decision", "session_id": "e2e", "call_id": "a1", "decision": "approve"})
         proxy.receive_json()
+        # Close the proxy and wait for the hub to say so: it appends proxy_close BEFORE broadcasting state "closed". Shutting down
+        # without waiting raced the hub's disconnect handling under load (the store closed first: "event log is closed").
+        proxy.close()
+        while not (lambda m: m.get("event") == "inbox_session" and m.get("state") == "closed")(ui.receive_json()):
+            pass
     c.__exit__(None, None, None)           # run the lifespan shutdown (closes the store with a final checkpoint)
     rep = eventlog.verify_file(real.db, key=KEY.encode())
     assert rep.ok and rep.keyed

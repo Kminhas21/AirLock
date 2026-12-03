@@ -88,7 +88,20 @@ Check it: `python -m policy_cli lint policy.json` (no write-scope warning left) 
 3. Anything uncertain fails closed: a broken policy file => every call is held; a rule that errors => `ask` (unless a deny matched); a missing/odd argument is false for positive
    operators and true for negative ones (`not_under` on a missing path matches); a tool name with control or bidi characters never matches an `allow` but does match `deny`/`ask` rules.
 4. Paths: `under` compares whole segments after lexical normalisation (`/project2` is not under `/project`; `..` escapes are outside). The rules judge
-   the TEXT the agent wrote; they never see symlinks, and nothing predicts what the server will open (rule 5).
+   the TEXT the agent wrote; they never see symlinks, and nothing predicts what the server will open (rule 5). Normalisation (`policy.normalize_path`):
+   '.' and '..' resolved, runs of '/' collapsed, a leading '//' read as '/' (`//etc/passwd`, `/etc//passwd`, `/tmp/../etc/passwd` all are
+   `/etc/passwd`). `under` always compares the normal form. For an argument whose NAME holds a filesystem path (`path`, `paths.0`, `source`,
+   `target`, `file_path`, `folder`, `cwd`, `opts.target_dir`, ...; not `url`, `uri`, `name`, `xpath`) and any string value (also a
+   URL-looking one: `x://../.env` is the relative path `.env` on Linux; keep URLs in `url`/`uri`, which are compared as written),
+   `equals`, `in`, `glob` and their negations look at TWO forms: the value as written (against the rule value as written) and its normal
+   form (against the normalised `equals`/`in` value; glob patterns as written). An `allow` condition must hold for BOTH, so an odd spelling
+   only ever asks; a `deny`/`ask` condition holds if EITHER does, so no spelling dodges it and patterns written against raw spellings
+   (`*..*`, `/etc//*`) keep working. A value with a NUL byte never satisfies an `allow` condition. Other arguments are compared as written.
+   An `allow` glob pattern that is not in normal form (`//`, `.` or `..` segments, a trailing `/`) can never match; `lint` warns.
+   Only `equals`/`in` in an `allow` are protected from `/project/L/../x` (L may be a symlink); `glob` and `under` read `..` lexically,
+   and kernel confinement (D31) is the backstop for path arguments.
+   `*` in a glob also matches '/' (`*.md` is "a .md file anywhere", and `/project/*` matches `/project/a/b`), so a glob does not scope
+   a directory: use `under` for that (DECISIONS D33).
 5. Kernel confinement (MCP proxy, DECISIONS D31). A path allow is enforced, not predicted: the hub allows a call with a non-empty `confine` only when the
    proxy says the call is `confinable`, and the proxy then runs it in a one-shot worker (also for a `session` server, whose own process keeps serving
    human-approved calls) whose Landlock rules grant only the system set, the server's `sandbox.runtime`, its private HOME and, per confined value, the

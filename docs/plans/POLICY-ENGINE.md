@@ -8,7 +8,9 @@ Goal: declarative `allow` / `deny` / `ask` rules so humans only see the ambiguou
 - First consumer: the **MCP proxy hub** (`server/inbox_hub.py`). When a policy is configured the hub decides; the proxy's static `auto_approve` flag is
   ignored (one source of truth; the proxy is not trusted to grant allows). Without a policy the legacy `auto_approve` behaviour is unchanged.
   Built-in agent loop integration and drift-state inputs are a follow-up ticket (documented, not built).
-- No regex in rules (ReDoS); glob (fnmatch on single path segments) and prefix operators only.
+- No regex in rules (ReDoS); glob (fnmatchcase on the whole value, `*` also matching '/'; a path-valued argument is judged on its
+  written and its normalised form, DECISIONS D33) and prefix operators only. (The plan's "single path segments" wording was never
+  implemented: the starter's extension globs such as `*.md` rely on `*` crossing '/'. Use `under` to scope a directory.)
 
 ## Policy file
 ```json
