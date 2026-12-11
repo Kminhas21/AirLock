@@ -259,7 +259,10 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   suite runs once on the UNMUTATED copy (`-n 4`, about 7 min); red = the run REFUSES with the failing tests named. Tests that read the committed
   map skip inside a mutation run (`MUTATION_CHECK_RUN=1`) so a stale map can never make a survivor look killed.
   `--jobs N` (env `GATE_MUTATION_JOBS`) runs N mutants at a time, each serial in its own copy; `--log FILE` (env `GATE_MUTATION_LOG`) appends each
-  verdict and a rerun skips what is recorded.
+  verdict and a rerun skips what is recorded. The clean-tree run happens even when EVERY selected verdict comes from the log: a logged KILLED
+  was earned against an earlier run's tests and vouches for nothing if today's clean copy is red (PR #9: a fully cached local gate skipped it
+  and said GREEN; CI, with no log, was red). A logged verdict is still keyed only by the mutant's definition, not by its killing tests, so
+  a shared log can repeat a KILLED that today's tests would no longer earn: for a gate whose result you rely on, use a fresh `--log`.
 * **Keeping the map current.** `python scripts/mutation_check.py --check-killer-map` is a push-tier stage (and `tests/test_mutation_check.py`
   runs the same check): it is RED when a mutant has no entry, its definition hash differs, an entry names a mutant that is gone, a killer file
   no longer exists, or the map's `mutants_hash` does not match. The fix is `python scripts/mutation_check.py --build-killer-map`, which

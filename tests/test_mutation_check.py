@@ -1,5 +1,6 @@
 """scripts/mutation_check.py --changed-since REF (GATE_TIER=pr, DECISIONS.md D30): only the mutants whose target file changed since REF
 (committed on this branch, staged, unstaged or untracked) run; nothing changed = a quick pass that says so; a bad ref is an error."""
+import contextlib
 import importlib.util
 import os
 import re
@@ -603,6 +604,45 @@ def test_the_clean_tree_guard_refuses_a_red_tree_before_any_mutant_runs(monkeypa
     with pytest.raises(SystemExit):
         mc.build_killer_map(True, 1)
     mc._CLEAN.clear()
+
+
+def test_a_red_clean_tree_is_refused_even_when_every_verdict_comes_from_the_log(monkeypatch, tmp_path):
+    """A log written against OLDER tests must not vouch for the current tree: a fully cached run still proves the clean copy is green first.
+    (PR #9: every selected mutant came from a shared log, the clean-tree run was skipped, the local gate said GREEN; CI, with no log, was red.)"""
+    log = tmp_path / "v.jsonl"
+    ms = [_m("K"), _m("S")]
+    monkeypatch.setattr(mc, "_JOBS", 1); monkeypatch.setattr(mc, "_LOG", log)
+    monkeypatch.setattr(mc, "_run_one_backend", lambda m: {"K": ("killed", "KILLED  K"), "S": ("survived", "SURVIVED  S")}[m[0]])
+    mc.run_backend(ms, [], [])                                     # first run (green tree): both verdicts are logged
+    assert len(log.read_text().splitlines()) == 2
+    mc._CLEAN.clear()
+    monkeypatch.setattr(mc, "run_clean_suite", lambda tree: (1, "FAILED tests/test_repo_hygiene.py::t - assert 128 == 0"))
+    monkeypatch.setattr(mc, "backend_tree", lambda: contextlib.nullcontext(tmp_path))
+    monkeypatch.setattr(mc, "_run_one_backend", lambda m: pytest.fail("everything is logged: nothing should be re-run"))
+    surv = []
+    with pytest.raises(SystemExit) as e:
+        mc.run_backend(ms, surv, [])
+    assert "UNMUTATED" in str(e.value) and "test_repo_hygiene" in str(e.value)
+    assert surv == []                                              # no logged verdict was reported before the refusal
+
+
+def test_a_fully_logged_run_on_a_green_tree_still_runs_the_clean_check_once(monkeypatch, tmp_path):
+    monkeypatch.setattr(mc, "_JOBS", 1); monkeypatch.setattr(mc, "_LOG", tmp_path / "v.jsonl")
+    monkeypatch.setattr(mc, "_run_one_backend", lambda m: ("killed", "KILLED  " + m[0]))
+    mc.run_backend([_m("K")], [], [])
+    mc._CLEAN.clear()
+    calls = []
+    monkeypatch.setattr(mc, "run_clean_suite", lambda tree: calls.append(1) or (0, ""))
+    monkeypatch.setattr(mc, "backend_tree", lambda: contextlib.nullcontext(tmp_path))
+    surv = []
+    mc.run_backend([_m("K")], surv, [])
+    assert calls == [1] and surv == []
+
+
+def test_no_selected_backend_mutant_still_costs_no_clean_check(monkeypatch):
+    mc._CLEAN.clear()
+    monkeypatch.setattr(mc, "run_clean_suite", lambda tree: pytest.fail("no mutant: no clean-tree run"))
+    mc.run_backend([], [], [])
 
 
 def test_the_clean_tree_guard_runs_once_per_run_and_lets_a_green_tree_through(monkeypatch):
