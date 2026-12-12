@@ -86,7 +86,7 @@ MUTANTS = [
     ("Z4 hub: runs unlogged when the log is unusable", "server/inbox_hub.py", "        if self.log_unusable:\n            return await reject(\"log_unavailable\")", "        if False:\n            return await reject(\"log_unavailable\")", 1),
     ("Z5 hub: alert messages are logged unscrubbed", "server/inbox_hub.py", '"message": eventlog.scrub(a.get("message"), secrets)', '"message": a.get("message")', 1),
     ("Z6 hub: tool output is stored by default", "server/inbox_hub.py", 'if os.environ.get("SENTINEL_LOG_RESULTS") == "1":', "if True:", 1),
-    ("Z7 a UI is registered for broadcasts before its snapshot is sent", "server/inbox_hub.py", "        async with ui._lock:\n            self._uis.append(ui)\n            recent: list = []", "        self._uis.append(ui)\n        async with asyncio.Lock():\n            recent: list = []", 1),
+    ("Z7 a UI is registered for broadcasts before its snapshot is sent", "server/inbox_hub.py", "        async with ui._lock:\n            self._uis.append(ui)\n            if self.identity_mode and principal is not None:", "        self._uis.append(ui)\n        async with asyncio.Lock():\n            if self.identity_mode and principal is not None:", 1),
     # operator UI (DECISIONS.md D20)
     ("O1 hub: a standing rule is written without the explicit confirm", "server/inbox_hub.py", '            if frame.get("confirm") is not True:', "            if False:", 1),
     # O2 was EQUIVALENT as first written (it removed one of three guards: the decision path at note = p.note if ..., this record guard, and the
@@ -123,7 +123,7 @@ MUTANTS = [
     ("H8 replay ignores the logged denials (denied-effect alerts never fire)", "server/eventlog_cli.py", '            mon.register_decision(c["tool"], c["args"], c["decision"])', '            pass', 1),
     ("H9 verify --previous does not compare the archive head with log_continues", "server/eventlog_cli.py", 'if (p.get("head_seq"), p.get("head_hash")) != (seq, h):', 'if False:', 1),
     ("H10 a failed hello_ack abandons the connection (a call queued in the same instant is never read nor logged)", "server/inbox_hub.py", '            return session\n        # a UI that is already open learns', '            await self.proxy_closed(session)\n            return None\n        # a UI that is already open learns', 1),
-    ("H11 hub: a call on a peer already known to be dead is held or auto-approved instead of denied", "server/inbox_hub.py", "if session.closed or session.conn.dead:", "if session.closed:", 1),
+    ("H11 hub: a call on a peer already known to be dead is held or auto-approved instead of denied", "server/inbox_hub.py", "if session.closed or session.revoked or session.conn.dead:", "if session.closed or session.revoked:", 1),
     ("H12 denied_effect_match downgrade not applied (a note-named retry stays critical)", "server/inbox_hub.py", 'if b.get("severity") == "critical":', "if False:", 1),
     ("H13 same-directory safety rail removed (a basename in the note blesses any directory)", "server/alert_note.py", 'dir_new == _split(old[path].lower())[0] and ', '', 1),
     ("H19 decoy: a NEW key at which the denied call had nothing is allowed to earn the label", "server/alert_note.py", 'or path not in old or old[path] == v:', 'or old.get(path) == v:', 1),

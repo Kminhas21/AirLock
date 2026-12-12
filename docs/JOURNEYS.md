@@ -10,6 +10,10 @@ the real backend serving the BUILT UI from one origin, a real stdio proxy and a 
 Every journey writes numbered, named screenshots to `frontend/journeys/.shots/<journey>/` (git-ignored; never committed). W6 also writes
 `cli-evidence.txt` (verify OK, and a tampered copy failing at the first bad event). Gate: `RUN_JOURNEY_TESTS=1 scripts/verify.sh`.
 
+**W7b revocation** (`j7b-revocation.spec.ts`): identity changes reach a RUNNING hub (DECISIONS D34). With an operator signed in and a call held,
+`identity_cli revoke` signs the operator out within seconds (no restart) and the old token is refused on a fresh sign-in; an operator added with
+`identity_cli add-operator` signs in at once and decides the held call; the history names the new operator.
+
 **W10 live drift** (`j10-live-drift.spec.ts`) answers "is the monitor live, real and novel?": the stack runs the REAL MiniLM (a journey fails if `/health`
 says anything else), `tests/browser/novel_llm.py` invents fresh text every run (no trace, replay file or cache can contain it), the UI sends `mode: "live"`,
 the Plotly chart equals the `drift_update` frames of THIS run, an INDEPENDENT fresh MiniLM recomputation (`journeys/tools/recompute_drift.py`) reproduces the

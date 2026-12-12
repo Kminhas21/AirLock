@@ -89,6 +89,10 @@ class Principal:
     role: str                       # viewer | approver | admin | agent
     servers: "tuple | None"
     via: str                        # token | jwt | legacy
+    # what the credential was bound to, for IdentityStore.current() (hot reload): ("token", digest) or ("jwt", sub, config fingerprint).
+    # Never compared, never in repr, never sent anywhere; holds no credential (a digest is what the file stores anyway).
+    binding: "tuple | None" = field(default=None, compare=False, repr=False)
+    exp: "float | None" = field(default=None, compare=False, repr=False)     # JWT `exp` (None for tokens)
 
 
 @dataclass(frozen=True)
@@ -546,6 +550,12 @@ class _KeySource:
             raise ValueError("no usable public RSA/EC key in the JWKS")
         return keys
 
+    def content_sig(self) -> "str | None":
+        """SHA-256 of the key file as it is now (None if unreadable or unusable)."""
+        self.get(None)
+        with self._lock:
+            return self._sig if self._keys is not None else None
+
     def get(self, kid: "str | None"):
         """-> ("ok", key, key_alg) | ("unavailable", None, None) | ("unknown_kid", None, None)."""
         with self._lock:
@@ -614,6 +624,8 @@ class IdentityStore:
         blob = json.dumps(self._data, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
         self._digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
         self._by_sub = {o.jwt_sub: o for o in ops if o.jwt_sub}
+        self._key_sig: "str | None" = None        # JWT key file content hash, cached by refresh_key_state() (hot reload, D34)
+        self._key_read = False
         self._keys = _KeySource(jwt_cfg.key_file, jwt_cfg.kind) if jwt_cfg and _jwt is not None else None
 
     # ---- construction ---------------------------------------------------------
@@ -714,14 +726,80 @@ class IdentityStore:
             if rec.digest is not None and hmac.compare_digest(rec.digest, digest):
                 hit = rec
         if hit is not None:
-            return self._principal(kind, hit, "legacy" if self._legacy else "token"), "ok"
+            return self._principal(kind, hit, "legacy" if self._legacy else "token", ("token", digest)), "ok"
         if kind == "operator" and _looks_like_jwt(credential):
             return self._check_jwt(credential)
         return None, "unauthorized"
 
     @staticmethod
-    def _principal(kind: str, rec: _Cred, via: str) -> Principal:
-        return Principal(kind, rec.id, rec.tenant, rec.role, rec.servers, via)
+    def _principal(kind: str, rec: _Cred, via: str, binding: "tuple | None" = None, exp: "float | None" = None) -> Principal:
+        return Principal(kind, rec.id, rec.tenant, rec.role, rec.servers, via, binding, exp)
+
+    def refresh_key_state(self) -> str:
+        """Re-read the JWT key file (blocking: call it in a worker thread) and cache its content hash for current(reread=False).
+        -> "ok" | "unavailable" (configured but unreadable / unusable) | "none" (no JWT)."""
+        if self._jwt_cfg is None or self._keys is None:
+            self._key_sig, self._key_read = None, True
+            return "none"
+        try:
+            self._key_sig = self._keys.content_sig()
+        except Exception as e:                                      # noqa: BLE001 - ANY failure = unusable, never the stale "ok"
+            self._key_sig = None
+            log.warning("identity: JWT key file %s could not be read (%s): treated as unusable", self._jwt_cfg.key_file, type(e).__name__)
+        self._key_read = True
+        return "ok" if self._key_sig is not None else "unavailable"
+
+    def _jwt_fingerprint(self, reread: bool = True) -> "str | None":
+        """The jwt section AND the key material it points at (content hash of the key file): replacing a compromised key changes it, so
+        already-verified JWT principals stop resolving.  reread=False uses the hash cached by refresh_key_state() (no file I/O; the hub
+        calls it on its event loop).  None when JWT auth is unavailable."""
+        c = self._jwt_cfg
+        if c is None or self._keys is None:
+            return None
+        if reread or not getattr(self, "_key_read", False):
+            self.refresh_key_state()
+        key_sig = self._key_sig
+        if key_sig is None:
+            return None
+        blob = json.dumps([c.issuer, c.audience, list(c.algorithms), c.key_file, c.kind, key_sig], separators=(",", ":"))
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+    def current(self, principal, reread: bool = True) -> tuple:
+        """Hot reload (DECISIONS D34): what the credential behind `principal` (authenticated by this or an EARLIER store) resolves to in
+        THIS store now.  -> (Principal, "ok") | (None, "revoked" | "expired" | "unavailable"); "unavailable" = the JWT key file cannot be read
+        or used right now (maybe half-written): the caller decides whether that is an outage or a revocation.  The caller compares the result with the principal it holds
+        (== compares kind, id, tenant, role, servers, via).  A token is found by its digest (revoke / rotate => "revoked"); a JWT by its
+        `sub`, under an unchanged jwt section (issuer, audience, algorithms, key file), and only until `exp` (same leeway as at sign-in).
+        No throttling (nothing is guessed here), never raises, never logs."""
+        try:
+            if not isinstance(principal, Principal) or principal.kind not in ("operator", "agent"):
+                return None, "revoked"
+            b = principal.binding
+            rec = None
+            if isinstance(b, tuple) and len(b) == 2 and b[0] == "token" and isinstance(b[1], str) and principal.via in ("token", "legacy"):
+                pool = self._ops if principal.kind == "operator" else self._agents
+                for r in pool:                                      # every candidate is compared: no early exit
+                    if r.digest is not None and hmac.compare_digest(r.digest, b[1]):
+                        rec = r
+            elif isinstance(b, tuple) and len(b) == 3 and b[0] == "jwt" and principal.via == "jwt" and principal.kind == "operator":
+                fp = self._jwt_fingerprint(reread)
+                if fp is None:
+                    return None, ("unavailable" if self._jwt_cfg is not None and self._keys is not None else "revoked")
+                if not hmac.compare_digest(fp, str(b[2])) or not _is_num(principal.exp):
+                    return None, "revoked"
+                if principal.exp <= float(self._clock()) - self._jwt_cfg.leeway_s:
+                    return None, "expired"
+                rec = self._by_sub.get(b[1]) if isinstance(b[1], str) else None
+            if rec is None or self._tenants.get(rec.tenant) is None:
+                return None, "revoked"
+            return self._principal(principal.kind, rec, principal.via, b, principal.exp), "ok"
+        except Exception:                                           # noqa: BLE001 - fail closed
+            return None, "revoked"
+
+    def adopt_throttle(self, other) -> None:
+        """Keep the brute-force throttle across a reload (a new store is built when the file's content changes)."""
+        if isinstance(other, IdentityStore) and other is not self:
+            self._throttle = other._throttle
 
     def _check_jwt(self, token: str) -> tuple:
         cfg = self._jwt_cfg
@@ -770,7 +848,7 @@ class IdentityStore:
         rec = self._by_sub.get(sub) if isinstance(sub, str) else None
         if rec is None:
             return None, "unauthorized"
-        return self._principal("operator", rec, "jwt"), "ok"
+        return self._principal("operator", rec, "jwt", ("jwt", sub, self._jwt_fingerprint()), float(exp)), "ok"
 
 
 # ---------------------------------------------------------------------------
