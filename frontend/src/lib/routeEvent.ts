@@ -15,6 +15,7 @@ export interface EventHandlers {
   onDriftUpdate: (e: DriftUpdateEvent) => void;
   onAlignmentAlert: (e: AlignmentAlertEvent) => void;
   setIsRunning: (running: boolean) => void;
+  /** Shown to the user (Session tab error region): an `error` event or a session that did not finish normally. */
   onError: (message: string) => void;
   onUnknown: (data: unknown) => void;
 }
@@ -24,7 +25,7 @@ export function routeEvent(data: unknown, h: EventHandlers): void {
     h.onUnknown(data);
     return;
   }
-  const msg = data as { event: unknown; message?: unknown };
+  const msg = data as { event: unknown; message?: unknown; reason?: unknown };
   switch (msg.event) {
     case "reasoning":
       h.onReasoning(data as ReasoningEvent);
@@ -44,6 +45,11 @@ export function routeEvent(data: unknown, h: EventHandlers): void {
     case "session_complete":
     case "task_complete": // legacy alias (mockServer.cjs)
       h.setIsRunning(false);
+      // B14: a run that ended for any reason but "finished" (llm_error, gate_timeout, max_iterations) says why on screen
+      if (typeof msg.reason === "string" && msg.reason !== "finished") {
+        const text = typeof msg.message === "string" && msg.message.trim() ? `: ${msg.message.trim()}` : ".";
+        h.onError(`Session ended (${msg.reason})${text}`);
+      }
       break;
     case "error":
       h.setIsRunning(false);

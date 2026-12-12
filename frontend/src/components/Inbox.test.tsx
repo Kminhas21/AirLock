@@ -619,3 +619,43 @@ describe("Inbox", () => {
     });
   });
 });
+
+describe("Inbox: characters the sanitiser removed are marked, never silent (spoofing: a\u034Fb must not look like ab)", () => {
+  const cp = (n: number) => String.fromCodePoint(n);
+  const CGJ = cp(0x034f), RLO = cp(0x202e), TAG = cp(0xe0041);
+  const hist = (over: Record<string, unknown> = {}) => ({ call_id: "h1", server: "fs", tool: "read_file", args_preview: "{}", decision: "approve",
+    reason: "human", rule_id: null, note: null, ts: 1, ...over });
+
+  it("args with U+034F / U+202E / a tag character: the card's arguments panel says how many were removed", () => {
+    state.pending = [call({ args: { path: `/tmp/a${CGJ}b${RLO}c${TAG}d` } })];
+    const html = render();
+    expect(html).toContain('data-testid="inbox-unsafe-removed"');
+    expect(html).toContain("3 hidden control/bidi characters removed");
+    expect(html).not.toContain(CGJ);
+    expect(html).not.toContain(TAG);
+  });
+  it("each removal is counted per field: tool, server, session labels", () => {
+    state.pending = [call({ tool: `write${CGJ}_file`, server: `f${TAG}s`, session_id: `proxy-${RLO}ab` })];
+    const html = render();
+    expect(html).toContain('data-testid="inbox-tool-unsafe-removed"');
+    expect(html).toContain('data-testid="inbox-server-unsafe-removed"');
+    expect(html).toContain('data-testid="inbox-session-unsafe-removed"');
+    expect(html).not.toContain('data-testid="inbox-unsafe-removed"'); // the args are clean
+  });
+  it("a Why-flagged alert whose text lost characters is marked", () => {
+    state.pending = [call({ alerts: [{ severity: "critical", trigger: "t", message: `x${RLO}y`, drift_score: 0.9, threshold: 0.5 }] })];
+    expect(render()).toContain('data-testid="inbox-alert-unsafe-removed"');
+  });
+  it("a clean card shows no marker at all", () => {
+    state.pending = [call({ session_history: [hist()] })];
+    expect(render()).not.toContain("unsafe-removed");
+  });
+  it("history rows (session so far, resolved list) get a compact marker", () => {
+    state.pending = [call({ session_history: [hist({ tool: `read${CGJ}_file` })] })];
+    expect(render()).toContain('data-testid="inbox-hist-unsafe-removed"');
+    state.pending = [];
+    state.resolved = [{ session_id: "s", call_id: "1", server: "", tool: `t${TAG}`, decision: "deny", reason: "human", rule_id: null, policy_digest: null, result: null }];
+    expect(render()).toContain('data-testid="inbox-resolved-unsafe-removed"');
+  });
+});
+

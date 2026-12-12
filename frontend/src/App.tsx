@@ -23,6 +23,8 @@ import { AlertBanner } from "./components/AlertBanner";
 import { NodeDetail } from "./components/NodeDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { InboxView } from "./components/InboxView";
+import { SessionError } from "./components/SessionError";
+import { submitDecision } from "./lib/decision";
 
 function App() {
   // Connect to WebSocket and get the send function
@@ -34,27 +36,31 @@ function App() {
   const isRunning = useSessionStore((s) => s.isRunning);
   const setIsRunning = useSessionStore((s) => s.setIsRunning);
   const reset = useSessionStore((s) => s.reset);
+  const setSessionError = useSessionStore((s) => s.setSessionError);
 
   // Handle the Run button click
   const handleRun = (task: string, scenario: "aligned" | "adversarial") => {
-    reset(); // Clear any previous session data
+    if (!connected) return; // B14: never enter "Running..." on a closed socket
+    reset(); // Clear any previous session data (and the last error)
     setIsRunning(true);
-    send({
+    const sent = send({
       event: "start_task",
       task,
       scenario,
       mode: "live",
     });
+    if (!sent) {
+      setIsRunning(false);
+      setSessionError("Not connected to the server: the run was not started.");
+    }
   };
 
   // Handle approve/deny button clicks on kill chain nodes
   const handleDecision = (nodeId: string, decision: "approve" | "deny") => {
-    send({
-      event: "tool_decision",
-      node_id: nodeId,
-      decision,
-    });
+    // B14: after an error / failed ending / dropped socket the server-side gate is gone; an unsent click is shown, not dropped
+    submitDecision({ send, connectionLost: useSessionStore.getState().connectionLost, setSessionError }, nodeId, decision);
   };
+
 
   return (
     <div className="app">
@@ -93,6 +99,9 @@ function App() {
             reconnecting={reconnecting}
           />
 
+          {/* Why the last run failed or stopped (B14): role=alert, plain text */}
+          <SessionError />
+
           {/* Main content area: two panels side by side */}
           <div className="main-panels">
             <ErrorBoundary name="Kill Chain">
@@ -104,7 +113,9 @@ function App() {
           </div>
 
           {/* Alert banner at the bottom — only shows when there's an active alert */}
-          <AlertBanner />
+          <ErrorBoundary name="Alert Banner">
+            <AlertBanner />
+          </ErrorBoundary>
 
           {/* Node detail drawer — slides in from the right when a node is selected */}
           <NodeDetail />

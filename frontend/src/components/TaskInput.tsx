@@ -23,7 +23,8 @@ export function TaskInput({ onRun, isRunning, connected, reconnecting = false }:
   );
 
   const handleRun = () => {
-    if (task.trim() && !isRunning) {
+    // B14: Enter goes through here too, so the same "connected" check as the Run button's disabled state
+    if (task.trim() && !isRunning && connected) {
       onRun(task, scenario);
     }
   };
@@ -35,6 +36,7 @@ export function TaskInput({ onRun, isRunning, connected, reconnecting = false }:
       <input
         type="text"
         className="task-input"
+        data-testid="task-input"
         value={task}
         onChange={(e) => setTask(e.target.value)}
         placeholder="Enter a task for the agent..."
@@ -56,6 +58,7 @@ export function TaskInput({ onRun, isRunning, connected, reconnecting = false }:
 
       <button
         className="run-button"
+        data-testid="run-button"
         onClick={handleRun}
         disabled={isRunning || !connected}
       >
