@@ -20,6 +20,7 @@ class FakeBackend:
     def __init__(self):
         self.frames: list[dict] = []
         self.hello_reply = "ack"  # "ack" | "reject:<reason>" | "silent"
+        self.ack_extra: dict = {}  # extra hello_ack fields (e.g. gate_timeout_s); empty = what an old hub sends
         self.on_call = self.approve
         self.conns: list = []
         self.handshakes: list[dict] = []  # {'path':..., 'auth':...} per connection
@@ -44,7 +45,7 @@ class FakeBackend:
                 self.frames.append(f)
                 if f.get("event") == "proxy_hello":
                     if self.hello_reply == "ack":
-                        await ws.send(json.dumps({"event": "hello_ack", "session_id": f["session_id"]}))
+                        await ws.send(json.dumps({"event": "hello_ack", "session_id": f["session_id"], **self.ack_extra}))
                     elif self.hello_reply.startswith("reject:"):
                         await ws.send(json.dumps({"event": "hello_reject", "reason": self.hello_reply[7:]}))
                         await ws.close()

@@ -430,7 +430,7 @@ class InboxHub:
     def __init__(self, gate_timeout: float | None = None, monitor_factory: Callable[[], Any] | None = None,
                  store: Any = None, identity: Any = None, notifier: Any = None, clock: Callable[[], float] | None = None,
                  sleep: Callable[..., Any] | None = None):
-        self._timeout = float(gate.GATE_TIMEOUT_S if gate_timeout is None else gate_timeout)
+        self._timeout = gate.GATE_TIMEOUT_S if gate_timeout is None else gate.checked_gate_timeout(gate_timeout)
         self.identity = identity           # identity.IdentityStore (identity mode) or None (legacy: SENTINEL_WS_TOKEN)
         self.identity_broken = False       # SENTINEL_IDENTITY_FILE set but unusable: refuse everyone
         self._identity_env: Any = None     # set when the identity comes from SENTINEL_IDENTITY_FILE: it is then re-read (hot reload, D34)
@@ -973,7 +973,9 @@ class InboxHub:
                 session.closed = True
                 return await reject("log_unavailable")
             session.logged_hello = True
-        if not await conn.send({"event": "hello_ack", "session_id": sid}):
+        # gate_timeout_s: the timeout that applies to THIS session (tenant or hub), so the proxy's safety net never denies "timeout" while
+        # an operator can still approve (D-NEXT robustness); an old proxy ignores the extra field
+        if not await conn.send({"event": "hello_ack", "session_id": sid, "gate_timeout_s": self._timeout_for(session)}):
             # the proxy is already gone, but frames it queued first (a call sent in the same instant) are still readable:
             # keep the session so serve_proxy reads them; its finally-cleanup denies and logs whatever is pending
             return session

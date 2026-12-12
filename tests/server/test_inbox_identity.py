@@ -232,7 +232,7 @@ async def test_agent_auth_and_forbidden_server():
     w = World()
     ws = FakeWS([hello("a1", servers=["fs"])], {"authorization": "Bearer " + TOK["ci"]})
     task = await run_proxy(w, ws)
-    assert ws.sent[0] == {"event": "hello_ack", "session_id": "a1"}
+    assert ws.sent[0] == {"event": "hello_ack", "session_id": "a1", "gate_timeout_s": 5.0}
     assert w.hub.sessions[("acme", "a1")].agent_id == "ci-bot" and w.hub.sessions[("acme", "a1")].tenant == "acme"
     task.cancel()
     ws2 = FakeWS([hello("a2", servers=["fs", "shell"])], {"authorization": "Bearer " + TOK["ci"]})
@@ -493,6 +493,16 @@ async def test_per_tenant_gate_timeout():
     assert (await w.pending("dave", "c1"))["deadline_s"] == 30.0              # the other tenant keeps the hub default
 
 
+async def test_hello_ack_carries_the_session_effective_gate_timeout():
+    """D-NEXT robustness: the proxy's safety net must not deny 'timeout' while the operator can still approve, so the hub tells the
+    proxy the gate timeout that applies to THIS session: the tenant's gate_timeout_s, else the hub default."""
+    w = World(store_data=data(gate=900), timeout=30.0)
+    await w.agent("ci", "a")
+    await w.agent("gbot", "g")
+    assert w.proxies["a"].events("hello_ack")[0]["gate_timeout_s"] == 900.0
+    assert w.proxies["g"].events("hello_ack")[0]["gate_timeout_s"] == 30.0
+
+
 async def test_per_tenant_policy_file(tmp_path):
     f = tmp_path / "acme.json"
     f.write_text(json.dumps({"version": 1, "default": "deny", "rules": []}))
@@ -667,7 +677,7 @@ def test_app_full_flow_with_tenants_and_first_frame_auth(app_client):
         assert snap["event"] == "inbox_snapshot" and snap["principal"]["tenant"] == "acme"
         with c.websocket_connect("/proxy/ws", headers=hdr("ci")) as proxy:
             proxy.send_json(hello("p1"))
-            assert proxy.receive_json() == {"event": "hello_ack", "session_id": "p1"}
+            assert {k: v for k, v in proxy.receive_json().items() if k != "gate_timeout_s"} == {"event": "hello_ack", "session_id": "p1"}
             assert ui.receive_json()["event"] == "inbox_session"
             proxy.send_json(call("c1"))
             pend = ui.receive_json()

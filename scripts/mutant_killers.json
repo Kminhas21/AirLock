@@ -1066,6 +1066,60 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "RB13 hub: a nan/inf/<=0 gate_timeout passed to InboxHub is taken as is": {
+   "hash": "4db430f04cdfba133514fa2bdeea3135558016b6b96f2a40c8d69f60e7e96a56",
+   "killers": [
+    "tests/server/test_inbox_hub.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB14 hub: hello_ack omits the session's gate timeout (the proxy denies 'timeout' while the operator can still approve)": {
+   "hash": "7ce5ca11a7c1a921f0aef5fe6b256f4e8db4f7a1014090c4bca4c0a118368ac2",
+   "killers": [
+    "tests/server/test_inbox_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB15 proxy: the safety net ignores the hub's gate timeout for the session": {
+   "hash": "889ebdcccf4a598f155dcb9851308972f4b4132c2f2e08e93063344b4c5a98f1",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB16 proxy: any hub gate timeout is trusted (nan / huge / negative)": {
+   "hash": "d4a6667f27913703133e90b8c7108898b471dc4cb9302311417b96d0e3680ea2",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB17 proxy: a gate margin under 1 s is accepted (the proxy's deadline races the hub's)": {
+   "hash": "fb84dca4d605f1d072fe69416cc8a74e475ce2d9b6228d3f29f2ed3fca7a44a8",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB18 proxy startup labels every TimeoutError as 'did not answer'": {
+   "hash": "4154987015edd657dc5451cf6061b1cfa05df4a933c53ecbd8d7c3c0ebb108b7",
+   "killers": [
+    "tests/proxy/test_downstream_startup_timeout.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "RB2 the identity file treats a private-address channel the notifier refuses as usable (lint and hub stay silent)": {
    "hash": "51e2d14ce74c22aeae08d4854d756d100e13267f5ae098bd695235ea33db13d6",
    "killers": [
@@ -1112,7 +1166,7 @@
    "tier": "push"
   },
   "RB7 proxy: a nan/inf/negative timeout from the environment is taken as is": {
-   "hash": "b75d8f25548dde28581351e4116dd0fd12257e90f8f2a2deb4f2762c5fd00edb",
+   "hash": "827fc09128c440356041e2f96b62b0895c3768560a057c0f5c63e7eccd3a330b",
    "killers": [
     "tests/proxy/test_backend_decision_frame.py"
    ],
@@ -1121,7 +1175,7 @@
    "tier": "push"
   },
   "RB8 proxy startup waits forever for a downstream that never answers initialize": {
-   "hash": "b50962e0dd9422e0a610a9454a57a089ce09de3229dd71247b495ccece8de69b",
+   "hash": "9067e5fc2dc2a5bba4523dff6aa3f8d28b4d7e1b1134b9964fb9e03188cbac78",
    "killers": [
     "tests/proxy/test_downstream_startup_timeout.py"
    ],
@@ -2831,6 +2885,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "78beba2ba01990534334304a2b28ddcb699a60369f57f9c91ca975a8b2621086",
+ "mutants_hash": "d58feb4638f6db662d3739cc104b126925d876fca46dcd983c3b396c4eb7216d",
  "schema": 1
 }

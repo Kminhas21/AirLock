@@ -1,6 +1,7 @@
 """Unit tests of server/inbox_hub.py with in-memory peers (no sockets)."""
 import asyncio
 import json
+import logging
 
 import pytest
 
@@ -110,7 +111,7 @@ class Rig:
 
 async def test_hello_ack_and_snapshot_and_session_event():
     r = await Rig().start()
-    assert r.proxy.sent[0] == {"event": "hello_ack", "session_id": "s1"}
+    assert r.proxy.sent[0] == {"event": "hello_ack", "session_id": "s1", "gate_timeout_s": 5.0}     # the session's effective gate timeout (D-NEXT)
     assert r.ui.sent[0] == {"event": "inbox_snapshot", "sessions": [], "recent": [],
                                "capabilities": {"policy_writable": False, "event_log": False}}
     assert r.ui.events("inbox_session")[0]["state"] == "open"
@@ -713,3 +714,18 @@ async def test_cancel_during_monitor_run_never_holds_or_approves():
         await wait_for(lambda: not r.session.tasks)
         assert not r.ui.events("inbox_pending") and not r.ui.events("inbox_resolved")
         assert r.decisions() == [] and r.monitor.decisions == [] and r.hub.pending_count() == 0
+
+
+# ---------------------------------------------------------------- the gate timeout handed to the hub is validated (D-NEXT robustness)
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), 0, -5, 0.0])
+def test_a_non_finite_or_non_positive_gate_timeout_falls_back_to_the_default(bad, caplog):
+    import gate
+    with caplog.at_level(logging.WARNING):
+        hub = InboxHub(gate_timeout=bad)
+    assert hub._timeout == gate.DEFAULT_GATE_TIMEOUT_S
+    assert any("gate timeout" in r.getMessage().lower() for r in caplog.records), [r.getMessage() for r in caplog.records]
+
+
+@pytest.mark.parametrize("good", [0.1, 5, 30.0, 86400])
+def test_a_valid_gate_timeout_is_kept(good):
+    assert InboxHub(gate_timeout=good)._timeout == float(good)

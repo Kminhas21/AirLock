@@ -29,6 +29,19 @@ def gate_timeout_from_env(env=None) -> float:
     return v
 
 
+def checked_gate_timeout(value) -> float:
+    """A gate timeout handed over in code (InboxHub(gate_timeout=...)): the same rule as the environment variable, a finite number
+    of seconds > 0, else the default with a WARNING (D-NEXT robustness)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = math.nan
+    if isinstance(value, bool) or not math.isfinite(v) or v <= 0:
+        logger.warning("gate timeout %r is not a finite number of seconds > 0; using %g", str(value)[:40], DEFAULT_GATE_TIMEOUT_S)
+        return DEFAULT_GATE_TIMEOUT_S
+    return v
+
+
 GATE_TIMEOUT_S = gate_timeout_from_env()
 
 

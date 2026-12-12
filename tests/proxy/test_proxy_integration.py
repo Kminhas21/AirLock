@@ -420,7 +420,7 @@ async def test_proxy_safety_net_timeout_sends_cancel_reason_timeout(tmp_path, ba
         pass
     backend.on_call = never
     cfg, log = make_config(tmp_path, backend.url)
-    env = {"SENTINEL_GATE_TIMEOUT_S": "0.5", "SENTINEL_PROXY_GATE_MARGIN_S": "0.5"}
+    env = {"SENTINEL_GATE_TIMEOUT_S": "0.5", "SENTINEL_PROXY_GATE_MARGIN_S": "1"}   # the margin is at least 1 s (D-NEXT robustness)
     async with agent(cfg, env) as s:
         res = await asyncio.wait_for(s.call_tool("write_file", {}), 20)
         await backend.wait_for("proxy_cancel", timeout=5)

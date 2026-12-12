@@ -227,17 +227,17 @@ class Proxy:
     async def _handshake(self, sc: ServerConfig, session: ClientSession, bound: float) -> list[types.Tool]:
         """`initialize` then `tools/list`, EACH bounded by `bound` seconds: a server that never answers is a startup failure that names
         the server, the step and the variable, never a hang (B19)."""
+        tools: list[types.Tool] = []
         for step in ("initialize", "tools/list"):
-            try:
-                with anyio.fail_after(bound):
-                    if step == "initialize":
-                        await session.initialize()
-                    else:
-                        return await self._discover(session)
-            except TimeoutError:
+            with anyio.move_on_after(bound) as scope:     # only OUR bound expiring is "did not answer"; a TimeoutError the session
+                if step == "initialize":                    # raises itself propagates as an ordinary startup failure
+                    await session.initialize()
+                else:
+                    tools = await self._discover(session)
+            if scope.cancelled_caught:
                 raise DownstreamStartError(f"downstream server {sc.name!r} did not answer {step} within {bound:g} s "
-                                           f"(raise {INIT_TIMEOUT_ENV} if it is just slow to start)") from None
-        raise AssertionError("unreachable")
+                                           f"(raise {INIT_TIMEOUT_ENV} if it is just slow to start)")
+        return tools
 
     async def start_downstreams(self, stack: AsyncExitStack) -> None:
         bound = init_timeout_s()

@@ -568,7 +568,7 @@ decision re-validation without the timer, JWT exp, fail closed + recovery, legac
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
 
 ## D-NEXT robustness: five small fail-loud / fail-closed fixes (review findings B11, B16, B17, B18, B19)
-Number assigned at merge. Each fix was written test-first and has mutants (RB1 to RB12, scripts/mutant_killers.json).
+Number assigned at merge. Each fix was written test-first and has mutants (RB1 to RB18, scripts/mutant_killers.json).
 * **B11, empty registry.** `SENTINEL_MONITOR=registry` / `registry_learned` ran their D8/D9 detectors with a valid registry that has no
   entries; only the v3 modes fell back. Now EVERY registry mode treats "no entries" as "no registry": the same loud fallback to
   `action_sim` (reason "has no entries", `/health` shows `monitor != requested_monitor`), never a registry-trained detector without a
@@ -580,7 +580,8 @@ Number assigned at merge. Each fix was written test-first and has mutants (RB1 t
   `tenants.<t>.channels.<c>` paths). A channel it refuses does NOT fail the load (an upgrade or a webhook typo must not lock every operator
   out): it is kept in `TenantConfig.refused_channels` with the notifier's reasons and never used; `identity_cli lint` prints one `ERROR:`
   per refused channel ("the notifier will not send to it: <why>") and exits 1 although the file loads (`IdentityStore.lint_errors`); the
-  hub logs one WARNING per refused channel when it loads a new or changed file (not on an unchanged re-read), and escalation skips it
+  hub logs a WARNING for each refused channel every time it loads a new or changed identity file (each identity change repeats them;
+  an unchanged re-read does not), and escalation skips it
   without an "unknown channel" error. This applies to every per-channel refusal, so the structural ones that used to be load errors
   (http to a non-loopback host, unknown format or key, a non-object channel) are now refused channels too; tenant-level problems
   (`channels` not an object, more than 20 channels, an escalation naming a channel that does not exist) still fail the load. The
@@ -593,11 +594,19 @@ Number assigned at merge. Each fix was written test-first and has mutants (RB1 t
 * **B18, gate timeout.** `SENTINEL_GATE_TIMEOUT_S=nan` or `inf` held every call forever (and the proxy safety net, timeout + margin, too);
   `0` or negative denied every call at once; a typo crashed the hub at import. `gate.gate_timeout_from_env` now accepts only a finite number
   > 0 and otherwise falls back to 300 with a WARNING, the same rule as `SENTINEL_IDENTITY_RELOAD_S` (fall back loudly, never refuse to start:
-  the fallback is the safe default). The proxy validates `SENTINEL_GATE_TIMEOUT_S` and `SENTINEL_PROXY_GATE_MARGIN_S` (>= 0) the same way
-  (`config._env_seconds`; the proxy cannot import `server/`). tests/server/test_gate.py, tests/proxy/test_backend_decision_frame.py; RB6, RB7.
+  the fallback is the safe default); a `gate_timeout` passed to `InboxHub` in code follows the same rule (`gate.checked_gate_timeout`). The
+  proxy validates `SENTINEL_GATE_TIMEOUT_S`, `SENTINEL_PROXY_CONNECT_WAIT_S` and `SENTINEL_SEND_TIMEOUT_S` (> 0) and
+  `SENTINEL_PROXY_GATE_MARGIN_S` (>= 1 s, so the hub always decides "timeout" first) the same way (`config._env_seconds`; the proxy
+  cannot import `server/`). Review follow-up: a tenant `gate_timeout_s` above the proxy's own `SENTINEL_GATE_TIMEOUT_S` made the proxy
+  deny "timeout" at 330 s while the operator could still approve. The hub now sends the session's effective timeout in `hello_ack`
+  (`gate_timeout_s`: the tenant's, else the hub's); the proxy's safety net is max(own, hub) + margin for that connection. A hub value that is
+  not a finite number in (0, 86400] (the tenant maximum) is ignored with a log line, and an old hub that sends nothing keeps today's
+  behaviour. tests/server/test_gate.py, test_inbox_hub.py, test_inbox_identity.py, tests/proxy/test_backend_decision_frame.py (unit + over
+  a real websocket); RB6, RB7, RB13 to RB17.
 * **B19, silent downstream.** A downstream server that never answered `initialize` (or `tools/list`) hung proxy startup forever. Each step
   is now bounded by `SENTINEL_PROXY_INIT_TIMEOUT_S` (default 30 s, validated like the others) and fails with `DownstreamStartError`
   ("downstream server 'x' did not answer initialize within 30 s (raise SENTINEL_PROXY_INIT_TIMEOUT_S ...)", exit code 1, the child is
-  killed). tests/proxy/test_downstream_startup_timeout.py (in-process, a child that never writes and one that never lists); RB8.
-Limits: `SENTINEL_PROXY_CONNECT_WAIT_S` is still parsed without a finiteness check (a nan only shortens or skips the first wait for
-the hub: calls are denied `unreachable` until it connects, never approved); out of scope here.
+  killed). The bound covers `initialize` and `tools/list` only (not later calls: those have `call_timeout_s`), and only the bound itself
+  expiring is reported as "did not answer" (`move_on_after` + `cancelled_caught`); a TimeoutError the session raises on its own is an
+  ordinary startup failure. tests/proxy/test_downstream_startup_timeout.py (in-process: a child that never writes, one that never lists,
+  fake sessions); RB8, RB18.

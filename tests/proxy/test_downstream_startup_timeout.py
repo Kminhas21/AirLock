@@ -64,3 +64,43 @@ def test_the_startup_timeout_is_a_finite_positive_number_of_seconds(monkeypatch,
     else:
         monkeypatch.setenv("SENTINEL_PROXY_INIT_TIMEOUT_S", raw)
     assert proxy_mod.init_timeout_s() == want
+
+
+class _FakeSession:
+    def __init__(self, init=None, tools=None):
+        self._init, self._tools = init, tools
+
+    async def initialize(self):
+        if self._init:
+            await self._init()
+
+    async def list_tools(self, params=None):
+        if self._tools:
+            await self._tools()
+        import mcp_types as types
+        return types.ListToolsResult(tools=[types.Tool(name="t", description="t", input_schema={"type": "object"})])
+
+
+async def _handshake(session, bound=0.2):
+    return await Proxy(config(SILENT))._handshake(config(SILENT).servers["mute"], session, bound)
+
+
+async def test_a_prompt_handshake_returns_the_tools():
+    assert [t.name for t in await _handshake(_FakeSession())] == ["t"]
+
+
+async def test_only_the_bound_itself_is_reported_as_did_not_answer():
+    """A TimeoutError raised BY the server/session (not our scope expiring) is an ordinary startup failure, never 'did not answer'."""
+    async def raises():
+        raise TimeoutError("the server's own timeout")
+    with pytest.raises(TimeoutError, match="own timeout"):
+        await _handshake(_FakeSession(init=raises))
+    with pytest.raises(TimeoutError, match="own timeout"):
+        await _handshake(_FakeSession(tools=raises))
+
+    async def hangs():
+        await asyncio.sleep(30)
+    with pytest.raises(DownstreamStartError, match="did not answer initialize"):
+        await _handshake(_FakeSession(init=hangs))
+    with pytest.raises(DownstreamStartError, match="did not answer tools/list"):
+        await _handshake(_FakeSession(tools=hangs))

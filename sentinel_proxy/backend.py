@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import sys
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from typing import Any
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from sentinel_proxy.config import clean_note, strip_query
+from sentinel_proxy.config import MAX_HUB_GATE_TIMEOUT_S, clean_note, send_timeout_s, strip_query
 
 _KNOWN_REASONS = {"human", "auto", "policy", "log_unavailable", "timeout", "invalid", "disconnected", "duplicate"}
 _APPROVE_REASONS = frozenset({"human", "auto", "policy"})        # the only reasons the hub approves with (server/inbox_hub.py)
@@ -49,7 +50,8 @@ class Decision:
 
 
 class BackendLink:
-    def __init__(self, url: str, hello: dict[str, Any], *, call_timeout_s: float = 330.0, token: str | None = None):
+    def __init__(self, url: str, hello: dict[str, Any], *, call_timeout_s: float = 330.0, token: str | None = None,
+                 margin_s: float = 30.0):
         self._headers = {"Authorization": f"Bearer {token}"} if token else None
         register_secret(token)
         if "?" in url:  # a legacy ?token= in the URL is a credential too
@@ -58,11 +60,10 @@ class BackendLink:
                 register_secret(v)
         self._url = url
         self._hello = hello
-        self._call_timeout = call_timeout_s
-        try:
-            self._send_timeout = float(os.environ.get("SENTINEL_SEND_TIMEOUT_S", "10"))
-        except ValueError:
-            self._send_timeout = 10.0
+        self._base_timeout = call_timeout_s      # own SENTINEL_GATE_TIMEOUT_S + margin (config.gate_timeout_s)
+        self._margin = margin_s
+        self._call_timeout = call_timeout_s      # per connection: raised by the hub's hello_ack gate_timeout_s (_apply_ack)
+        self._send_timeout = send_timeout_s()
         self._ws: Any = None
         self._connected = False
         self._ever_connected = False
@@ -95,6 +96,7 @@ class BackendLink:
                         return
                     if ev != "hello_ack":
                         raise ConnectionError("unexpected first frame from backend")
+                    self._apply_ack(first)
                     self._ws, self._connected, self._ever_connected = ws, True, True
                     self.ready.set()
                     delay = 0.5
@@ -114,6 +116,23 @@ class BackendLink:
                 self._drop()
             await asyncio.sleep(delay)
             delay = min(delay * 2, 10.0)
+
+    @property
+    def call_timeout_s(self) -> float:
+        return self._call_timeout
+
+    def _apply_ack(self, ack: dict) -> None:
+        """The hub's gate timeout for THIS session (a tenant's gate_timeout_s may exceed our SENTINEL_GATE_TIMEOUT_S): the safety net
+        waits max(own, hub) + margin, so it never denies "timeout" while an operator can still approve. A missing field (old hub) or
+        anything but a finite number in (0, 86400] keeps the own value (D-NEXT robustness)."""
+        hub = ack.get("gate_timeout_s")
+        self._call_timeout = self._base_timeout
+        if hub is None:
+            return
+        if isinstance(hub, bool) or not isinstance(hub, (int, float)) or not math.isfinite(hub) or not 0 < hub <= MAX_HUB_GATE_TIMEOUT_S:
+            log(f"ignoring the hub's gate_timeout_s {str(hub)[:40]!r} (not a number of seconds in (0, {MAX_HUB_GATE_TIMEOUT_S:g}])")
+            return
+        self._call_timeout = max(self._base_timeout, float(hub) + self._margin)
 
     @staticmethod
     def _is_auth_failure(e: BaseException) -> bool:

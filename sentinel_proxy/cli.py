@@ -9,7 +9,7 @@ from contextlib import AsyncExitStack
 from mcp.server.stdio import stdio_server
 
 from sentinel_proxy.backend import BackendLink, log
-from sentinel_proxy.config import ConfigError, gate_timeout_s, load_config_file, with_token
+from sentinel_proxy.config import ConfigError, connect_wait_s, gate_margin_s, gate_timeout_s, load_config_file, with_token
 from sentinel_proxy.proxy import DownstreamStartError, Proxy, SandboxRefused
 
 
@@ -39,15 +39,11 @@ async def serve(cfg) -> int:
         legacy_token = os.environ.get("SENTINEL_WS_TOKEN") or None
         # Credentials travel in the Authorization header; the legacy ?token= is used ONLY when just the legacy token is set.
         url = cfg.backend if agent_token else with_token(cfg.backend, legacy_token)
-        link = BackendLink(url, hello, call_timeout_s=gate_timeout_s(), token=agent_token or legacy_token)
+        link = BackendLink(url, hello, call_timeout_s=gate_timeout_s(), token=agent_token or legacy_token, margin_s=gate_margin_s())
         proxy.link = link
         link_task = asyncio.create_task(link.run())
         try:
-            try:
-                wait = float(os.environ.get("SENTINEL_PROXY_CONNECT_WAIT_S", "3"))
-            except ValueError:
-                wait = 3.0
-            await link.wait_started(wait)
+            await link.wait_started(connect_wait_s())
             if link.fatal.is_set():
                 print(f"sentinel-proxy: {link.fatal_reason}", file=sys.stderr)
                 return 3
