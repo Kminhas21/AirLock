@@ -6,6 +6,12 @@
 `build_rule` raises ValueError whose message is a reason from the closed set ``cannot_build | scope_not_allowed``.
 `append_rule` raises `PolicyWriteError` whose ``.reason`` is ``invalid_policy | write_failed | not_found``.
 
+An allow is built only when every path-valued argument of the call (policy.path_values: any depth, custom names such as file_path) is a
+top-level string (or a string entry of a top-level list) its `confine` map names. A folder allow (`tool_under`) also needs exactly ONE path
+argument holding a string or a one-entry list of strings (the entry goes `under` the folder, the list length is pinned to 1): its condition
+constrains one value, so a call with a second path is `cannot_build` (DECISIONS "D-NEXT path-confinement", B15). Deny / ask folder rules
+still take the first path argument in PATH_KEYS order (a narrower deny or ask is less coverage, not an allow).
+
 Safety properties of append_rule: the original file is never modified in place (tmp file in the same directory, mode 0600,
 fsync, os.replace, fsync of the directory), `<path>.bak` holds the previous bytes, a failure before the replace leaves the
 original byte-identical, concurrent writers are serialised (in-process lock + flock on `<path>.lock`), and the WHOLE result
@@ -116,6 +122,28 @@ def _under_args(args: Any) -> list:
     raise ValueError(CANNOT_BUILD)
 
 
+def _allow_under_args(args: Any) -> list:
+    """B15: a folder ALLOW names exactly one path argument (path_values, any depth): a string, or a list holding exactly one string, whose
+    entry is put under the folder and whose length is pinned to 1 (a second entry would be unconstrained). Anything else: cannot_build."""
+    if not isinstance(args, dict):
+        raise ValueError(CANNOT_BUILD)
+    nodes, complete = P.path_values(args)
+    keys = {segs[0] for segs, _v in nodes}
+    if not complete or len(keys) != 1:
+        raise ValueError(CANNOT_BUILD)          # the folder condition constrains ONE argument; a second path could point anywhere
+    key = keys.pop()
+    v = args[key]
+    if isinstance(v, str):
+        return [{"path": key, "op": "under", "value": _parent_dir(v)}]
+    if isinstance(v, list) and len(v) == 1 and isinstance(v[0], str):
+        return [{"path": f"{key}.0", "op": "under", "value": _parent_dir(v[0])}, {"path": key, "op": "max_len", "value": 1}]
+    raise ValueError(CANNOT_BUILD)
+
+
+def _confinable_value(v: Any) -> bool:
+    return isinstance(v, str) or (isinstance(v, list) and bool(v) and all(isinstance(x, str) for x in v))
+
+
 def build_rule(verdict, scope, server, tool, args, *, note="") -> dict:
     if not isinstance(verdict, str) or verdict not in VERDICTS or not isinstance(scope, str) or scope not in SCOPES:
         raise ValueError(CANNOT_BUILD)
@@ -129,16 +157,19 @@ def build_rule(verdict, scope, server, tool, args, *, note="") -> dict:
     if scope == "exact":
         when["args"] = _exact_args(args)
     elif scope == "tool_under":
-        when["args"] = _under_args(args)
+        when["args"] = _allow_under_args(args) if verdict == "allow" else _under_args(args)
     confine = None
     if verdict == "allow":                     # DECISIONS D31: an allow lists its arguments and says which are paths (read: exactly that file)
         if not isinstance(args, dict):
             raise ValueError(CANNOT_BUILD)
         when["arg_keys"] = sorted(args)
         right = "list" if tool in P.LIST_TOOLS else "read"        # the directory-listing tools of the starter get `list`
-        confine = {k: right for k in sorted(args) if (k in P.PATH_SLOTS or k in PATH_KEYS) and isinstance(args[k], str)}
+        confine = {k: right for k in sorted(args) if (k in P.PATH_SLOTS or k in PATH_KEYS) and _confinable_value(args[k])}
         if any(isinstance(k, str) and P.is_path_like(k) and k not in confine for k in args):
             raise ValueError(CANNOT_BUILD)     # `confine: {}` + a path-like argument would run the call UNCONFINED in the session process
+        nodes, complete = P.path_values(args)
+        if not complete or any(segs[0] not in confine or not P.grantable(segs, v, args) for segs, v in nodes):
+            raise ValueError(CANNOT_BUILD)     # a path value the map does not name (nested, custom name): the hub's floor would ask for ever
     rule = {"verdict": verdict, "when": when}
     rule_id = f"ui-{verdict}-{hashlib.sha256(_identity(rule).encode('ascii')).hexdigest()[:8]}"
     out = {"id": rule_id, "verdict": verdict}

@@ -7,7 +7,8 @@ about the server's path semantics (`..` after a link, a Unicode respelling, anot
 a leak.
 
 Here: which servers can be confined, the grants of a call, the narrowed spec, the worker-status check, and `precheck`, which runs the SAME
-walk in the proxy over every path-slot value as a hint: a value with a symlink, an escape, `~`, or too many values / bases makes the call
+walk in the proxy over every path-valued value (path_values, as the hub's floor sees them) as a hint: a value with a symlink, an escape,
+`~`, a place a grant cannot name (nested), or too many values / bases makes the call
 `confinable: false`, so the hub asks a human instead of auto-allowing a call that would fail. A missing name is not a hint. `links` (where a
 symlinked value leads, os.path.realpath: the kernel's order, `..` after a link follows the link) and `lexical` (the same value with `..`
 resolved first, as Node does, only where that differs) are shown on the card only: nothing evaluates them.
@@ -26,6 +27,17 @@ from typing import Any
 from sentinel_proxy import sandbox
 
 PATH_SLOTS = frozenset({"path", "paths", "source", "destination", "directory", "file"})     # = server/policy.py PATH_SLOTS
+# Which arguments hold a filesystem path: a COPY of server/policy.py is_path_valued / path_values (the proxy does not import the hub;
+# tests/proxy/test_confine_path_names.py keeps every piece equal). The belt and the precheck must see the same path arguments as the hub's floor.
+WRITER_PATH_KEYS = ("path", "file", "filename", "dir", "directory", "target")
+_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "filenames", "pathname", "folder", "folderpath",
+                          "cwd", "workdir", "files", "dirs", "directories", "src", "dest", "dirpath", "basepath", "rootpath", "subpath",
+                          "relpath", "abspath", "dst", "folders", "dirname", "dirnames"})
+_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_file", "_files")
+_CAMEL = re.compile(r"(?<=[a-z0-9])([A-Z])|(?<=[A-Z])([A-Z][a-z])")
+_NUM_SUFFIX = re.compile(r"(?<=[a-z])_?[0-9]+$")   # path1, src_1, sourcePath2 -> path, src, source_path (a trailing number names one of several)
+MAX_DEPTH = 12           # = policy.MAX_DEPTH
+MAX_PATH_WALK = 10000    # = policy.MAX_PATH_WALK
 MAX_VALUES = 64          # confined values per call (more: the precheck says false; the worker gets the first 64)
 MAX_BASES = 4            # directories a relative value may be walked from (more: no grant, precheck false)
 FORCE_ENV = "SENTINEL_CONFINE_PRECHECK"     # test knob: "force_true" makes every precheck say confinable (the kernel still decides)
@@ -63,6 +75,40 @@ def bases_for(sc: Any) -> list[str]:
     return list(dict.fromkeys(dirs)) or [sc.cwd or os.getcwd()]
 
 
+def is_path_valued(segs: tuple) -> bool:
+    """= policy.is_path_valued: the last segment of an argument path that is not a list index names a filesystem path."""
+    for k in reversed(segs):
+        if not (k.isascii() and k.isdigit()):
+            k = _NUM_SUFFIX.sub("", _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower())
+            return k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
+    return False
+
+
+def path_values(args: Any) -> tuple[list, bool]:
+    """= policy.path_values: ([(segments, value)] of every path-valued node at any depth, complete). Not complete (too deep, too many
+    nodes) means: there may be path arguments nobody looked at (fail closed)."""
+    out: list = []
+    if not isinstance(args, dict):
+        return out, True
+    if len(args) > MAX_PATH_WALK:
+        return out, False
+    stack = [((str(k),), v) for k, v in reversed(list(args.items()))]
+    seen = 0
+    while stack:
+        segs, v = stack.pop()
+        seen += 1
+        if seen > MAX_PATH_WALK:
+            return out, False
+        if is_path_valued(segs):
+            out.append((segs, v))
+        if isinstance(v, (dict, list, tuple)) and v:
+            if len(segs) >= MAX_DEPTH or len(v) > MAX_PATH_WALK:
+                return out, False
+            items = v.items() if isinstance(v, dict) else enumerate(v)
+            stack.extend((segs + (str(k),), x) for k, x in reversed(list(items)))
+    return out, True
+
+
 def _values(args: dict, keys) -> list[tuple[str, str, str]]:
     """[(label, key, value)] for the string values of `keys`: a top-level string, or the string entries of a top-level list."""
     out = []
@@ -76,7 +122,31 @@ def _values(args: dict, keys) -> list[tuple[str, str, str]]:
 
 
 def has_path_values(args: Any) -> bool:
-    return isinstance(args, dict) and bool(_values(args, sorted(PATH_SLOTS & set(args))))
+    """The call has a path-valued argument anywhere (any name the hub treats as a path, at any depth, any value), or arguments too big
+    or too deep to tell: the belt then refuses a policy approval without a confine map."""
+    nodes, complete = path_values(args)
+    return not complete or bool(nodes)
+
+
+def _precheck_values(args: dict) -> list[tuple[str, str, str]] | None:
+    """[(label, key, value)] the precheck walks: every path-valued string that is a top-level value or an entry of a top-level list (what a
+    grant can name). None when a path value sits anywhere a grant cannot name (nested, an object, a list in a list) or the arguments are too
+    big to walk: such a call is not confinable (the hub asks first; the kernel would refuse the server anyway)."""
+    nodes, complete = path_values(args)
+    if not complete:
+        return None
+    out = []
+    for segs, v in nodes:
+        top = args.get(segs[0])
+        if len(segs) == 1 and isinstance(v, str):
+            out.append((segs[0], segs[0], v))
+        elif len(segs) == 1 and isinstance(v, (list, tuple)):
+            continue                                     # its entries are nodes of their own
+        elif len(segs) == 2 and isinstance(top, list) and isinstance(v, str):
+            out.append((f"{segs[0]}.{segs[1]}", segs[0], v))
+        elif isinstance(v, (str, dict, list, tuple)):
+            return None
+    return out
 
 
 def _walks(value: str, bases: list[str]) -> list[tuple[str, str]] | None:
@@ -126,11 +196,14 @@ def grant_specs(args: Any, confine: dict, sc: Any) -> list[list[str]]:
 
 
 def precheck(args: Any, sc: Any) -> tuple[bool, dict, dict]:
-    """-> (confinable, links, lexical). Dry run of the worker's walk over every path-slot value (fds closed at once). Never raises."""
+    """-> (confinable, links, lexical). Dry run of the worker's walk over every path-valued value (fds closed at once); a path value a
+    grant cannot name makes it false. Never raises."""
     try:
         if not isinstance(args, dict):
             return False, {}, {}
-        values = _values(args, sorted(PATH_SLOTS & set(args)))
+        values = _precheck_values(args)
+        if values is None:
+            return os.environ.get(FORCE_ENV) == "force_true", {}, {}
         ok, links, lexical, bases = len(values) <= MAX_VALUES, {}, {}, bases_for(sc)
         for label, _key, value in values[:MAX_VALUES]:
             walks = _walks(value, bases)

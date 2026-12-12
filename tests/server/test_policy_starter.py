@@ -442,7 +442,7 @@ def test_icontains_any_is_listed_and_explain_prints_it(tmp_path, capsys):
 
 
 def test_starter_is_small_and_hand_editable():
-    assert os.path.getsize(STARTER) < 9216
+    assert os.path.getsize(STARTER) < 11264          # 11 KiB since D-NEXT path-confinement (B12: 37 more secret-file needles in each of the six slots)
     assert len(P.load_policy(STARTER).rules) <= 22          # 20 + the two write allows and the write ask (D32), minus nothing: still one screen per rule
 
 
@@ -534,4 +534,4 @@ def test_an_explicit_is_url_false_is_held_since_arg_keys(pol, args):
 
 def test_starter_stays_small_with_the_url_rules():
     p = P.load_policy(STARTER)
-    assert len(p.rules) <= 22 and os.path.getsize(STARTER) < 9216
+    assert len(p.rules) <= 22 and os.path.getsize(STARTER) < 11264

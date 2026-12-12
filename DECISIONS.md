@@ -566,3 +566,53 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
+
+## D-NEXT path-confinement: every path-valued argument is confined, at any depth; secret names the starter missed; one-path folder allows (review B8, B12, B15)
+Number assigned at merge.
+B8 (medium). Problem: the confinement floor (hub `confinement_floor`) and the proxy's belt and precheck (`confine.has_path_values` / `precheck`) knew only
+six top-level names (PATH_SLOTS). `file_path`, `Path`, `targetDir` or a nested `opts.path` were not paths to them: a `default: allow`, or an allow rule
+with `confine: {}`, auto-allowed such a call, and the proxy ran it UNCONFINED in the session process. Fix: `policy.path_values(args)` walks the
+arguments (iteratively; at most MAX_DEPTH = 12 levels and MAX_PATH_WALK = 10000 nodes) and returns every node whose argument path is path-valued by
+D33's `is_path_valued` (last non-index segment, camelCase split), plus whether the walk was complete. The floor's slots are the TOP-LEVEL names that
+hold such a node (any value type, as before for the six names); an incomplete walk asks (`unconfined`). `sentinel_proxy/confine.py` carries a copy of
+`is_path_valued`/`path_values` (the proxy does not import the hub); tests/proxy/test_confine_path_names.py compares the sets, the regex, the bounds,
+55 names in 5 positions and 12 argument shapes. The belt refuses a policy approval with no or an empty `confine` map when the walk finds a path value or
+is incomplete. The precheck walks every path-valued top-level string and top-level list entry (labels as before: `file_path`, `filePaths.1`); a path
+value anywhere a grant cannot name (nested, an object where a path is expected, a list in a list) or an incomplete walk makes `confinable: false`
+(changed on purpose: `{"path": {"x": 1}}` was confinable, now it is not; `has_path_values({"paths": [1, 2]})` is now true, as the hub always counted
+the key). Grants are unchanged: a `confine` key is granted only as a string or a list of strings, so a nested value under a confined name gets no grant
+(EACCES) and the precheck makes the hub ask first. `lint` says "a call with X is asked" for any path-valued `arg_keys` entry missing from the map; the
+"would run UNCONFINED" warning for `confine: {}` remains only for names that look like paths but are not path-valued (`url`, `uri`, `name`, `outfile`).
+B15 (low-medium). Problem: "Always allow, this tool under the same folder" wrote `under` for the FIRST path argument (PATH_KEYS order) and `read` for
+every path argument, so `{path: /project/a/x, target: /etc/shadow}` was later auto-allowed. Chosen fix, the simplest safe one: an allow is built only
+when every path-valued node of the call is a top-level string its `confine` map names, and a FOLDER allow only when there is exactly one such value;
+otherwise `cannot_build` (approve once, or make an exact rule, which pins every argument). Rejected: one `under` per path argument (each with its own
+parent folder) widens what "the same folder" means on the confirm screen. Deny and ask folder rules are unchanged (first path argument; a narrower deny
+is less coverage, not an allow). Rules already written by the old writer are not rewritten: an operator should review `ui-allow-*` rules whose
+`arg_keys` hold two path names.
+B12 (medium). Problem: the starter's read allows match any path; its ask needles were anchored (`/etc/passwd`, `/etc/shadow`, `/proc/`), and D33's
+normal form leaves a relative value relative, so `etc/passwd` and `proc/1/environ` (the real files for a server whose base is `/`) were auto-allowed;
+`.pypirc`, `gh/hosts.yml`, `.vault-token`, the hub's own `identity.json` and other credential files had no needle. Fix (all six `ask-sensitive-*`
+rules): `etc/shadow`, `etc/passwd`, `proc/` unanchored; `_history` replaces `.bash_history`; added `etc/gshadow .pypirc gh/hosts.yml .vault-token
+identity.json initial-tokens .s3cfg .boto gcloud .azure kubeconfig .yarnrc auth.json .terraformrc .tfstate .my.cnf .mylogin.cnf .htpasswd
+service-account .key .jks .keystore keyring` (inserted before `.git-credentials`, `://`, so mutant H22 keeps its anchor). Size cap of the starter
+test raised from 9 KiB to 10 KiB (9.2 KiB then; see the review round). v3 replay unchanged: 115 of 376 benign allowed, 0 of 127 violating.
+Limits (not fixed): needles are names, not locations: a relative name read against a base the hub cannot see (`passwd` with cwd `/etc`), an
+operator-chosen identity file name, a custom key file name, hard links and bind mounts (D31) still pass; more ordinary files now get a card (`*.key`
+fixtures, `docs/gcloud.md`, a project directory ending in `proc`). Path-valued names are a heuristic: a tool that takes a path under a name like
+`location` or `spec` is not seen by the floor (an operator `confine` entry still confines it; `confine: {}` asserts it is no path). A non-string value
+under a path-valued name (`{"path": 5}`) makes a call with `confine: {}` ask. Rungs run: unit (hub floor, writer, starter table) and in-process proxy
+(real Proxy, real downstream process, `slow`).
+Tests: tests/server/test_policy_path_confinement.py, tests/server/test_policy_writer_paths.py, tests/server/test_policy_starter_secrets.py (table of
+secret paths x spellings x read/list tools, plus ordinary paths that stay allowed), tests/proxy/test_confine_path_names.py; adjusted:
+test_policy_confine.py (lint wording for path-valued names), test_confine_precheck.py, test_confine_precheck_names.py (the two rows above),
+test_policy_starter.py (size cap). Mutants PC1-PC15.
+Review round (no blockers; fixed test-first): (1) needles for standard secrets that were still auto-allowed: `ssh_host_ ssl/private _netrc master.passwd
+opasswd rclone.conf private_key privkey api_key token.json .bundle/config wp-config logins.json wallet.dat`, and `secrets` became `secret` (client_secret.json,
+secret.yaml, .secret, secret_key); starter now 10.3 KiB, test cap 11 KiB; v3 replay unchanged (115 / 0). More cards for ordinary names such as
+`docs/secret-santa.md` or `src/api_key_parser.py`. (2) `is_path_valued` (both copies) also counts `dst`, `folders`, `dirname(s)` and drops a trailing
+number (`_NUM_SUFFIX`, only after a letter: `path1`, `src_1`, `sourcePath2` count; `md5` becomes `md`, still no path name). (3) A folder allow from
+`{"paths": ["/p/a/x"]}` (exactly one path argument, a one-entry list of strings) is built: `paths.0 under /p/a` + `paths max_len 1`; two entries,
+an empty list or a non-string entry stay `cannot_build`. (This call was refused before the B15 change too: the old writer took only PATH_KEYS strings.)
+(4) The floor itself asks when a path value sits beneath a confined name where no grant can name it (`policy.grantable`, = the proxy's
+`_precheck_values`), not only through the proxy's precheck. Mutants PC10-PC12 re-anchored, PC16-PC21 added.

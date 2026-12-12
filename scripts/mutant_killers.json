@@ -994,6 +994,195 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "PC1 the hub's path walk stops at the top level (a nested opts.path is no path to the floor)": {
+   "hash": "8678f1967489ba0a2b55c5cdd4a6f7191f7e18c4259e2fe554af56f04a7ca94c",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC10 the proxy's is_path_valued forgets the camelCase split (filePath is no path to the proxy)": {
+   "hash": "410cfb2b204f49a20a4cb707bb4e8f30b0d72b027887a8fe37fc7cd08e0498f2",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC11 a folder allow is written for a call with a second path argument (B15)": {
+   "hash": "8cff3f235458b14954de2d061265096bb1c4ffb0bda72ff329ebedfab491cdb6",
+   "killers": [
+    "tests/server/test_policy_writer_paths.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC12 an allow is written with a path-valued argument outside its confine map": {
+   "hash": "29322d60218f4765fd7acb98d7c04a2a21ecf5885e93158779e8241ded88bfe0",
+   "killers": [
+    "tests/server/test_policy_writer_paths.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC13 the starter's system-file needles are anchored again (etc/passwd, etc/shadow read unattended)": {
+   "hash": "79919610b5b8d5fc7d1f49f68ca22b92f57852c42cf2a9bc1884c86629bc2b9c",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC14 the starter's proc needle is anchored again (proc/self/environ read unattended)": {
+   "hash": "b4d4bbda61fafc6d7985390f5f810f1ccd6e3e649b95ce00a179699a55fd8cf0",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC15 the starter forgets the package and vault credential files (.pypirc, gh/hosts.yml, .vault-token, identity.json)": {
+   "hash": "369118b61f86a6b8b29a13dba79fe5cd28a317f8af5251d94bc7fa4d524dcfac",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC16 the proxy's is_path_valued keeps a trailing number (path1, src_1 are no path to the proxy)": {
+   "hash": "3ea886687dd8ef8aee08f046cd4ee05812cecb76cf31de7c57b7ae2a0bbe8a8f",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC17 the hub's is_path_valued keeps a trailing number (path1, sourcePath2 run unconfined)": {
+   "hash": "3528de7360a4d5827679cd64904015ca259659fcbb52b5d80ff9cbf1d98c84c5",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC18 the floor allows a path value nested beneath a confined name (no grant can name it)": {
+   "hash": "10481925ed94b444068cac8b6b34eea66094fb9df815ac4582a424c9d26c53e9",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC19 a folder allow from a one-entry list does not pin the length (a second entry goes anywhere)": {
+   "hash": "3bbd67ac4f832ec51f231df2f82fb9d9966125e924b99d0d1eb6f0efd5e5330f",
+   "killers": [
+    "tests/server/test_policy_writer_paths.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC2 the floor allows a call whose arguments were too big or too deep to walk": {
+   "hash": "da6bdb885fa1e31db5aeef3013e401604dea2fb55094883c91874ef12e6e0f0e",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC20 the starter forgets SSH host keys and TLS private keys (ssh_host_, ssl/private)": {
+   "hash": "0aef4db170eed99d8b61b957374ce2db904d0c0fe6b4ff08f6c2c76c1d99e41d",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC21 the starter's secret needle is plural again (client_secret.json, secret.yaml, .secret read unattended)": {
+   "hash": "c2a5cc35b46fb45448fed861b54df3c3f1587f936a7a47b91c0aaf23e54b33c1",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC3 the floor counts only the six PATH_SLOTS again (file_path, Path, targetDir run unconfined)": {
+   "hash": "50cc5e90fd57cae3a049cd64b0dee5855ae69d2789054352ba145326af762495",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC4 the hub's path walk has no depth bound (a deep call is judged complete)": {
+   "hash": "daba5303d468b4dba0d20243c0691a00333a497376937c43e57c9f37b865b587",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC5 the hub's path walk has no node budget": {
+   "hash": "ff5410fa9fb78ff6689e389a63698ee471c2f063d07bceb38160bf84b6818c18",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC6 the proxy's belt sees only the six top-level PATH_SLOTS again": {
+   "hash": "a40563f5108b20d14fd71df54e7e3ee6bf7823a98e9c9232e441e53f04edb006",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC7 the proxy's belt fails open on arguments too big to walk": {
+   "hash": "99332c15cf2af9bb9d7de396185d572c1521cb023c1c5fbaa4d2e87dcc0e42b4",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC8 the precheck calls a nested path value confinable (no grant can name it)": {
+   "hash": "81c8f86b0623c6365d425cf2393e2a84ab0a1dbe7db3f1474f9ad26b4020ae17",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC9 the precheck walks arguments it could not finish walking": {
+   "hash": "e5d586efaea1d4ccfd02a109de30ea94d589dd82f3ee646ea34031f446aed8aa",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "R1 denied-party match ignored (denials never reach the registry detector)": {
    "hash": "b66adebf874e4d1309dbbde3bde92cb83ad54c2dc43d25a54a9fc5d47d7e5e8b",
    "killers": [
@@ -2723,6 +2912,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "1f518708b704ff6cf3bf1106753a71d4e52f65659b76100a9b30d6e2ea411bae",
+ "mutants_hash": "c41584ba983d0b3781d7e6394b46264aecf43d466e5c69bb199f83f83997682f",
  "schema": 1
 }

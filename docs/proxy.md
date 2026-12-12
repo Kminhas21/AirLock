@@ -34,17 +34,18 @@ alert always holds the call, even an allow-listed one.
 
 ## Auto-allowed path calls run kernel-confined (DECISIONS D31)
 Path prediction (D29 B4) is gone. Every `proxy_call` carries `confinable` (bool): true only when the server has a `sandbox` with `runtime`, the host has
-Landlock and `openat2`, and a dry run of the worker's walk over every path-slot string (`path`, `paths`, `source`, `destination`, `directory`, `file`; top
-level and list entries) found no symlink, no escape from its base, no `~`, at most 64 values and at most 4 bases for a relative value (2 s budget, else
-false). A missing name is fine. For a value with a symlink the frame also carries `links` (`{"path": "/work/.env"}`, `{"paths.1": ...}`; `realpath`,
+Landlock and `openat2`, and a dry run of the worker's walk over every path-valued string (the names the hub's floor treats as paths, `confine.path_values`
+= `policy.path_values`: `path`, `paths`, `source`, `file_path`, `targetDir`, ...; top level and list entries) found no symlink, no escape from its base, no `~`,
+at most 64 values and at most 4 bases for a relative value (2 s budget, else false). A path value a grant cannot name (nested in an object, a list in a list,
+an object where a path is expected) or arguments too big or deep to walk make it false. A missing name is fine. For a value with a symlink the frame also carries `links` (`{"path": "/work/.env"}`, `{"paths.1": ...}`; `realpath`,
 display only: the card shows it, nothing evaluates it). A policy approval whose rule has a `confine` map comes back as `proxy_decision` with
 `"confine": {"path": "read"}`; the proxy then runs the call in a fresh one-shot worker of the same server (also for `lifecycle: "session"`, whose own
 process keeps serving human-approved calls) with the server's `read`/`write` REPLACED by exact grants: each value is opened in the worker, right before
 Landlock is applied, with `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS)` from `/` (absolute) or each base (the server's absolute
 directory arguments, else its `cwd`), and gets READ_FILE on exactly that file (`read`) or READ_DIR beneath that directory (`list`). A value that cannot be
 opened that way gets no grant: the server meets EACCES. The worker's status line must say `confined` with `landlock_fs` and nothing missing, or it is killed
-before `call_tool` and the agent gets `Denied by SENTINEL: confine_failed`. A policy approval of a path call WITHOUT `confine` is refused
-(`Denied by SENTINEL: unconfined`). The agent's arguments are forwarded unchanged. Measured cost: a server start per auto-allowed read, about 0.2 s for the
+before `call_tool` and the agent gets `Denied by SENTINEL: confine_failed`. A policy approval of a path call WITHOUT a `confine` map (none or `{}`) is refused
+(`Denied by SENTINEL: unconfined`); a path call is one with a path-valued argument at any depth, or arguments too big to walk. The agent's arguments are forwarded unchanged. Measured cost: a server start per auto-allowed read, about 0.2 s for the
 filesystem server 1.0.0 and 0.8 s for Desktop Commander. Test knob: `SENTINEL_CONFINE_PRECHECK=force_true` makes the precheck say true (the kernel still
 decides); used by the live tests only. Ship hub and proxy together: an old proxy's path allows ask, an old hub's policy approvals of path calls are refused.
 

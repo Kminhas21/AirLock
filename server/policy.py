@@ -52,8 +52,9 @@ MAX_FILE_BYTES = 1_000_000      # engine: policy file size
 MAX_ARG_KEYS = 100              # engine: entries of a `when.arg_keys` list
 MAX_CONFINE = 20                # entries of a rule's `confine` map
 CONFINE_RIGHTS = ("read", "list", "write")
-# argument names that are paths whatever the rule says (the starter's ask rules read them); an allowed call with one of them outside the
-# deciding rule's `confine` asks (DECISIONS D31). sentinel_proxy/confine.py has the same set (a test keeps them equal).
+# argument names that are paths whatever the rule says (the starter's ask rules read them). They are part of is_path_valued, which the
+# confinement floor uses (D31, D-NEXT path-confinement): an allowed call with a path-valued argument outside the deciding rule's `confine`
+# asks. sentinel_proxy/confine.py has the same set (a test keeps them equal).
 PATH_SLOTS = frozenset({"path", "paths", "source", "destination", "directory", "file"})
 LIST_TOOLS = frozenset({"list_directory", "list_directory_with_sizes", "directory_tree", "search_files", "get_file_info"})   # = the starter's `list` rules
 _PATH_LIKE = frozenset({"file_path", "filepath", "filename", "dir", "src", "dest", "uri", "url", "name"})   # custom names that look like paths
@@ -178,19 +179,50 @@ def normalize_path(s: str) -> str:
 WRITER_PATH_KEYS = ("path", "file", "filename", "dir", "directory", "target")   # = policy_writer.PATH_KEYS (a test keeps them equal)
 _PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "filenames", "pathname", "folder", "folderpath",
                           "cwd", "workdir", "files", "dirs", "directories", "src", "dest", "dirpath", "basepath", "rootpath", "subpath",
-                          "relpath", "abspath"})
+                          "relpath", "abspath", "dst", "folders", "dirname", "dirnames"})
 # suffixes after a separator only: a bare "...path" suffix would also catch xpath / jsonpath / classpath, which hold no file path
 _PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_file", "_files")
 _CAMEL = re.compile(r"(?<=[a-z0-9])([A-Z])|(?<=[A-Z])([A-Z][a-z])")   # targetPath -> target_path, URLPath -> url_path
+_NUM_SUFFIX = re.compile(r"(?<=[a-z])_?[0-9]+$")   # path1, src_1, sourcePath2 -> path, src, source_path (a trailing number names one of several)
 
 
 def is_path_valued(segs: tuple) -> bool:
     """The last segment of an argument path that is not a list index holds a filesystem path (`paths.0` -> paths, `opts.target_dir`)."""
     for k in reversed(segs):
         if not (k.isascii() and k.isdigit()):
-            k = _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower()
+            k = _NUM_SUFFIX.sub("", _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower())
             return k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
     return False
+
+
+MAX_PATH_WALK = 10000           # argument nodes path_values looks at; more (or nesting deeper than MAX_DEPTH) = cannot tell, fail closed
+
+
+def path_values(args: Any) -> tuple[list, bool]:
+    """-> ([(segments, value)] for every node of the call's arguments whose argument path is path-valued (is_path_valued: `file_path`,
+    `opts.path`, `paths.0`, `targetDir`, ...), complete). `complete` is False when the arguments nest deeper than MAX_DEPTH or hold more
+    than MAX_PATH_WALK nodes: the caller must then treat the call as one with path arguments it cannot see (fail closed).
+    sentinel_proxy/confine.py has the same function (a test keeps them equal): the hub's floor and the proxy's belt and precheck agree."""
+    out: list = []
+    if not isinstance(args, Mapping):
+        return out, True
+    if len(args) > MAX_PATH_WALK:
+        return out, False
+    stack = [((str(k),), v) for k, v in reversed(list(args.items()))]
+    seen = 0
+    while stack:
+        segs, v = stack.pop()
+        seen += 1
+        if seen > MAX_PATH_WALK:
+            return out, False
+        if is_path_valued(segs):
+            out.append((segs, v))
+        if isinstance(v, (Mapping, list, tuple)) and v:
+            if len(segs) >= MAX_DEPTH or len(v) > MAX_PATH_WALK:
+                return out, False
+            items = v.items() if isinstance(v, Mapping) else enumerate(v)
+            stack.extend((segs + (str(k),), x) for k, x in reversed(list(items)))
+    return out, True
 
 
 def _in_normal_form(p: str) -> bool:
@@ -880,15 +912,15 @@ class Policy:
                     warns.append(f"rule {r.id}: allow rule without \"confine\" asks for every call; add when.arg_keys and "
                                  f"\"confine\" (a map of its path arguments, {{}} if it has none)")
                 else:
-                    hint = json.dumps({k: "read" for k in sorted(r.arg_keys & PATH_SLOTS)})
+                    hint = json.dumps({k: "read" for k in sorted(k for k in r.arg_keys if is_path_valued((k,)))})
                     warns.append(f"rule {r.id}: allow rule without \"confine\" asks for every call; add \"confine\": {hint} "
                                  f"(\"list\" for a directory argument; {{}} if no argument is a path)")
             elif r.arg_keys is not None:
-                out = sorted((r.arg_keys & PATH_SLOTS) - set(r.confine))
+                out = sorted(k for k in r.arg_keys if is_path_valued((k,)) and k not in r.confine)
                 if out:
                     warns.append(f"rule {r.id}: a call with {', '.join(out)} is asked: add it to \"confine\"")
                 if not r.confine:
-                    like = sorted(k for k in r.arg_keys - PATH_SLOTS if is_path_like(k))
+                    like = sorted(k for k in r.arg_keys if is_path_like(k) and not is_path_valued((k,)))     # path-valued ones ask (above)
                     if like:
                         warns.append(f"rule {r.id}: \"confine\": {{}} says no argument is a path, but {', '.join(like)} looks like one: the "
                                      f"proxy would run the call UNCONFINED. Give each a \"confine\" entry (\"read\" or \"list\"), or keep {{}} "
@@ -987,23 +1019,40 @@ class Policy:
 
 
 def confinement_floor(d: Decision, args: Any, confinable: bool, write_confinable: bool = False) -> Decision:
-    """Stricter only. An allow stands only when the proxy can make the kernel enforce it: its rule has a `confine` map, every path-slot
-    argument of the call is in it, and (for a non-empty map) the server is confinable (`proxy_call.confinable` is exactly true). A default
-    allow has no map: it stands for a call without path-slot arguments only."""
+    """Stricter only. An allow stands only when the proxy can make the kernel enforce it: its rule has a `confine` map, every top-level
+    argument that holds a path-valued value (at any depth, `path_values`) is in it, and (for a non-empty map) the server is confinable
+    (`proxy_call.confinable` is exactly true). A default allow has no map: it stands for a call without path-valued arguments only.
+    Arguments too deep or too big to walk ask (fail closed)."""
     if d.verdict != "allow":
         return d
-    slots = {k for k in args if k in PATH_SLOTS} if isinstance(args, Mapping) else set()
+    nodes, complete = path_values(args)
+    if not complete:
+        return Decision("ask", d.rule_id, d.matched, "unconfined", True)
+    slots = {segs[0] for segs, _v in nodes}
     if d.confine is None:
         if d.rule_id is not None or slots:
             return Decision("ask", d.rule_id, d.matched, "unconfined", True)
         return d
     if slots - set(d.confine):
         return Decision("ask", d.rule_id, d.matched, "unconfined", True)
+    if any(not grantable(segs, v, args) for segs, v in nodes):
+        # a path value beneath a confined name that no grant can name (an object, a list in a list): the proxy's precheck says the same
+        return Decision("ask", d.rule_id, d.matched, "unconfined", True)
     if d.confine and confinable is not True:
         return Decision("ask", d.rule_id, d.matched, "unconfinable", True)
     if "write" in d.confine.values() and write_confinable is not True:      # D32: the proxy must say THIS write is one it can confine and keep a before-image of
         return Decision("ask", d.rule_id, d.matched, "write_unsupported", True)
     return d
+
+
+def grantable(segs: tuple, v: Any, args: Mapping) -> bool:
+    """A path-valued node a confine grant can name: a top-level string, a top-level list (its entries are nodes of their own), a string entry
+    of a top-level list, or a non-string scalar (nothing to open). = sentinel_proxy/confine.py _precheck_values."""
+    if not isinstance(v, (str, Mapping, list, tuple)):
+        return True
+    if len(segs) == 1:
+        return isinstance(v, (str, list, tuple))
+    return len(segs) == 2 and isinstance(args.get(segs[0]), list) and isinstance(v, str)
 
 
 BUILTIN_PREFIX = "builtin:"

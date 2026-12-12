@@ -178,7 +178,9 @@ def test_a_call_whose_arguments_are_not_an_object_is_never_confinable(w, args):
 
 def test_non_string_values_are_not_paths_and_list_entries_are_judged_one_by_one(w):
     sc = server(str(w))
-    assert pre(sc, path=5) == (True, {}, {}) and pre(sc, path=None) == (True, {}, {}) and pre(sc, path={"x": 1}) == (True, {}, {})
+    assert pre(sc, path=5) == (True, {}, {}) and pre(sc, path=None) == (True, {}, {})
+    # changed on purpose (D-NEXT path-confinement): an object where a path is expected is a value no grant can name, so not confinable
+    assert pre(sc, path={"x": 1}) == (False, {}, {}) and pre(sc, path={"x": "a.txt"}) == (False, {}, {})
     assert pre(sc, paths=["a.txt", 5, None, "to_env"]) == (False, {"paths.3": str(w / ".env")}, {})
     assert confine.grant_specs({"paths": ["a.txt", 5, "b"]}, {"paths": "read"}, sc) == [[str(w), "a.txt", "read"], [str(w), "b", "read"]]
 

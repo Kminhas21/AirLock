@@ -112,11 +112,16 @@ def test_lint_names_the_map_to_add():
 @pytest.mark.parametrize("key", ["file_path", "filepath", "filename", "dir", "src", "dest", "uri", "url", "name", "FilePath", "target_dir",
                                  "output_file", "source_paths", "cwd_path"])
 def test_lint_warns_when_an_empty_confine_is_paired_with_a_path_like_argument(key):
-    """`confine: {}` asserts that no argument is a path. A custom name like file_path is not in PATH_SLOTS, so the proxy would treat it as
-    a non-path and run the call unconfined: the lint says so (a warning, not a rejection: only the operator knows the tool)."""
+    """`confine: {}` asserts that no argument is a path. A path-like name the floor does NOT treat as a path (url, uri, name, src... no:
+    see policy.is_path_valued) would run unconfined: the lint says so (a warning, not a rejection: only the operator knows the tool). A
+    path-valued custom name (file_path, target_dir, ...) is a path to the floor since D-NEXT path-confinement: the call asks, and the lint
+    says to add it to the map."""
     rule = {"id": "pl", "verdict": "allow", "when": {"tool": "x", "arg_keys": [key]}, "confine": {}}
     w = [x for x in pol(rule).lint() if "pl" in x and key in x]
-    assert w and "confine" in w[0] and "not a path" in w[0], pol(rule).lint()
+    expect = "is asked" if P.is_path_valued((key,)) else "not a path"
+    assert w and "confine" in w[0] and expect in w[0], pol(rule).lint()
+    if P.is_path_valued((key,)):
+        assert pol(rule).evaluate_call("fs", "x", {key: "/etc/shadow"}, confinable=True).verdict == "ask"
 
 
 def test_lint_does_not_warn_for_ordinary_arguments_or_a_confine_entry():

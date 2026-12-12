@@ -10,7 +10,9 @@
 - **Deny with a reason**: type a reason next to Deny (max 200 characters). The agent receives `Denied by SENTINEL: human (operator note: <your text>)`, so it can adapt ("use /project instead").
   Your note is also logged and shown in the history. It is shown to the agent as plain text; do not paste secrets.
 - **Make it standing** (only if the backend runs with `SENTINEL_POLICY=<file>` AND `SENTINEL_POLICY_WRITABLE=1`): "Always allow like this", "Always deny", "Always ask". A confirm step states the scope in words:
-  *exact arguments*, *this tool under the same folder*, or (deny/ask only) *this tool, any arguments*. The backend builds the rule from the call you are looking at (the browser never sends a rule), validates the whole policy,
+  *exact arguments*, *this tool under the same folder*, or (deny/ask only) *this tool, any arguments*. "Always allow ... under the same folder" is offered
+  for a call with exactly one path argument (a string, or a list with one entry); with two (a copy's source and target), a list of two or a nested
+  one it answers cannot_build (the folder would bound only one). The backend builds the rule from the call you are looking at (the browser never sends a rule), validates the whole policy,
   writes it atomically (previous bytes kept in `<file>.bak`) and logs it first when the event log is on. **Rules apply to NEW proxy sessions only**; the call on screen is still yours to decide.
   At most 20 rule requests per minute. Closed set of outcomes: ok, not_writable, not_confirmed, unknown_call, scope_not_allowed, cannot_build, invalid_policy, write_failed, log_unavailable, rate_limited.
 

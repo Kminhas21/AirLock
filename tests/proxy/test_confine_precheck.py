@@ -175,9 +175,11 @@ def test_the_worker_status_must_prove_the_confinement(st, ok):
     assert confine.status_ok(st) is ok
 
 
-def test_path_values_are_strings_in_path_slots():
+def test_path_values_are_any_value_of_a_path_valued_argument():
     assert confine.has_path_values({"path": "a"}) and confine.has_path_values({"paths": [1, "a"]})
-    assert not confine.has_path_values({"paths": [1, 2]}) and not confine.has_path_values({"query": "/etc/passwd"})
+    # D-NEXT path-confinement: like the hub's floor, any value of a path-valued argument counts (the hub asks for it without a map)
+    assert confine.has_path_values({"paths": [1, 2]}) and confine.has_path_values({"file_path": "a"})
+    assert not confine.has_path_values({"query": "/etc/passwd"})
 
 
 # --------------------------------------------------------------------------- the hub's decision on the wire
