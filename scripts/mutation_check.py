@@ -565,6 +565,13 @@ MUTANTS = [
      "except Exception:                                  # noqa: B" "LE001", "except SyntaxError:                                # noqa: BLE001", 1),
     ("T54 the PR branch is pasted into the lookup URL (a name with & or # changes the query)", ".github/workflows/ci.yml",
      'ci.yml/runs" -f branch="$BRANCH" -f event=workflow_dispatch -f per_page=50', 'ci.yml/runs?branch=$BRANCH&event=workflow_dispatch&per_page=50"', 1),
+    # /ws (the built-in demo agent) in identity mode: a signed-in approver/admin operator (review B6, DECISIONS.md "ws-auth")
+    ("W1 /ws skips the operator sign-in in identity mode (any client runs the demo agent)", "server/main.py",
+     '    if inbox_hub.identity_mode:\n        if not await _identity_accept(websocket, "/ws"):', '    if False:\n        if not await _identity_accept(websocket, "/ws"):', 1),
+    ("W2 /ws lets a viewer run the demo agent", "server/auth.py",
+     'getattr(principal, "role", None) in DEMO_ROLES', 'True', 1),
+    ("W3 ?token= reaches uvicorn's log lines again", "server/auth.py",
+     'return _REDACTED if unquote_plus(key) == "token" else seg', 'return seg', 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.
@@ -584,6 +591,12 @@ FRONTEND_MUTANTS = [
     ("F5 the standing-rule frame is built without confirm=true semantics (unknown verdicts are offered)", "frontend/src/lib/inboxView.ts", "confirm: true as const", "confirm: false as unknown as true", 1),
     ("F6 the UI offers standing rules although the hub says it is not writable", "frontend/src/lib/inboxRoute.ts", "policy_writable: isRec(event.capabilities) && event.capabilities.policy_writable === true,", "policy_writable: true,", 1),
     ("F4 result panel is raw text again", "frontend/src/components/NodeDetail.tsx", "<AgentText text={data.result} />", "<pre className=\"detail-code\">{String(data.result)}</pre>", 1),
+    ("FW4 the Session tab never sends the operator credential (identity mode refuses every run)", "frontend/src/lib/sessionAuth.ts",
+     "return [JSON.stringify(authFrame(cred))];", "return [];", 1),
+    ("FW5 the Session tab reconnects forever against a server that refused its sign-in", "frontend/src/lib/sessionAuth.ts",
+     "} else if (code === 1008 && authOk === null && !sawSessionEvent && !sentCredential) {", "} else if (false) {", 1),
+    ("FW6 the Session socket keeps a connection opened with an older (or no) credential after a sign-in (Run is refused, B6 browser race)",
+     "frontend/src/lib/sessionAuth.ts", "credentialChanged: () => !legacyMode && creds.get() !== usedCredential,", "credentialChanged: () => false,", 1),
 ]
 
 

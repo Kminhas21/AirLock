@@ -128,6 +128,11 @@ docker compose exec -w /app/server sentinel python -m identity_cli add-agent my-
 ```
 Roles: `viewer`, `approver`, `admin`. More in `docs/identity.md` (tenants, server scopes, escalation webhooks).
 
+**The demo agent (`wss://sentinel.example.com/ws`, Session tab) is behind the same sign-in.** It is reachable on the public
+address, and if you give the container a model key (`OPENROUTER_API_KEY` / `OLLAMA_BASE_URL`) every run spends it, so only a
+signed-in **approver or admin** may run it (sign in on the Inbox tab first; viewers and unauthenticated clients are refused, failed
+attempts count toward the lockout above and are audited). Without a model key it can only run the cached replay.
+
 **Connect an agent** (on the agent's own machine, not on AWS):
 ```bash
 git clone https://github.com/Kminhas21/AirLock.git && cd AirLock && git checkout alpha

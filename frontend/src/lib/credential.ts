@@ -15,11 +15,23 @@ export interface CredentialStore {
   /** Returns false (and stores nothing) for an empty/blank credential. */
   set(credential: string): boolean;
   clear(): void;
+  /** Called after every successful set() and every clear(); returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void;
 }
 
 export function createCredentialStore(storage: StorageLike | null): CredentialStore {
   let memory: string | null = null;
   let loaded = false;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const l of [...listeners]) {
+      try {
+        l();
+      } catch {
+        /* one broken listener must not stop the others */
+      }
+    }
+  };
   return {
     get() {
       if (memory === null && !loaded) {
@@ -43,6 +55,7 @@ export function createCredentialStore(storage: StorageLike | null): CredentialSt
       } catch {
         /* memory only */
       }
+      notify();
       return true;
     },
     clear() {
@@ -53,6 +66,11 @@ export function createCredentialStore(storage: StorageLike | null): CredentialSt
       } catch {
         /* nothing to clear */
       }
+      notify();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
   };
 }
@@ -65,6 +83,9 @@ export function browserSessionStorage(): StorageLike | null {
     return null;
   }
 }
+
+/** THE operator credential of this tab, shared by the Inbox (/inbox/ws) and the Session tab (/ws): one sign-in serves both. */
+export const operatorCredentials: CredentialStore = createCredentialStore(browserSessionStorage());
 
 /** The first frame sent after the socket opens. The credential never goes into the URL. */
 export function authFrame(credential: string): { event: "auth"; token: string } {

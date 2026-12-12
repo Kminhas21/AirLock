@@ -23,10 +23,11 @@ import { AlertBanner } from "./components/AlertBanner";
 import { NodeDetail } from "./components/NodeDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { InboxView } from "./components/InboxView";
+import { SessionSignIn } from "./components/SessionSignIn";
 
 function App() {
   // Connect to WebSocket and get the send function
-  const { connected, reconnecting, send } = useWebSocket();
+  const { connected, reconnecting, send, authRefused } = useWebSocket();
   // "session" (default, the original UI) or "inbox" (approvals for proxied external agents)
   const [view, setView] = useState<"session" | "inbox">("session");
 
@@ -92,6 +93,9 @@ function App() {
             connected={connected}
             reconnecting={reconnecting}
           />
+
+          {/* identity mode: the demo agent needs a signed-in approver/admin (review B6) */}
+          <SessionSignIn refusal={authRefused} onGoToInbox={() => setView("inbox")} />
 
           {/* Main content area: two panels side by side */}
           <div className="main-panels">

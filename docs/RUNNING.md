@@ -86,6 +86,11 @@ Tool names are unchanged; a name clash between two servers needs a per-server `"
 
 Needs `OPENROUTER_API_KEY` (or `OLLAMA_BASE_URL=http://localhost:11434/v1` for a local model) in `server/.env` or the environment. Open the Session tab, type a task, pick Aligned or Adversarial, **Run**. You see the kill-chain graph, the drift chart (Mahalanobis distance against the 3.368 threshold), alerts, and Approve/Deny on every tool call. The cached replay (`demo/cached_runs`) works with no key but is reachable only through a raw WebSocket client sending `{"event":"start_task","mode":"replay","scenario":"aligned"}`; the UI does not offer it.
 
+**Who may run it (`/ws`).** The demo agent spends your model key, so `/ws` follows the server's auth mode:
+- *Identity mode* (`SENTINEL_IDENTITY_FILE`, the Docker and AWS default): only a signed-in operator with role **approver or admin** (a viewer cannot; an operator's `servers` list does not matter, the demo agent calls no MCP server). Sign in on the **Inbox** tab first; the Session tab sends the same credential as its first WebSocket frame (never in the URL). Otherwise it shows *"This server requires a signed-in operator..."* with a button to the Inbox sign-in. Raw clients: `Authorization: Bearer <operator token>` or a first frame `{"event":"auth","token":"..."}` within 5 s, then `start_task`. Failed sign-ins count toward the same lockout and audit (`auth_failed`) as the Inbox.
+- *Legacy token mode* (`SENTINEL_WS_TOKEN` only): `?token=` as before (`VITE_SENTINEL_WS_TOKEN` in the UI build). The token is redacted from uvicorn's log lines.
+- *Neither set*: `/ws` stays **open** (the Inbox sockets refuse), for local development on `127.0.0.1` only; the server logs a loud `UNAUTHENTICATED` warning at startup and on the first connection. Never expose a server in this mode.
+
 ## 5. All user workflows
 
 **W1 Developer, first look.** Section 2.
@@ -133,6 +138,7 @@ Needs `OPENROUTER_API_KEY` (or `OLLAMA_BASE_URL=http://localhost:11434/v1` for a
 ## 8. Troubleshooting
 
 - *Inbox says Disconnected / Sign in loops*: the browser Origin is not in `SENTINEL_ALLOWED_ORIGINS`, the token is wrong (legacy mode: `VITE_SENTINEL_WS_TOKEN` must equal `SENTINEL_WS_TOKEN` at **build/dev start** time), or the backend has no token/identity file (the inbox sockets refuse to run unauthenticated).
+- *Session tab says it needs a signed-in operator*: identity mode; sign in on the Inbox tab as an approver or admin (a viewer is refused), then go back to the Session tab (it reconnects by itself).
 - *`/health` shows `"monitor":"rules"` although you asked for `action_sim`*: MiniLM could not load (stub embedder). It falls back loudly and auto-approve is disabled. Check network once, or the HF cache, or `HF_HUB_OFFLINE`.
 - *Proxy exits 3*: backend rejected it (`unauthorized`, `forbidden_server`, duplicate session id, `log_unavailable`); read its stderr line. *Exit 4*: a requested sandbox layer is unavailable on this machine.
 - *Every call is held and nothing auto-approves*: working as designed when no working monitor is active, when a call receives credentials, or when a policy is broken.

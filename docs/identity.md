@@ -21,6 +21,8 @@ The file stores only SHA-256 digests of tokens (0600, atomic writes, `.bak`). Lo
 ## Roles and tenants
 `viewer` sees; `approver` approves/denies; `admin` also creates standing rules. A tenant's operators see ONLY their tenant's sessions, calls, alerts, history and rule results; a decision on another tenant's call is silently ignored. Operator `servers` globs limit which downstream servers they may decide for; agent `servers` globs limit what a proxy may declare (`forbidden_server`). Session ids are scoped per tenant. Per tenant you can set `policy_file` and `gate_timeout_s`.
 
+The built-in demo agent socket (`/ws`, the Session tab) is covered too: in identity mode it runs only for a signed-in operator with role `approver` or `admin` (viewer: refused with `auth_error` `forbidden`; agents: refused), credential in the `Authorization: Bearer` header or an `{"event":"auth"}` first frame, never `?token=`; the operator `servers` globs do not apply (it calls no MCP server). Same lockout and `auth_failed` audit as the Inbox (a viewer refusal is audited with reason `forbidden`). DECISIONS "D34 ws-auth".
+
 ## Escalation and notifications
 `escalation.levels: [{"after_s": 60, "notify": ["oncall"]}, ...]`: when a held call is still unanswered at each level its card is marked Escalated and the named channels are notified (an empty `notify` only marks the card). The gate timeout (deny) still applies at the end.
 Channels are webhooks (`json` or `slack` body), https only (plain http to loopback only with `allow_http_loopback: true`), optional `secret_env` for an HMAC signature header (an unavailable secret means the channel does not send, never unsigned), redirects off, private addresses refused unless `allow_private`, 5 s timeout, 2 retries, circuit breaker.
@@ -30,7 +32,7 @@ Notifications carry tenant, agent, server, tool, call id, age and a link, **neve
 Decisions record `operator` and `tenant`; hellos record `agent_id` and `tenant`; failed sign-ins (`auth_failed`, no credential material, rate-limited) and notifications (`notification`) are logged when the event log is on (`docs/eventlog.md`). After 5 failed sign-ins from one address in 60 s that address is refused for 60 s.
 
 ## Fail closed
-An unusable identity file refuses EVERY inbox and proxy connection (with an ERROR in the log) instead of falling back to open access.
+An unusable identity file refuses EVERY inbox, proxy and demo-agent (`/ws`) connection (with an ERROR in the log) instead of falling back to open access.
 
 ## Limits (read this)
 No SSO login redirect, MFA, SCIM or JWT revocation; the identity file and the event log are plaintext on the host (admins of the host see everything); tokens are only as safe as the machines that hold them; approval scopes are per server, not per argument; one hub process (no clustering). See DECISIONS D22.

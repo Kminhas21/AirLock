@@ -722,3 +722,7 @@
 .inbox-operator { font-size: 12px; color: #9ca3af; overflow-wrap: anywhere; }
 .inbox-signin { display: flex; flex-direction: column; gap: 8px; max-width: 420px; margin-top: 16px; }
 .inbox-signin-error { font-size: 13px; color: #fca5a5; }
+
+/* Session tab refused state (identity mode: /ws needs a signed-in approver/admin) */
+.session-signin { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 16px; padding: 10px 14px; border: 1px solid #f59e0b; border-radius: 6px; background: rgba(245, 158, 11, 0.08); font-size: 14px; }
+.session-signin button { padding: 6px 12px; cursor: pointer; }

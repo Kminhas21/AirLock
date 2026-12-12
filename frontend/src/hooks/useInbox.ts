@@ -14,7 +14,7 @@ import { sameOriginWsUrl } from "../lib/wsUrl";
 import { createBackoff } from "../lib/backoff";
 import { planReconnect } from "../lib/reconnect";
 import { decisionFrame, ruleRequestFrame, type Scope, type Verdict } from "../lib/inboxView";
-import { authFrame, browserSessionStorage, createCredentialStore, shouldOpenSocket } from "../lib/credential";
+import { authFrame, operatorCredentials, shouldOpenSocket } from "../lib/credential";
 
 const LEGACY_TOKEN = import.meta.env.VITE_SENTINEL_WS_TOKEN;
 /** Legacy build-time token mode: no sign-in UI, no auth frame. */
@@ -25,7 +25,7 @@ const INBOX_URL = buildInboxUrl({
   token: LEGACY_TOKEN,
 });
 
-const credentials = createCredentialStore(browserSessionStorage());
+const credentials = operatorCredentials;   // shared with the Session tab (useWebSocket): one sign-in serves both sockets
 
 export function useInbox(url: string = INBOX_URL) {
   const wsRef = useRef<WebSocket | null>(null);

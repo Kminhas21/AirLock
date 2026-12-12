@@ -481,6 +481,33 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FW4 the Session tab never sends the operator credential (identity mode refuses every run)": {
+   "hash": "0bb4b6852385a2eb57cc25e2ee56d1d40341f1566dd66ed6a997e6f3cbc7d36d",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW5 the Session tab reconnects forever against a server that refused its sign-in": {
+   "hash": "4bd0439e3eee8b6e87f0d3ef4b8257f70c18415c6a802b90ee5d715bb66e9e7c",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW6 the Session socket keeps a connection opened with an older (or no) credential after a sign-in (Run is refused, B6 browser race)": {
+   "hash": "cf2a8574c24a4d76cdf9c7195518150275bd93ee4d7fcfefeb7026110e62cb29",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "G1 preflight: an HTTPS proxy without the Docker build CA passes (the build then fails hours later)": {
    "hash": "facae3eb90897c500bd6cafd6ae60052aa57ce666f6a52b549d84c5f42be1e45",
    "killers": [
@@ -1520,6 +1547,33 @@
    "hash": "786355f11aff6c74fad0bfa6dd42f7b9051aee5b8954a053d9722ed2b854b02d",
    "killers": [
     "tests/e2e/test_registry_parity_union.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "W1 /ws skips the operator sign-in in identity mode (any client runs the demo agent)": {
+   "hash": "98e0286f1048ed852068d4b7a3be6b63c601e6e8bf3e13eb616fc6b8622c70b8",
+   "killers": [
+    "tests/server/test_ws_demo_auth.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "W2 /ws lets a viewer run the demo agent": {
+   "hash": "32b022ee664679f9046d208d1eb350fe5514a882a1d7f4c2555715257937bafe",
+   "killers": [
+    "tests/server/test_ws_demo_auth.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "W3 ?token= reaches uvicorn's log lines again": {
+   "hash": "6005fa6214df673c2f396c6328b0df1b152004726255da2359a6a331ab2892cd",
+   "killers": [
+    "tests/server/test_ws_demo_auth.py"
    ],
    "kind": "single",
    "runner": "pytest",
@@ -2723,6 +2777,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "fdaa1d54ebf315a91d063ebfd605bf3e088b36b6f77b92550bc419e033ab5865",
+ "mutants_hash": "4e85bad7753e94bed427b10214f4b406a2ae84c4eff88116e138a75c6b18b4ce",
  "schema": 1
 }
