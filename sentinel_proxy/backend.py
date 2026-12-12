@@ -14,6 +14,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from sentinel_proxy.config import clean_note, strip_query
 
 _KNOWN_REASONS = {"human", "auto", "policy", "log_unavailable", "timeout", "invalid", "disconnected", "duplicate"}
+_APPROVE_REASONS = frozenset({"human", "auto", "policy"})        # the only reasons the hub approves with (server/inbox_hub.py)
 UNREACHABLE = "SENTINEL backend unreachable"
 LOST = "SENTINEL backend connection lost"
 MAX_FRAME_BYTES = 1_000_000          # the hub refuses (and DROPS the link on) anything larger: server/inbox_hub.py MAX_FRAME_BYTES (a test keeps them equal)
@@ -145,9 +146,12 @@ class BackendLink:
             log("ignoring decision for unknown call_id")
             return
         reason = frame.get("reason")
-        reason = reason if reason in _KNOWN_REASONS else "invalid"
-        # Only the exact string "approve" approves.
+        reason = reason if isinstance(reason, str) and reason in _KNOWN_REASONS else "invalid"
+        # Only the exact string "approve" approves, and only with a reason the hub approves with: an approve whose reason is
+        # unknown, missing or a deny reason is MALFORMED, and malformed is a deny (DECISIONS.md D-NEXT robustness, B17).
         approved = frame.get("decision") == "approve"
+        if approved and reason not in _APPROVE_REASONS:
+            approved, reason = False, "invalid"
         # The note is honoured for human DENIALS only; never logged.
         note = clean_note(frame.get("note")) if (not approved and reason == "human") else ""
         confine = None

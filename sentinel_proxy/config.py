@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import sys
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -356,13 +358,24 @@ def summarize(text: str, limit: int = 300) -> str:
     return _CTRL.sub(" ", text).strip()[:limit]
 
 
+def _env_seconds(name: str, default: float, *, allow_zero: bool = False) -> float:
+    """A finite number of seconds (> 0, or >= 0 with allow_zero) from the environment; anything else => `default`, said on stderr."""
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        v = float(raw)
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v) or v < 0 or (v == 0 and not allow_zero):
+        print(f"sentinel-proxy: {name}={raw[:40]!r} is not a finite number of seconds {'>= 0' if allow_zero else '> 0'}; using {default:g}",
+              file=sys.stderr, flush=True)
+        return default
+    return v
+
+
 def gate_timeout_s() -> float:
-    """Proxy safety net: hub gate timeout + margin (SENTINEL_PROXY_GATE_MARGIN_S, default 30; a test knob)."""
-    try:
-        margin = float(os.environ.get("SENTINEL_PROXY_GATE_MARGIN_S", "30"))
-    except ValueError:
-        margin = 30.0
-    try:
-        return float(os.environ.get("SENTINEL_GATE_TIMEOUT_S", "300")) + margin
-    except ValueError:
-        return 300.0 + margin
+    """Proxy safety net: hub gate timeout + margin (SENTINEL_PROXY_GATE_MARGIN_S, default 30; a test knob). Both validated like the hub's
+    server/gate.py gate_timeout_from_env: a nan / inf safety net would hold a call forever (DECISIONS.md D-NEXT robustness, B18)."""
+    margin = _env_seconds("SENTINEL_PROXY_GATE_MARGIN_S", 30.0, allow_zero=True)
+    return _env_seconds("SENTINEL_GATE_TIMEOUT_S", 300.0) + margin

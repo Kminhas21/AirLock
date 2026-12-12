@@ -500,6 +500,10 @@ class InboxHub:
             return
         self._outage_since = None
         prev = old if old is not None else self._last_identity
+        if store is not prev:                              # a new or changed file (load_identity caches an unchanged one): say it ONCE
+            for tid, name, why in store.refused_channels():
+                logger.warning("inbox: notification channel %r of tenant %r is refused, the notifier will not send to it: %s",
+                               name, tid, safe_text.clean_field("; ".join(why), 300))
         if prev is not None and store is not prev:
             store.adopt_throttle(prev)                     # a reload never resets the brute-force lockout
         if self.identity_broken:
@@ -1353,7 +1357,9 @@ class InboxHub:
         ch = None
         cfg = self._tenant_cfg(tenant)
         raw = (getattr(cfg, "channels", None) or {}).get(name)
-        if raw is None:
+        if raw is None and name in (getattr(cfg, "refused_channels", None) or {}):
+            pass                                           # refused by the notifier: already logged at load (D-NEXT robustness, B16)
+        elif raw is None:
             if key not in self._channel_problems:
                 self._channel_problems.add(key)
                 logger.error("inbox: escalation names an unknown channel %r for tenant %r; skipping it", name, tenant)

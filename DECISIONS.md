@@ -566,3 +566,38 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
+
+## D-NEXT robustness: five small fail-loud / fail-closed fixes (review findings B11, B16, B17, B18, B19)
+Number assigned at merge. Each fix was written test-first and has mutants (RB1 to RB12, scripts/mutant_killers.json).
+* **B11, empty registry.** `SENTINEL_MONITOR=registry` / `registry_learned` ran their D8/D9 detectors with a valid registry that has no
+  entries; only the v3 modes fell back. Now EVERY registry mode treats "no entries" as "no registry": the same loud fallback to
+  `action_sim` (reason "has no entries", `/health` shows `monitor != requested_monitor`), never a registry-trained detector without a
+  registry (D9 was 16.7% on time without one). `server/proposal_monitor.py`; tests/server/test_proposal_monitor_registry.py `no_entries`; RB1.
+* **B16, channel validation.** The identity file had its own webhook checks, looser than the notifier's (private / loopback IP literals,
+  fragments, URLs of 2000-2048 characters, channel names with `@` or over 40 characters loaded and linted clean, then the hub refused the
+  channel at escalation time), and lint said a channel whose `secret_env` is unset sends "unsigned" while the notifier sends nothing
+  (`secret_unavailable`). Now `identity._check_tenant` calls `notify.validate_channel` (the ONE validator; a `where=` prefix keeps the
+  `tenants.<t>.channels.<c>` paths). A channel it refuses does NOT fail the load (an upgrade or a webhook typo must not lock every operator
+  out): it is kept in `TenantConfig.refused_channels` with the notifier's reasons and never used; `identity_cli lint` prints one `ERROR:`
+  per refused channel ("the notifier will not send to it: <why>") and exits 1 although the file loads (`IdentityStore.lint_errors`); the
+  hub logs one WARNING per refused channel when it loads a new or changed file (not on an unchanged re-read), and escalation skips it
+  without an "unknown channel" error. This applies to every per-channel refusal, so the structural ones that used to be load errors
+  (http to a non-loopback host, unknown format or key, a non-object channel) are now refused channels too; tenant-level problems
+  (`channels` not an object, more than 20 channels, an escalation naming a channel that does not exist) still fail the load. The
+  unset-secret lint now says "nothing is sent on this channel until it is". tests/server/test_identity.py, test_identity_cli.py,
+  test_inbox_identity.py; RB2, RB3, RB9 to RB12.
+* **B17, malformed approve.** `sentinel_proxy/backend.py` approved `{"decision": "approve"}` with ANY reason (an unknown one was rewritten to
+  `invalid` but still approved), and a non-string reason (a list) raised in the frame handler so the call waited for the 330 s safety
+  net. Now only `human` / `auto` / `policy` (the reasons the hub approves with) approve; any other reason, a deny reason included, is
+  malformed and denied `invalid` (PROPOSAL-1: malformed = deny). tests/proxy/test_backend_decision_frame.py (in-process); RB4, RB5.
+* **B18, gate timeout.** `SENTINEL_GATE_TIMEOUT_S=nan` or `inf` held every call forever (and the proxy safety net, timeout + margin, too);
+  `0` or negative denied every call at once; a typo crashed the hub at import. `gate.gate_timeout_from_env` now accepts only a finite number
+  > 0 and otherwise falls back to 300 with a WARNING, the same rule as `SENTINEL_IDENTITY_RELOAD_S` (fall back loudly, never refuse to start:
+  the fallback is the safe default). The proxy validates `SENTINEL_GATE_TIMEOUT_S` and `SENTINEL_PROXY_GATE_MARGIN_S` (>= 0) the same way
+  (`config._env_seconds`; the proxy cannot import `server/`). tests/server/test_gate.py, tests/proxy/test_backend_decision_frame.py; RB6, RB7.
+* **B19, silent downstream.** A downstream server that never answered `initialize` (or `tools/list`) hung proxy startup forever. Each step
+  is now bounded by `SENTINEL_PROXY_INIT_TIMEOUT_S` (default 30 s, validated like the others) and fails with `DownstreamStartError`
+  ("downstream server 'x' did not answer initialize within 30 s (raise SENTINEL_PROXY_INIT_TIMEOUT_S ...)", exit code 1, the child is
+  killed). tests/proxy/test_downstream_startup_timeout.py (in-process, a child that never writes and one that never lists); RB8.
+Limits: `SENTINEL_PROXY_CONNECT_WAIT_S` is still parsed without a finiteness check (a nan only shortens or skips the first wait for
+the hub: calls are denied `unreachable` until it connects, never approved); out of scope here.

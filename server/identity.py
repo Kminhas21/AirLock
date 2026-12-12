@@ -22,11 +22,12 @@ import re
 import stat
 import threading
 import time
-import urllib.parse
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Any, Mapping
+
+import notify as _notify                                       # the ONE webhook channel validator (notify.validate_channel)
 
 try:
     import jwt as _jwt
@@ -63,11 +64,8 @@ MIN_RSA_BITS = 2048
 
 _ID_RE = re.compile(r"[A-Za-z0-9._@-]{1,64}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
-_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
-_LOOPBACK = ("127.0.0.1", "::1", "localhost")
 _TOP_KEYS = {"version", "tenants", "operators", "agents", "jwt"}
 _TENANT_KEYS = {"name", "policy_file", "gate_timeout_s", "escalation", "channels"}
-_CHANNEL_KEYS = {"type", "url", "format", "secret_env", "include_args", "allow_private", "allow_http_loopback"}
 _OPERATOR_KEYS = {"id", "tenant", "role", "token_sha256", "jwt_sub", "servers"}
 _AGENT_KEYS = {"id", "tenant", "token_sha256", "servers"}
 _JWT_KEYS = {"issuer", "audience", "algorithms", "public_key_file", "jwks_file", "leeway_s"}
@@ -121,6 +119,9 @@ class TenantConfig:
     gate_timeout_s: "float | None"
     levels: tuple
     channels: dict = field(default_factory=dict)
+    # channels notify.validate_channel REFUSES: {name: (reason, ...)}. They never fail the load (a webhook typo must not lock every
+    # operator out), are never used, and are reported as lint ERRORS and as one hub WARNING each at load (D-NEXT robustness, B16)
+    refused_channels: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -184,25 +185,6 @@ def _check_id(v, where: str, errs: list):
     return v
 
 
-def _check_url(url, where: str, errs: list, allow_http_loopback: bool = False) -> bool:
-    if not isinstance(url, str) or not url or len(url) > 2048 or any(ord(c) < 33 or ord(c) == 127 for c in url):
-        errs.append(f"{where}: must be a URL string without spaces or control characters (<= 2048)")
-        return False
-    try:
-        u = urllib.parse.urlsplit(url)
-        host, _ = u.hostname, u.port
-    except ValueError:
-        errs.append(f"{where}: not a valid URL")
-        return False
-    if not host or u.username is not None or u.password is not None:
-        errs.append(f"{where}: needs a host and must not carry credentials")
-        return False
-    if u.scheme == "https" or (u.scheme == "http" and host in _LOOPBACK and allow_http_loopback):
-        return True
-    errs.append(f"{where}: must be https (http is accepted only for loopback hosts with allow_http_loopback: true)")
-    return False
-
-
 def _check_tenant(tid: str, t: Any, errs: list):
     where = f"tenants.{tid}"
     if not isinstance(t, dict):
@@ -222,37 +204,22 @@ def _check_tenant(tid: str, t: Any, errs: list):
     if "gate_timeout_s" in t and (not _is_num(gt) or not 1 <= gt <= 86400):
         errs.append(f"{where}.gate_timeout_s: must be a number between 1 and 86400")
     channels: dict = {}
+    refused: dict = {}
     raw_ch = t.get("channels", {})
     if not isinstance(raw_ch, dict) or len(raw_ch) > MAX_CHANNELS:
         errs.append(f"{where}.channels: must be an object with at most {MAX_CHANNELS} channels")
         raw_ch = {}
     for cname, c in raw_ch.items():
+        # ONE validator (DECISIONS.md D-NEXT robustness): the notifier's own. A channel accepted here is one it will send on; one it
+        # refuses is RECORDED as refused (never used, a lint error, a hub warning), never a load error: no lock-out over a webhook typo.
         cw = f"{where}.channels.{cname}"
-        if not isinstance(cname, str) or not _ID_RE.fullmatch(cname):
-            errs.append(f"{cw}: channel names must match [A-Za-z0-9._@-]{{1,64}}")
+        try:
+            ch = _notify.validate_channel(cname, {"format": "json", **c} if isinstance(c, dict) else c, where=cw)
+        except ValueError as exc:
+            refused[cname] = tuple(getattr(exc, "messages", None) or [f"{cw}: {exc}"])
             continue
-        if not isinstance(c, dict):
-            errs.append(f"{cw}: must be an object")
-            continue
-        m0 = len(errs)
-        for k in c:
-            if k not in _CHANNEL_KEYS:
-                errs.append(f"{cw}: unknown key {_show(k)}")
-        if c.get("type") != "webhook":
-            errs.append(f"{cw}.type: must be 'webhook'")
-        _check_url(c.get("url"), f"{cw}.url", errs, c.get("allow_http_loopback") is True)
-        fmt = c.get("format", "json")
-        if fmt not in ("json", "slack"):
-            errs.append(f"{cw}.format: must be 'json' or 'slack'")
-        se = c.get("secret_env")
-        if "secret_env" in c and (not isinstance(se, str) or not _ENV_NAME.fullmatch(se)):
-            errs.append(f"{cw}.secret_env: must be an environment variable NAME")
-        for flag in ("include_args", "allow_private", "allow_http_loopback"):
-            if flag in c and not isinstance(c[flag], bool):
-                errs.append(f"{cw}.{flag}: must be true or false")
-        if len(errs) == m0:
-            channels[cname] = Channel(cname, "webhook", c["url"], fmt, se, bool(c.get("include_args", False)), bool(c.get("allow_private", False)),
-                                      bool(c.get("allow_http_loopback", False)))
+        channels[cname] = Channel(cname, ch.type, ch.url, ch.format, ch.secret_env, ch.include_args, ch.allow_private,
+                                  ch.allow_http_loopback)
     levels: list = []
     esc = t.get("escalation", {})
     if not isinstance(esc, dict):
@@ -291,7 +258,7 @@ def _check_tenant(tid: str, t: Any, errs: list):
             levels.append(Level(float(after) if _is_num(after) else 0.0, tuple(notify)))
     if len(errs) > n0:
         return None
-    return TenantConfig(tid, name, pf, float(gt) if gt is not None else None, tuple(levels), channels)
+    return TenantConfig(tid, name, pf, float(gt) if gt is not None else None, tuple(levels), channels, refused)
 
 
 def _check_cred(raw: Any, i: int, kind: str, tenants: dict, seen_ids: set, seen_digests: dict, seen_subs: dict,
@@ -660,6 +627,15 @@ class IdentityStore:
             return False
         return self._keys.get(None)[0] != "unavailable"
 
+    def refused_channels(self) -> list:
+        """[(tenant, channel, reasons)] for every channel the notifier refuses (loaded, never used)."""
+        return [(tid, name, why) for tid, cfg in self._tenants.items() for name, why in cfg.refused_channels.items()]
+
+    def lint_errors(self) -> list:
+        """Error-level findings: the file LOADS (nobody is locked out) but something in it never works. identity_cli lint exits 1."""
+        return [f"tenant {tid}: channel {name}: the notifier will not send to it: {'; '.join(why)}"
+                for tid, name, why in self.refused_channels()]
+
     def lint(self) -> list:
         w: list = []
         if self._legacy:
@@ -676,8 +652,9 @@ class IdentityStore:
             if cfg.policy_file and not cfg.policy_file.startswith("builtin:") and not os.path.exists(cfg.policy_file):
                 w.append(f"tenant {tid}: policy_file {cfg.policy_file} does not exist")
             for ch in cfg.channels.values():
-                if ch.secret_env and not self._env.get(ch.secret_env):
-                    w.append(f"tenant {tid}: channel {ch.name}: environment variable {ch.secret_env} is not set (notifications unsigned)")
+                if ch.secret_env and not self._env.get(ch.secret_env):          # the notifier REFUSES to send (secret_unavailable)
+                    w.append(f"tenant {tid}: channel {ch.name}: environment variable {ch.secret_env} is not set: nothing is sent "
+                             f"on this channel until it is (the notifier refuses to send without its signing secret)")
             if cfg.levels and cfg.gate_timeout_s is not None and cfg.levels[-1].after_s >= cfg.gate_timeout_s:
                 w.append(f"tenant {tid}: the last escalation level ({cfg.levels[-1].after_s:g}s) is not before gate_timeout_s")
         for a in self._agents:

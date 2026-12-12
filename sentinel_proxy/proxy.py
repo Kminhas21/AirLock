@@ -22,11 +22,22 @@ from mcp.shared.exceptions import MCPError
 
 from sentinel_proxy.backend import BackendLink, log
 from sentinel_proxy import confine, sandbox
-from sentinel_proxy.config import ConfigError, ProxyConfig, ServerConfig, build_name_map, is_auto, scrub, summarize
+from sentinel_proxy.config import ConfigError, ProxyConfig, ServerConfig, _env_seconds, build_name_map, is_auto, scrub, summarize
 
 
 class SandboxRefused(Exception):
     """A sandboxed server cannot be started with the requested boundary (fail closed; exit code 4)."""
+
+
+INIT_TIMEOUT_ENV = "SENTINEL_PROXY_INIT_TIMEOUT_S"
+DEFAULT_INIT_TIMEOUT_S = 30.0
+
+
+def init_timeout_s() -> float:
+    """Startup bound for EACH of a downstream's `initialize` and `tools/list` (SENTINEL_PROXY_INIT_TIMEOUT_S, default 30 s, a finite
+    number > 0; anything else => the default, said on stderr). Without it a server that never answers hung startup forever
+    (DECISIONS.md D-NEXT robustness, B19)."""
+    return _env_seconds(INIT_TIMEOUT_ENV, DEFAULT_INIT_TIMEOUT_S)
 
 
 class Downstream:
@@ -213,7 +224,23 @@ class Proxy:
             return SandboxRefused(f"server {sc.name!r}: the sandbox refused to start it: {tail[:400]}")
         return DownstreamStartError(f"downstream server {sc.name!r} failed to start: {type(e).__name__}: {e}")
 
+    async def _handshake(self, sc: ServerConfig, session: ClientSession, bound: float) -> list[types.Tool]:
+        """`initialize` then `tools/list`, EACH bounded by `bound` seconds: a server that never answers is a startup failure that names
+        the server, the step and the variable, never a hang (B19)."""
+        for step in ("initialize", "tools/list"):
+            try:
+                with anyio.fail_after(bound):
+                    if step == "initialize":
+                        await session.initialize()
+                    else:
+                        return await self._discover(session)
+            except TimeoutError:
+                raise DownstreamStartError(f"downstream server {sc.name!r} did not answer {step} within {bound:g} s "
+                                           f"(raise {INIT_TIMEOUT_ENV} if it is just slow to start)") from None
+        raise AssertionError("unreachable")
+
     async def start_downstreams(self, stack: AsyncExitStack) -> None:
+        bound = init_timeout_s()
         for name, sc in self.cfg.servers.items():
             d = Downstream(name)
             if sc.sandbox is not None:
@@ -223,21 +250,25 @@ class Proxy:
                 if sc.lifecycle == "per_call":
                     # keyless worker, only for tools/list; then closed (kills it and removes its HOME)
                     async with self.open_session(sc, label=f"{name}:startup") as (session, tap):
-                        await session.initialize()
-                        d.tools = await self._discover(session)
+                        d.tools = await self._handshake(sc, session, bound)
                         await tap.wait_status()
                         d.status = tap.status
                         self._check_status(sc, tap)
                 else:
                     session, tap = await self._enter_session(stack, sc)
-                    await session.initialize()
                     d.session = session
-                    d.tools = await self._discover(session)
+                    d.tools = await self._handshake(sc, session, bound)
                     await tap.wait_status()
                     d.status = tap.status
                     self._check_status(sc, tap)
-            except SandboxRefused:
+            except (SandboxRefused, DownstreamStartError):
                 raise
+            except BaseExceptionGroup as eg:          # raised inside the transport's task group (per_call): keep the clear error
+                for kind in (SandboxRefused, DownstreamStartError):
+                    sub, _ = eg.split(kind)
+                    if sub is not None:
+                        raise _first_leaf(sub) from eg
+                raise self._startup_failure(sc, tap, eg) from eg
             except Exception as e:
                 raise self._startup_failure(sc, tap, e) from e
             d.confinable, d.confine_why = confine.server_confinable(sc)
@@ -491,6 +522,13 @@ PRECHECK_TIMEOUT_S = 2.0
 
 class DownstreamStartError(Exception):
     pass
+
+
+def _first_leaf(eg: BaseExceptionGroup) -> BaseException:
+    e: BaseException = eg
+    while isinstance(e, BaseExceptionGroup):
+        e = e.exceptions[0]
+    return e
 
 
 __all__ = ["Proxy", "DownstreamStartError", "SandboxRefused", "ConfigError"]

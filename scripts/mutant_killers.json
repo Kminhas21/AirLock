@@ -1030,6 +1030,114 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "RB1 D8/D9 registry modes run with an EMPTY registry (only the v3 modes fall back)": {
+   "hash": "95a0085f995254e30ac1dcf22d508a5a32699859fd65848ac9b07db43545f375",
+   "killers": [
+    "tests/server/test_proposal_monitor_registry.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB10 lint reports no error for a refused channel": {
+   "hash": "0214dab07c7edb8cbf793c825bc9f73d5071dbc81f138fa22dbb0930b49c8456",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB11 identity_cli lint exits 0 although a channel is refused": {
+   "hash": "1122b66f2c3cb8f8ac296fb3f4e2dca11c3c4a226f935a13c5f67059197f390e",
+   "killers": [
+    "tests/server/test_identity_cli.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB12 the hub never warns about a refused channel at load": {
+   "hash": "21e0c4b0c532be42e4d5f6ca86dec2c3b91041b0687be8b4abc675f650df61a1",
+   "killers": [
+    "tests/server/test_inbox_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB2 the identity file treats a private-address channel the notifier refuses as usable (lint and hub stay silent)": {
+   "hash": "51e2d14ce74c22aeae08d4854d756d100e13267f5ae098bd695235ea33db13d6",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB3 lint says a channel without its secret is sent unsigned (the notifier sends nothing)": {
+   "hash": "67959f92b1a1f43cb8311d9961b42430c53ea4b31f380ddf2decb4f778c0d61c",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB4 proxy: an approve with an unknown or deny reason still approves": {
+   "hash": "256c4e89db50a3f041835a8927990320c18daa3e80b6bb5c892dbcef99ff11c2",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB5 proxy: a non-string reason raises in the frame handler (the call waits for the safety net)": {
+   "hash": "1d5349d91108ef7631f32ba6a536d2d8a9b5d0ec6b989e92f7247d1caf23bf53",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB6 hub: SENTINEL_GATE_TIMEOUT_S=nan/inf/<=0 is taken as is (calls held forever or denied at once)": {
+   "hash": "05d99ee603ead547bef66ab1bff1f8628319e7c6e67a52af785318eafff375d3",
+   "killers": [
+    "tests/server/test_gate.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB7 proxy: a nan/inf/negative timeout from the environment is taken as is": {
+   "hash": "b75d8f25548dde28581351e4116dd0fd12257e90f8f2a2deb4f2762c5fd00edb",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB8 proxy startup waits forever for a downstream that never answers initialize": {
+   "hash": "b50962e0dd9422e0a610a9454a57a089ce09de3229dd71247b495ccece8de69b",
+   "killers": [
+    "tests/proxy/test_downstream_startup_timeout.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB9 a channel the notifier refuses fails the identity load again (a webhook typo locks every operator out)": {
+   "hash": "685adca32b15eb3679c5bb155dd5b51ed7ebf91e4c8334c60c9cf70dce4fe01e",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "T1 a tier drops its own stages (rank compared with > instead of >=)": {
    "hash": "0ff6ce646c1c0d60e7d559283047c33919496a2c3288827f3a6b3a7cefcd7f0a",
    "killers": [
@@ -2723,6 +2831,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "1f518708b704ff6cf3bf1106753a71d4e52f65659b76100a9b30d6e2ea411bae",
+ "mutants_hash": "78beba2ba01990534334304a2b28ddcb699a60369f57f9c91ca975a8b2621086",
  "schema": 1
 }

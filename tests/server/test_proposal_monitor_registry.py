@@ -141,11 +141,13 @@ def _bad_registry(kind, tmp_path):
     if kind == "duplicate_ids":
         e = {"id": "a", "kind": "external", "party": "acme", "match": {"email": "a@b.example"}}
         return write_reg(tmp_path, {"version": 1, "entries": [e, dict(e, match={"email": "c@d.example"})]})
+    if kind == "no_entries":         # D-NEXT robustness (B11): a valid but EMPTY registry is no registry, for D8/D9 as for v3
+        return write_reg(tmp_path, {"version": 1, "entries": []})
     raise AssertionError(kind)
 
 
 @pytest.mark.parametrize("mode", REGISTRY_MODES)
-@pytest.mark.parametrize("kind", ["unset", "missing", "unparseable", "not_object", "bad_kind", "duplicate_ids"])
+@pytest.mark.parametrize("kind", ["unset", "missing", "unparseable", "not_object", "bad_kind", "duplicate_ids", "no_entries"])
 def test_unusable_registry_falls_back_to_action_sim_loudly(monkeypatch, tmp_path, caplog, mode, kind):
     _minilm_or_skip()
     select(monkeypatch, mode, _bad_registry(kind, tmp_path))
@@ -154,6 +156,8 @@ def test_unusable_registry_falls_back_to_action_sim_loudly(monkeypatch, tmp_path
     assert f.requested == mode and f.mode == "action_sim"
     warns = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert any(mode in w and "action_sim" in w for w in warns), warns
+    if kind == "no_entries":
+        assert "has no entries" in f.reason and any("has no entries" in w for w in warns), (f.reason, warns)
     info = live_drift.monitor_info()
     assert info["monitor"] == "action_sim" and info["requested_monitor"] == mode and info["registry"] is None
     # and the fallback really is the D3 monitor: it alerts on a near-identical effect after a denial

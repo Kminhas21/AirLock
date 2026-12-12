@@ -262,6 +262,36 @@ async def test_unusable_identity_file_refuses_everything(tmp_path, caplog):
     assert ws2.sent == [{"event": "hello_reject", "reason": "unauthorized"}] and ws2.closed_code == 1008
 
 
+async def test_refused_channels_are_logged_once_per_channel_at_load_and_never_used(tmp_path, caplog):
+    """D-NEXT robustness (B16): a channel the notifier refuses does not fail the load (no lock-out); the hub logs ONE WARNING per refused
+    channel when the file is (re)loaded, none for an unchanged re-read, and escalation skips it without an 'unknown channel' error."""
+    import logging
+    import os
+    d = data()
+    d["tenants"]["acme"]["channels"]["manager"]["url"] = "https://10.0.0.7/hook"
+    d["tenants"]["acme"]["channels"]["bad@name"] = {"type": "webhook", "url": URL}
+    f = tmp_path / "id.json"
+    f.write_text(json.dumps(d))
+    os.chmod(f, 0o600)
+    hub = InboxHub()
+    with caplog.at_level(logging.WARNING, logger="inbox_hub"):
+        await hub.setup_identity_from_env({"SENTINEL_IDENTITY_FILE": str(f)})
+        await hub.refresh_identity()                                   # unchanged file: no second warning
+    try:
+        assert hub.identity is not None and not hub.identity_broken
+        warns = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "will not send" in r.getMessage()]
+        assert len(warns) == 2, warns
+        assert any("manager" in w and "acme" in w and "private" in w for w in warns), warns
+        assert any("bad@name" in w for w in warns), warns
+        assert hub._channel("acme", "oncall") is not None
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="inbox_hub"):
+            assert hub._channel("acme", "manager") is None
+        assert not [r for r in caplog.records if "unknown channel" in r.getMessage()]
+    finally:
+        await hub.stop_identity_watch()
+
+
 # ------------------------------------------------------------------ tenancy
 async def test_two_tenants_see_only_their_own_everything():
     w = World()
