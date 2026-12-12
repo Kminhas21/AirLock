@@ -454,6 +454,15 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FSC1 the policy_shared rule result is shown as an unknown failure": {
+   "hash": "c9ff03effb52189d253fed01568ca067dd2b5e00bbefcebe0df77f52779cd8f9",
+   "killers": [
+    "frontend/src/lib/inboxRoute.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "FW1 the card does not show that a held call is a write": {
    "hash": "d9a2a35f8ec0feca5771006c83e14dd5dfc63d886d14e9dc215c29609d0a295e",
    "killers": [
@@ -1025,6 +1034,105 @@
    "hash": "56d922f2f4c8b9236913855b88d3054effea68eea19888c32a8d5b551b40429c",
    "killers": [
     "tests/server/test_proposal_monitor_registry_v3.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC1 hub: an empty server label is trusted when the hello declared it": {
+   "hash": "d35742bd88e04f22a9e358b2faace3948ad115c284bffddb0cf8305e61202976",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC10 identity lint: tenants naming one policy_file are not reported": {
+   "hash": "f2ae5e02c5e8820907d7da533b38965d4010ad395af8c6b41e224db3f72c23b1",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC11 hub: a proxy_result for a call denied `invalid` (never run, never shown) is logged and broadcast": {
+   "hash": "7d9491cbfa6cace3e7e74a8dbd7c09a8f6af78fdaf0a99237f8393d8e2706286",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC2 hub: a server label the proxy never declared at hello is trusted": {
+   "hash": "983f9c4191639f62f6676260f5b07f8db5005ce38561ceea80737baf8d156c1b",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC3 hub: a server label outside the agent's live allowlist is trusted": {
+   "hash": "5780133785bbad1f9d4f848262fe850cc8e6384f9f3d40abb6ad457292e3cc63",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC4 hub: the label verdict is computed but a refused call still goes on (policy, Inbox)": {
+   "hash": "71503a69d329e467423d0fcf135ef2f5f07ef0777ef3519af77ca63133c18560",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC5 hub: a policy file that another tenant also loads is not seen as shared": {
+   "hash": "589ea0d779e142246d46b2df00481b640a5eb47f1711a08de1ddf1b1ba696ef8",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC6 hub: policy files are compared as strings (a symlink or `..` spelling of one file is not shared)": {
+   "hash": "3a1ed31290b103f1645895cc5705b671815ccbe4d8112d737358f6f4a7893181",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC7 hub: the Inbox is offered standing rules on a policy shared with another tenant": {
+   "hash": "97eca0c0b242de14f4c8baae60f1910cf837ee950e2f1d6a3f87e06f86825b1f",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC8 hub: a standing rule is written into a policy shared with another tenant": {
+   "hash": "1dae87097655c13048263ac085bd5695f650f58454a7d3a04bd8e73cfeed704f",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC9 identity lint: tenants falling back to one SENTINEL_POLICY are not reported": {
+   "hash": "a667eeb30000c9119c3ea2258ed473f086b642301896a2ea7999c773fff6b95f",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
    ],
    "kind": "single",
    "runner": "pytest",
@@ -2723,6 +2831,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "1f518708b704ff6cf3bf1106753a71d4e52f65659b76100a9b30d6e2ea411bae",
+ "mutants_hash": "b4f3198c81b3a1144251c7f50b2e2da2232adbe84bac44937d02c96f98be9dab",
  "schema": 1
 }

@@ -400,7 +400,7 @@ async def test_a_decision_is_refused_if_the_file_changed_while_the_cache_still_h
 async def test_revoked_admin_cannot_add_a_standing_rule(rig, tmp_path, monkeypatch):
     pol = tmp_path / "pol.json"
     pol.write_text(json.dumps({"version": 1, "default": "ask", "rules": []}))
-    monkeypatch.setenv("SENTINEL_POLICY", str(pol))
+    rig.rewrite(data(acme_policy=pol))          # acme's OWN file: a SENTINEL_POLICY shared with globex is never writable (hub-scope)
     monkeypatch.setenv("SENTINEL_POLICY_WRITABLE", "1")
     alice = await rig.ui(TOK["alice"])
     await rig.proxy(TOK["ci"], "s1")
@@ -691,7 +691,7 @@ def test_jwt_key_file_replaced_drops_existing_jwt_principals(tmp_path):
 async def test_rule_not_written_if_revoked_while_its_log_record_is_written(rig, tmp_path, monkeypatch):
     pol = tmp_path / "pol.json"
     pol.write_text(json.dumps({"version": 1, "default": "ask", "rules": []}))
-    monkeypatch.setenv("SENTINEL_POLICY", str(pol))
+    rig.rewrite(data(acme_policy=pol))          # acme's OWN file: a SENTINEL_POLICY shared with globex is never writable (hub-scope)
     monkeypatch.setenv("SENTINEL_POLICY_WRITABLE", "1")
     tl = Timeline()
     store = FakeStore(tl)

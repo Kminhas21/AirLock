@@ -566,3 +566,45 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
+
+## D-NEXT hub-scope: the per-call server label is checked; a policy shared by two tenants is never written (review findings B7, B5)
+Problem (B7): the `server` a proxy names on each `proxy_call` was never compared with anything: not with the servers its hello declared,
+not with the agent's allowlist; even `""` passed. Policy rules (`when.server`) and operator `servers` scopes trust that label, so an agent
+that declared only `shell` could label a call `docs` and get a `docs`-only allow rule, or have it shown to (and approved by) an operator
+scoped to `docs`. Problem (B5): a tenant without its own `policy_file` uses the global `SENTINEL_POLICY`; with `SENTINEL_POLICY_WRITABLE=1`
+its admin could write "always allow" rules into that file, which every other tenant on it then loads (cross-tenant standing rules).
+Design (B7): `InboxHub._label_problem` runs in `_run_call_inner` right after the frame's shape check, before the monitor, the policy, the
+event log and any UI: the label must be non-empty, an EXACT member of the hello's `servers` (no glob, no case folding) and, in identity
+mode, inside the live principal's allowlist (`fnmatchcase`, as at hello; an identity-mode session without a principal is refused). A
+failure is denied `invalid` (a reason every proxy already knows; no new wire vocabulary) with one WARNING naming session, agent and the
+(truncated, repr'd) label. It is not written to the event log, like the other malformed calls denied `invalid`. An agent without an
+allowlist is still bound to its hello. The allowlist half is defence in depth: no real flow reaches it (a hello outside the allowlist is
+refused with `forbidden_server`; an identity re-read that narrows the allowlist below the hello closes the session (D34), and until that
+re-read the session's principal is the old one as well), so its test (and the killer of mutant SC3) narrows the principal by hand.
+A call denied `invalid` (bad shape, bad label, too many in flight, an unexpected error) has its id reserved first (duplicate check), so
+its id stays used, but it is marked `no_result`: a later `proxy_result` for it is ignored (no `call_result` record, no `inbox_result`
+broadcast for a call no UI saw). Review follow-up; mutant SC11. The legitimate path is unchanged: the shipped proxy labels each call with a key of its own
+`servers` config, which it declares at hello in full.
+Design (B5): standing rules are refused for a tenant whose effective policy file (its `policy_file`, else `SENTINEL_POLICY`) is also the
+effective policy of ANY other tenant in the current identity store, compared as files (`os.path.samefile`, else `realpath`: a symlink,
+`..` or a hard link is the same file). `_writable_policy` returns `"policy_shared"` and the request answers `inbox_rule_result {ok: false,
+reason: "policy_shared"}` BEFORE the write-ahead record (nothing is logged or written); `_capabilities` reports `policy_writable: false`
+so the Inbox does not offer the buttons. `not_writable` (switch off, builtin, no file) still wins. Identity mode without a usable store
+counts as shared (fail closed; unreachable in practice, decisions are refused first). Legacy mode (one implicit tenant) is unchanged.
+The frontend closed set gains `policy_shared` ("this policy file is shared with another tenant, so a rule written here would apply to them
+too (give your tenant its own policy file)"); anything outside the set is still the generic "Rule not added". `identity_cli lint` warns
+when two or more tenants have no `policy_file` (they share `SENTINEL_POLICY`) or name the same `policy_file` (after normpath; lint does
+not resolve symlinks, the hub does).
+Why not "refuse whenever more than one tenant exists and this one has no policy_file": it misses two tenants naming one file, and it
+needlessly refuses the one tenant left on `SENTINEL_POLICY` when every other tenant has its own file (nobody else loads it then). One
+rule, "the file is nobody else's", covers both.
+Limits: (1) the label is only as honest as the proxy: an agent running its own proxy can still name any server it is ALLOWED to use for a
+call that really goes elsewhere (the hub cannot see where a call goes); this fix stops it from borrowing a server outside its hello and
+allowlist. Keep agent allowlists tight. (2) The B5 check runs once per request, under the rule lock and after the identity re-read; an
+identity edit that makes the file shared in the milliseconds before the write is not re-checked. (3) Rules written while a tenant was the
+only one on a file stay there and apply to any tenant that later starts sharing it (docs/identity.md says to review the file). (4) Two
+tenants on one READ-ONLY policy (`SENTINEL_POLICY_WRITABLE` unset) still share its rules; that is configuration, not a write by a tenant.
+Mutants SC1-SC11 (hub label checks, results of refused calls, shared-file detection, capabilities, rule write, lint) and FSC1 (frontend closed set).
+Tests: tests/server/test_server_label_scope.py, tests/server/test_tenant_rule_isolation.py, frontend/src/lib/inboxRoute.test.ts and
+inboxView.test.ts (policy_shared). Existing tests that sent undeclared hostile labels now declare them at hello (they test that names are
+data, not that undeclared names pass); two D34 rule tests now give acme its own `policy_file` (a shared `SENTINEL_POLICY` is refused first).

@@ -303,6 +303,7 @@ describe("reduceInbox", () => {
       expect(rr({ ok: true, rule_id: "ui-allow-ab", reason: "ok" })).toEqual({ ok: true, rule_id: "ui-allow-ab", reason: "ok" });
       expect(rr({ ok: false, rule_id: null, reason: "cannot_build" })).toEqual({ ok: false, rule_id: null, reason: "cannot_build" });
       expect(rr({ ok: false, reason: "rate_limited" })!.reason).toBe("rate_limited");
+      expect(rr({ ok: false, reason: "policy_shared" })!.reason).toBe("policy_shared");
       expect(rr({ ok: false, reason: "__proto__" })!.reason).toBe("unknown");
       expect(rr({ ok: false, reason: "<script>" })).toEqual({ ok: false, rule_id: null, reason: "unknown" });
       expect(rr({ ok: "yes", reason: "ok" })!.ok).toBe(false);

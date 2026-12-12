@@ -21,6 +21,25 @@ The file stores only SHA-256 digests of tokens (0600, atomic writes, `.bak`). Lo
 ## Roles and tenants
 `viewer` sees; `approver` approves/denies; `admin` also creates standing rules. A tenant's operators see ONLY their tenant's sessions, calls, alerts, history and rule results; a decision on another tenant's call is silently ignored. Operator `servers` globs limit which downstream servers they may decide for; agent `servers` globs limit what a proxy may declare (`forbidden_server`). Session ids are scoped per tenant. Per tenant you can set `policy_file` and `gate_timeout_s`.
 
+**The server label of each call is checked.** Policy rules (`when.server`) and operator `servers` scopes trust the `server` a proxy names on
+each call, so the hub accepts a call only if that label is non-empty, is one of the servers the proxy declared in its hello (exact match), and
+is inside the agent's CURRENT `servers` allowlist. Anything else is denied `invalid` at once (a WARNING in the hub log naming the session
+and agent): it is never held, shown to an operator, evaluated by the policy or written to the event log as a proposed call. An agent with no
+`servers` allowlist is still bound to what its hello declared. The label is only as true as the proxy: an agent that runs its own proxy can
+still call a downstream server by any name it is ALLOWED to use (the hub cannot see where a call really goes); keep agent allowlists tight.
+
+**Standing rules and tenants.** A tenant without its own `policy_file` uses `SENTINEL_POLICY`. When one policy file is the effective
+policy of more than one tenant (two or more tenants without `policy_file`, or tenants whose `policy_file` names the same file), a standing rule written by one tenant's admin would apply to the others, so the hub refuses standing
+rules for every tenant on that file: `inbox_rule_result {ok: false, reason: "policy_shared"}`, the file is not touched, and the Inbox does
+not offer "Always allow/deny/ask" (`policy_writable: false`). With `SENTINEL_POLICY_WRITABLE=1` and several tenants, give each tenant its
+own `policy_file`. The hub decides "same file" when the rule is written, on the files themselves: another spelling (`..`, `//`), a
+symlink or a hard link to the same file counts as shared. `identity_cli lint` only compares the paths as written after normalising
+them (`..`, `//`): it warns about tenants without `policy_file` and about identical paths, but not about a symlink or hard link to
+another tenant's file. A single tenant on `SENTINEL_POLICY`, or the one tenant
+left on it when every other tenant has its own file, may still write it. The check runs when the request is handled (after the identity
+re-read); rules written BEFORE a second tenant started sharing the file stay in it and apply to that tenant too: review the file when
+you add a tenant without its own `policy_file`.
+
 ## Escalation and notifications
 `escalation.levels: [{"after_s": 60, "notify": ["oncall"]}, ...]`: when a held call is still unanswered at each level its card is marked Escalated and the named channels are notified (an empty `notify` only marks the card). The gate timeout (deny) still applies at the end.
 Channels are webhooks (`json` or `slack` body), https only (plain http to loopback only with `allow_http_loopback: true`), optional `secret_env` for an HMAC signature header (an unavailable secret means the channel does not send, never unsigned), redirects off, private addresses refused unless `allow_private`, 5 s timeout, 2 retries, circuit breaker.

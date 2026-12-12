@@ -565,6 +565,32 @@ MUTANTS = [
      "except Exception:                                  # noqa: B" "LE001", "except SyntaxError:                                # noqa: BLE001", 1),
     ("T54 the PR branch is pasted into the lookup URL (a name with & or # changes the query)", ".github/workflows/ci.yml",
      'ci.yml/runs" -f branch="$BRANCH" -f event=workflow_dispatch -f per_page=50', 'ci.yml/runs?branch=$BRANCH&event=workflow_dispatch&per_page=50"', 1),
+    # the hub checks the per-call server label; one tenant's admin never writes another tenant's policy (DECISIONS.md hub-scope, review B7/B5)
+    ("SC1 hub: an empty server label is trusted when the hello declared it", "server/inbox_hub.py",
+     '        if not server:\n            return "that is empty"', '        if False:\n            return "that is empty"', 1),
+    ("SC2 hub: a server label the proxy never declared at hello is trusted", "server/inbox_hub.py",
+     '        if server not in session.servers:\n            return "that was not declared at hello"',
+     '        if False:\n            return "that was not declared at hello"', 1),
+    ("SC3 hub: a server label outside the agent's live allowlist is trusted", "server/inbox_hub.py",
+     '            if pr.servers is not None and not any(fnmatch.fnmatchcase(server, g) for g in pr.servers):\n                return "outside',
+     '            if False:\n                return "outside', 1),
+    ("SC4 hub: the label verdict is computed but a refused call still goes on (policy, Inbox)", "server/inbox_hub.py",
+     '        if why is not None:\n            logger.warning("inbox: session %s (agent %s) sent a call with server label',
+     '        if False:\n            logger.warning("inbox: session %s (agent %s) sent a call with server label', 1),
+    ("SC11 hub: a proxy_result for a call denied `invalid` (never run, never shown) is logged and broadcast", "server/inbox_hub.py",
+     '                or call_id in session.no_result or status not in ("ok", "error"):', '                or status not in ("ok", "error"):', 1),
+    ("SC5 hub: a policy file that another tenant also loads is not seen as shared", "server/inbox_hub.py",
+     '            if other and _same_file(other, path):\n                return True', '            if False:\n                return True', 1),
+    ("SC6 hub: policy files are compared as strings (a symlink or `..` spelling of one file is not shared)", "server/inbox_hub.py",
+     '        return os.path.samefile(a, b)\n    except (OSError, ValueError):', '        return False\n    except (OSError, ValueError):', 1),
+    ("SC7 hub: the Inbox is offered standing rules on a policy shared with another tenant", "server/inbox_hub.py",
+     '            if path and not self._policy_shared(principal, path):', '            if path:', 1),
+    ("SC8 hub: a standing rule is written into a policy shared with another tenant", "server/inbox_hub.py",
+     '        if self._policy_shared(principal, path):\n            return "policy_shared"', '        if False:\n            return "policy_shared"', 1),
+    ("SC9 identity lint: tenants falling back to one SENTINEL_POLICY are not reported", "server/identity.py",
+     '        if len(fallback) > 1:', '        if False:', 1),
+    ("SC10 identity lint: tenants naming one policy_file are not reported", "server/identity.py",
+     '            if len(tids) > 1:', '            if False:', 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.
@@ -583,6 +609,8 @@ FRONTEND_MUTANTS = [
     ("F3 sanitiser removes nothing", "frontend/src/lib/safeText.ts", '.replace(UNSAFE, "")', '.replace(UNSAFE, "$&")', 1),
     ("F5 the standing-rule frame is built without confirm=true semantics (unknown verdicts are offered)", "frontend/src/lib/inboxView.ts", "confirm: true as const", "confirm: false as unknown as true", 1),
     ("F6 the UI offers standing rules although the hub says it is not writable", "frontend/src/lib/inboxRoute.ts", "policy_writable: isRec(event.capabilities) && event.capabilities.policy_writable === true,", "policy_writable: true,", 1),
+    ("FSC1 the policy_shared rule result is shown as an unknown failure", "frontend/src/lib/inboxRoute.ts",
+     '  "policy_shared",\n]);', ']);', 1),
     ("F4 result panel is raw text again", "frontend/src/components/NodeDetail.tsx", "<AgentText text={data.result} />", "<pre className=\"detail-code\">{String(data.result)}</pre>", 1),
 ]
 

@@ -12,7 +12,7 @@
 - **Make it standing** (only if the backend runs with `SENTINEL_POLICY=<file>` AND `SENTINEL_POLICY_WRITABLE=1`): "Always allow like this", "Always deny", "Always ask". A confirm step states the scope in words:
   *exact arguments*, *this tool under the same folder*, or (deny/ask only) *this tool, any arguments*. The backend builds the rule from the call you are looking at (the browser never sends a rule), validates the whole policy,
   writes it atomically (previous bytes kept in `<file>.bak`) and logs it first when the event log is on. **Rules apply to NEW proxy sessions only**; the call on screen is still yours to decide.
-  At most 20 rule requests per minute. Closed set of outcomes: ok, not_writable, not_confirmed, unknown_call, scope_not_allowed, cannot_build, invalid_policy, write_failed, log_unavailable, rate_limited.
+  At most 20 rule requests per minute. Closed set of outcomes: ok, not_writable, not_confirmed, unknown_call, scope_not_allowed, cannot_build, invalid_policy, write_failed, log_unavailable, rate_limited, policy_shared (identity mode: the policy file is also another tenant's, see docs/identity.md).
 
 ## Drift threshold
 `drift_update` events now carry the detector's active threshold; the chart line and the node drawer use it (recorded replays without it fall back to 3.368). UI and backend can no longer disagree (B18).

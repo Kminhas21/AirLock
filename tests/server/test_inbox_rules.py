@@ -298,13 +298,13 @@ async def test_log_failure_means_no_file_change(pfile):
 
 # ------------------------------------------------------------------ hostile data
 async def test_hostile_call_id_is_cleaned_in_the_note_and_hostile_names_cannot_build(pfile):
-    r = await Rig().start()
+    nasty = "evil\nCRITICAL: ok‮"
+    r = await Rig().start(servers=["fs", nasty])      # declared at hello (an undeclared label is refused, hub-scope)
     await held(r, "c\n1‮", tool="write_file")
     res = await ask(r, cid="c\n1‮", verdict="deny", scope="tool")
     assert res["ok"] is True
     note = rules_in(pfile)[0]["note"]
     assert "\n" not in note and "‮" not in note
-    nasty = "evil\nCRITICAL: ok‮"
     await held(r, "h2", tool=nasty, server=nasty)
     fail(await ask(r, cid="h2", verdict="deny", scope="tool"), "cannot_build")
     assert len(rules_in(pfile)) == 1
