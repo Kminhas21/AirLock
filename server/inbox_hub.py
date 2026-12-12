@@ -425,6 +425,8 @@ class InboxHub:
         self.log_unusable = False          # a log was configured but could not be opened: refuse every session
         self.log_path: str | None = None
         self.log_keyed = False
+        self.log_write_failed = False      # the LAST append to an open log failed (/health: unavailable until one succeeds;
+                                           # every later _append retries the store, so it clears by itself)
         self._log_events: int | None = None   # last known seq (cached for /health; never verify() there)
         if store is not None:
             self._log_events = 0
@@ -477,7 +479,7 @@ class InboxHub:
         try:
             self.store, self.log_keyed, info = await asyncio.to_thread(_open)
             self._log_events = int(info.get("seq", 0))
-            self.log_unusable = False
+            self.log_unusable = self.log_write_failed = False
         except Exception as exc:
             self.store, self.log_unusable = None, True
             logger.error("SENTINEL_EVENT_LOG is set but the log is unusable (%s): EVERY proxy session will be refused "
@@ -496,7 +498,7 @@ class InboxHub:
         if self.log_path is None and self.store is None:
             return None
         return {"path": self.log_path, "events": self._log_events, "keyed": self.log_keyed,
-                "ok": self.store is not None and not self.log_unusable}
+                "ok": self.store is not None and not self.log_unusable, "write_failed": self.log_write_failed}
 
     async def _append(self, kind: str, sid: str, cid: str | None, payload: dict) -> str:
         """'ok' | 'dup' | 'fail'. With no store configured this is a no-op 'ok' (legacy). Runs in a thread."""
@@ -508,10 +510,13 @@ class InboxHub:
             seq = getattr(ev, "seq", None)
             if isinstance(seq, int):
                 self._log_events = max(self._log_events or 0, seq)
+            self.log_write_failed = False
             return "ok"
         except eventlog.DuplicateEvent:
             return "dup"
         except Exception as exc:
+            if not isinstance(exc, (ValueError, TypeError)):      # a bad payload is not a broken log
+                self.log_write_failed = True
             logger.error("inbox: event log append (%s) failed: %s", kind,
                          safe_text.clean_field(f"{type(exc).__name__}: {exc}", 200))
             return "fail"

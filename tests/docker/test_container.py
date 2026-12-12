@@ -34,7 +34,9 @@ def test_the_image_starts_healthy_runs_as_non_root_and_has_the_model_baked_in(st
     assert c.health() == "healthy"
     assert sh("docker", "exec", c.id, "id", "-u").stdout.strip() == "10001"
     h = c.get_json("/health")
-    assert h["status"] == "ok"
+    # EMBEDDINGS=0: the rules fallback is "degraded" (HTTP 200, still healthy), never "ok"
+    assert h["status"] == ("ok" if EMBEDDINGS else "degraded"), h
+    assert h["reasons"] == ([] if EMBEDDINGS else ["monitor_fallback", "embedder_fallback"]), h
     if EMBEDDINGS:
         assert h["embedder"] == "minilm" and h["monitor"] == "action_sim", f"the baked-in model was not used (no network needed at run time): {h}"
     else:        # built with EMBEDDINGS=0: the documented LOUD fallback, never a silent one
@@ -55,7 +57,7 @@ def test_the_ui_is_served_with_security_headers_and_the_api_routes_still_win(sta
     body = r.read().decode()
     assert r.status == 200 and "<div id=\"root\">" in body or "<div id='root'>" in body or "id=\"root\"" in body
     assert r.headers["X-Content-Type-Options"] == "nosniff" and r.headers["X-Frame-Options"] == "DENY"
-    assert c.get_json("/health")["status"] == "ok"
+    assert c.get_json("/health")["status"] == ("ok" if EMBEDDINGS else "degraded")
     import re
     asset = re.search(r'/assets/[\w\-.]+\.js', body).group(0)
     a = urllib.request.urlopen(c.url(asset), timeout=10)

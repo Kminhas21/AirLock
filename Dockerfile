@@ -124,6 +124,7 @@ RUN --mount=type=bind,from=gate,source=/gate,target=/mnt/gate test -f /mnt/gate/
 USER sentinel
 VOLUME ["/var/lib/sentinel"]
 EXPOSE 8080
+# urlopen raises on HTTP 503: /health is 503 only when the hub cannot accept a proxy session ("unavailable"); "degraded" stays healthy
 HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('SENTINEL_PORT', '8080'), timeout=4)"]
 ENTRYPOINT ["sentinel-entrypoint"]

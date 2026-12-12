@@ -93,20 +93,20 @@ def test_the_real_app_serves_the_ui_only_when_asked_and_keeps_its_own_routes(ui_
     code = (
         "import json; from fastapi.testclient import TestClient; import main; c = TestClient(main.app)\n"
         "r = c.get('/'); h = c.get('/health')\n"
-        "print(json.dumps({'root': r.status_code, 'title': '<title>ui</title>' in r.text, 'health': h.json()['status'], 'inbox_ws_unauth': None}))\n"
+        "print(json.dumps({'root': r.status_code, 'title': '<title>ui</title>' in r.text, 'health': h.json()['status'], 'reasons': h.json()['reasons'], 'inbox_ws_unauth': None}))\n"
         "try:\n"
         "    with c.websocket_connect('/inbox/ws'):\n"
         "        pass\n"
         "except Exception as e:\n"
         "    print(type(e).__name__)\n")
-    env = {**os.environ, "SENTINEL_EMBEDDER": "stub", "HF_HUB_OFFLINE": "1"}
+    env = {**os.environ, "SENTINEL_EMBEDDER": "stub", "SENTINEL_MONITOR": "rules", "HF_HUB_OFFLINE": "1"}   # as asked; no token: /health is "degraded" for no_credentials only
     env.pop("SENTINEL_WS_TOKEN", None)
     served = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "server", env={**env, "SENTINEL_UI_DIR": str(ui_dir)}, capture_output=True, text=True, timeout=120)
     assert served.returncode == 0, served.stderr
-    assert '"root": 200' in served.stdout and '"title": true' in served.stdout and '"health": "ok"' in served.stdout
+    assert '"root": 200' in served.stdout and '"title": true' in served.stdout and '"health": "degraded", "reasons": ["no_credentials"]' in served.stdout
     assert "WebSocketDisconnect" in served.stdout                              # /inbox/ws still refuses unauthenticated clients: the mount did not shadow it
     plain = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "server", env=env, capture_output=True, text=True, timeout=120)
-    assert '"root": 404' in plain.stdout and '"health": "ok"' in plain.stdout   # without SENTINEL_UI_DIR nothing is served
+    assert '"root": 404' in plain.stdout and '"health": "degraded", "reasons": ["no_credentials"]' in plain.stdout   # without SENTINEL_UI_DIR nothing is served
 
 
 # ------------------------------------------------------------------------------------------------------------------------------------ journeys vs the product

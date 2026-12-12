@@ -81,7 +81,8 @@ It installs Docker, Compose and Caddy; checks that the data disk is a whole, unm
 the root or `/boot` partition), formats it only if it has no filesystem yet and mounts it at `/var/lib/sentinel`; writes `.env` with
 fresh secrets (the admin and agent tokens and the event-log key also go to `/root/sentinel-initial-tokens.txt`);
 builds the image (about 2,000 tests run inside the build, so allow 15-30+ minutes on a t3.large; the image only exists if they
-pass); waits for `/health`; checks that the backend sees each real client address behind Caddy; then configures Caddy and waits
+pass); waits for `/health` and prints its `status` (`ok`; `degraded` is a warning with the reason codes; `unavailable` stops the
+script with them); checks that the backend sees each real client address behind Caddy; then configures Caddy and waits
 for `https://sentinel.example.com/health`.
 
 - **Check:** the script ends with `done` and `https://sentinel.example.com is up`. Warnings are printed as `setup: warning: ...`.
@@ -171,3 +172,6 @@ the Elastic IP, delete the snapshots and the lifecycle policy, remove the DNS re
 - *Sign-in loops or "Disconnected"*: the address you opened is not exactly `SENTINEL_ALLOWED_ORIGINS` in `/opt/sentinel/.env`
   (`https://` and the same host name), see `docs/RUNNING.md` section 8.
 - *`/health` says `"monitor":"rules"`*: the embedding model did not load, so auto-approvals are off; `docker compose logs sentinel`.
+- *The container is `unhealthy` / `/health` answers 503 `"status":"unavailable"`*: the hub refuses every session; `reasons` says
+  why (`event_log_unavailable`: usually `SENTINEL_LOG_KEY` in `/opt/sentinel/.env` no longer matches the log; `identity_unusable`:
+  the identity file is broken). See `docs/RUNNING.md` section 8.

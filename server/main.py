@@ -5,8 +5,9 @@ This is the entry point. Run with:
     uvicorn main:app --reload --port 8080
 
 Endpoints:
-    GET  /health  — Returns {"status": "ok", "monitor": <ACTIVE monitor>, "embedder": "minilm"|"stub"|"none",
-                             "monitor_errors": <count>}
+    GET  /health  — Returns {"status": "ok"|"degraded"|"unavailable", "reasons": [<short codes>], "monitor": <ACTIVE monitor>,
+                             "embedder": "minilm"|"stub"|"none", "monitor_errors": <count>, ...}; HTTP 503 when "unavailable"
+                             (server/health_view.py health_status has the table)
     GET  /models  — Returns list of available models for the frontend dropdown
     WS   /ws      — WebSocket endpoint for the full agent session
     WS   /proxy/ws, /inbox/ws — MCP proxy side / approval-inbox UI side (server/inbox_hub.py)
@@ -18,6 +19,7 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 import events
@@ -67,9 +69,12 @@ app.add_middleware(
 @app.get("/health")
 async def health(request: Request):
     """Health check; also says which proposal monitor and embedder are ACTIVE (a stub fallback is visible here).
+    ``status`` is the truth about sessions: "ok" | "degraded" (200) | "unavailable" (503: no proxy session can be accepted),
+    with short ``reasons`` codes (health_view.health_status).
     File paths and fallback messages are shown only to a caller allowed to see them (server/health_view.py)."""
     # monitor_info() may load the embedding model on first use, so keep it off the event loop
     info = await asyncio.to_thread(monitor_info)
+    active = info
     detail = health_view.detail_allowed(request.query_params.get("token"), request.headers.get("authorization"))
     if not detail:
         info = health_view.public_view(info)
@@ -81,11 +86,37 @@ async def health(request: Request):
     if log_info is not None:
         info = {**info, "event_log": health_view.event_log_view(log_info, detail)}
     policy_path = (os.environ.get("SENTINEL_POLICY") or "").strip()
+    policy_usable = None
     if policy_path:
         import policy as policy_mod
         pol, _why = await asyncio.to_thread(policy_mod.load_policy_file, policy_path)
+        policy_usable = pol is not None
         info = {**info, "policy": health_view.policy_view(policy_path, pol, detail)}
-    return {"status": "ok", **info}
+    status, reasons = health_view.health_status(
+        monitor=active.get("monitor"), requested_monitor=active.get("requested_monitor"),
+        embedder=active.get("embedder"), requested_embedder=_requested_embedder(),
+        identity_usable=(None if not inbox_hub.identity_mode else inbox_hub.identity is not None),
+        event_log_ok=None if log_info is None else bool(log_info.get("ok")),
+        event_log_write_failed=bool(log_info and log_info.get("write_failed")),
+        policy_usable=policy_usable, tenant_policies_usable=await asyncio.to_thread(_tenant_policies_usable),
+        credentials_configured=inbox_hub.identity_mode or bool(os.environ.get("SENTINEL_WS_TOKEN")))   # as _guarded_accept decides
+    return JSONResponse({"status": status, "reasons": reasons, **info}, status_code=health_view.http_status(status))
+
+
+def _requested_embedder() -> str:
+    return (os.environ.get("SENTINEL_EMBEDDER") or "minilm").strip().lower()
+
+
+def _tenant_policies_usable() -> bool | None:
+    """None when no tenant has its own policy_file; else whether every one of them loads (identity mode only).
+    Cheap per call: policy.load_policy_file caches the parsed policy by content hash (only the bytes are re-read)."""
+    store = inbox_hub.identity
+    files = sorted({t.policy_file for t in (getattr(store, "tenants", None) or {}).values()
+                    if getattr(t, "policy_file", None)}) if store is not None else []
+    if not files:
+        return None
+    import policy as policy_mod
+    return all(policy_mod.load_policy_file(f)[0] is not None for f in files)
 
 
 @app.get("/models")

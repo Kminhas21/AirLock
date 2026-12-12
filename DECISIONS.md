@@ -517,3 +517,28 @@ Why `*` still crosses '/': the starter's extension globs (`*.md` = a .md file an
 Compatibility: the digest of an unchanged policy file stays the same (it hashes the file's data), while decisions on odd spellings change. Unchanged: the starter,
 `icontains_any` (it already tried several spellings), `policy_writer`, `is_path_like`. Replay: v3 115 of 376 benign allowed, 0 of 127 violating.
 Tests: tests/server/test_policy_path_spelling.py; tests/server/test_policy.py (`//project//x` is under `/project`); test_policy_writer.py (PATH_KEYS equal).
+## D34: /health tells the truth: `ok` / `degraded` / `unavailable` (HTTP 503) (review B10, "health-truth")
+Problem: `/health` always answered 200 `"status":"ok"`, also while the hub refused EVERY proxy session (an event log that does not open or
+verify under the current `SENTINEL_LOG_KEY`: every hello gets `log_unavailable`; an unusable `SENTINEL_IDENTITY_FILE`: every connection is
+refused). The Docker HEALTHCHECK and `deploy/aws/setup_ec2.sh` trusted the 200, so a hub that could approve nothing looked healthy.
+Decision: `status` says whether the hub can accept AND decide sessions, with short `reasons` codes (`health_view.health_status`, pure):
+
+| status | HTTP | when (reason codes) |
+|---|---|---|
+| `unavailable` | 503 | `identity_unusable` (identity file set, did not load: `_authenticate` refuses all); `event_log_unavailable` (log set, `open_log_from_env` failed: `log_unusable`, every hello refused); `event_log_write_failed` (the last append failed: every hello is rejected and every approval becomes deny/log_unavailable; every later `_append` (a hello, a decision, a failed sign-in, a result) retries the store and a success clears it: it lasts until the next successful append, so with no traffic at all it stays 503 until something writes) |
+| `degraded` | 200 | `no_credentials` (no `SENTINEL_WS_TOKEN`, no identity file: `_guarded_accept` refuses the inbox and proxy sockets; `/ws` demo/replay still serves), `policy_unusable` (`SENTINEL_POLICY` broken: every call held for a human), `tenant_policy_unusable` (a tenant's `policy_file` broken), `monitor_fallback` (active monitor != requested), `embedder_fallback` (active embedder != `SENTINEL_EMBEDDER`, default minilm) |
+| `ok` | 200 | none of the above; an explicit `SENTINEL_MONITOR=rules` / `SENTINEL_EMBEDDER=stub` is what was asked for, so it is `ok` |
+
+Why these levels: `unavailable` only where the code refuses every session up front and only a configuration fix or restart helps; then the
+HEALTHCHECK / a load balancer must fail it. A broken policy, a fallback monitor or a failed write still lets every call reach a decision
+(fail closed: held for a human), and a 503 would flap or drain a container that is still useful, so those are 200 `degraded`. A failed
+append is `unavailable` (first draft said degraded; review): while it lasts the hub accepts no session, which is the original bug; it is
+not sticky once traffic arrives: the next append (a hello, a decision, a failed sign-in) retries the write. `no_credentials` is `degraded`, not 503: the local demo/replay backend has no
+credentials on purpose and Playwright's start-up probe needs a 2xx. `monitor_errors` / `session_fallbacks` are counters since start and
+do not change `status`. Tenant policy files are re-read on each /health but parsed once (policy.load_policy_file caches by content hash). Public view: reasons are the same codes in both views (no paths, no tenant names, no exception text); paths stay detail-only.
+Compatibility: every existing key is kept (`status` keeps its name, adds two values); new key `reasons`. Consumers updated: Dockerfile
+HEALTHCHECK (urlopen fails on 503, unchanged command), setup_ec2.sh (prints `/health status`, warns on `degraded`, stops with the reasons on
+`unavailable` or an unhealthy container), docs/RUNNING.md section 8 (table), DOCKER.md, DEPLOY_AWS.md, README. The EMBEDDINGS=0 image is now
+`degraded` (`monitor_fallback`, `embedder_fallback`) but still healthy.
+Tests: tests/server/test_health_status.py (pure table + app level, each condition, 503, public/detail), tests/docker/test_deploy_aws.py,
+tests/e2e/test_eventlog_end_to_end.py (a real backend on a tampered log answers 503).

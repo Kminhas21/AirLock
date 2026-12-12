@@ -11,7 +11,11 @@ const EXPECT_EMBEDDER = process.env.EXPECT_EMBEDDER ?? "minilm";
 
 test("backend reports the expected embedder (a silent stub fallback must fail)", async ({ request }) => {
   const h = await (await request.get(`${API}/health`)).json();
-  expect(h.status).toBe("ok");
+  // "ok"; or, when the backend got no credentials (no INBOX_TOKEN, no SENTINEL_IDENTITY_FILE: the inbox/proxy sockets are off),
+  // "degraded" for exactly that one reason. Any fallback (monitor_fallback, embedder_fallback, ...) or "unavailable" fails here.
+  const credentials = Boolean(process.env.INBOX_TOKEN || process.env.SENTINEL_IDENTITY_FILE);
+  expect({ status: h.status, reasons: h.reasons }, JSON.stringify(h)).toEqual(
+    credentials ? { status: "ok", reasons: [] } : { status: "degraded", reasons: ["no_credentials"] });
   expect(h.embedder, JSON.stringify(h)).toBe(EXPECT_EMBEDDER);
 });
 

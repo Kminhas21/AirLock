@@ -31,6 +31,11 @@ DOMAIN="" DATA_DEVICE="" TLS=1 APT=1 BUILD_TIMEOUT=3600 BUILD=1
 die() { echo "setup: ERROR: $*" >&2; exit 1; }
 warn() { echo "setup: warning: $*"; }
 say() { echo "== $*"; }
+# /health body -> its "status" (ok | degraded | unavailable; "unknown" for anything else) and its "reasons" codes, comma separated
+health_status() { local s; s="$(sed -n 's/.*"status": *"\([a-z]*\)".*/\1/p' <<<"$1" | head -n 1)"; echo "${s:-unknown}"; }
+health_reasons() { sed -n 's/.*"reasons": *\[\([^]]*\)\].*/\1/p' <<<"$1" | head -n 1 | tr -d '" ' | sed 's/,/, /g'; }
+# never -f: an "unavailable" hub answers 503 WITH the body that says why
+health_body() { curl -sS -m 5 http://127.0.0.1:8080/health 2>/dev/null || true; }
 need_value() { [ $# -ge 2 ] && [ -n "$2" ] && [[ "$2" != --* ]] || die "$1 needs a value"; }
 
 while [ $# -gt 0 ]; do
@@ -201,13 +206,23 @@ for _ in $(seq 1 150); do
   [ "$st" = healthy ] && break
   if [ "$st" = unhealthy ] || [ "${restarts:-0}" -gt 0 ] || [ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)" != true ]; then
     docker compose logs --tail 30 sentinel || true
-    die "the container is $st (restarts: ${restarts:-0}); its log is above"
+    why=""; body="$(health_body)"
+    [ -z "$body" ] || why="; /health says $(health_status "$body") ($(health_reasons "$body")): see docs/RUNNING.md, Troubleshooting"
+    die "the container is $st (restarts: ${restarts:-0})$why; its log is above"
   fi
   sleep 2
 done
 [ "$st" = healthy ] || { docker compose logs --tail 30 sentinel || true; die "the container did not become healthy in 5 minutes (log above)"; }
-health="$(curl -fsS -m 5 http://127.0.0.1:8080/health)" || die "/health did not answer on 127.0.0.1:8080"
+health="$(health_body)"
+[ -n "$health" ] || die "/health did not answer on 127.0.0.1:8080"
 echo "   /health: $health"
+hs="$(health_status "$health")"; hr="$(health_reasons "$health")"
+echo "   /health status: $hs${hr:+ ($hr)}"
+case "$hs" in
+  ok) ;;
+  degraded) warn "/health is degraded ($hr): the hub serves, but not as configured (docs/RUNNING.md, Troubleshooting)";;
+  *) die "/health says $hs (${hr:-no reasons}): no proxy session can be accepted; see docs/RUNNING.md, Troubleshooting";;
+esac
 case "$health" in *'"monitor":"action_sim"'*|*'"monitor": "action_sim"'*) ;; *) warn "the monitor is not action_sim (the model may not have loaded): auto-approvals are off";; esac
 
 gw="$(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' "$NET_NAME" 2>/dev/null || true)"
