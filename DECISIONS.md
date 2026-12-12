@@ -566,3 +566,29 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
+
+## D-NEXT eventlog-keyed: a keyed event log authenticates every record (review finding B9)
+Finding (adversarial review, Medium): in a keyed log only checkpoints carried an HMAC. An attacker who could write the files but did NOT hold the key could flip
+denials to approvals, delete every checkpoint and the anchor file, recompute the public SHA-256 chain, and keyed `verify` said OK and the hub reopened the log; the
+docs (D19, docs/eventlog.md) claimed a rebuilt chain was detected when keyed. Same root: records after the last checkpoint (a crash tail) were authenticated by
+nothing, and a forged record appended at the end verified (`test_forged_valid_event_at_the_tail_is_not_detectable` pinned that, keyed included).
+Reproduced first (tests/server/test_eventlog_keyed.py, raw sqlite3 + an independent hash rule: verify was OK on the rebuilt log).
+Decision: schema v2 adds `events.mac = HMAC(key, "sentinel-event-v2\n<seq>\n<hash>")` (domain-separated from the checkpoint/anchor MAC), written in the same
+transaction as the record. The hash chains the prefix, so a valid MAC on a record vouches for everything before it. Keyed verification (and so `open()`, i.e. the
+hub's start-up) requires a valid MAC on EVERY record; missing / invalid MACs are reported in runs (`seq a..b: record MAC is missing (unkeyed segment ...)`) with the
+first bad seq. A store opened WITHOUT a key on a log whose records carry MACs refuses (it would append an unkeyed segment). Checkpoints and anchor lines are kept:
+they are what detects truncation back past an anchored checkpoint. Considered: one MAC on the head record (smaller, but no first bad seq and no per-record proof),
+a keyed chain hash (unkeyed verify of a keyed log could then check nothing): rejected.
+Migration (explicit, not silent): v1 logs are refused by `open()` with an error naming `eventlog_cli migrate` (the hub reports it like any unusable log: every proxy
+session gets `log_unavailable`), fail keyed `verify`, and stay readable unkeyed (verify notes it; show/export/policy-test/replay work). `eventlog_cli migrate`
+(`eventlog.migrate_file`, hub stopped, exclusive lock) verifies under the v1 rules and, keyed, adopts the log only if its LAST record is a checkpoint with a valid
+MAC (the one thing in a v1 log the attacker cannot forge; a clean shutdown leaves it), then adds the column, stamps every record and sets user_version 2 in one
+transaction, re-verifying before commit. Hashes and head are unchanged, so rotated archives (migrated the same way) still match `log_continues`. A keyed v1 log
+with records after the last checkpoint is refused unless `--accept-unsealed-tail` (the count is printed and logged: taken on the operator's word). Unkeyed v1
+logs migrate without MACs. Refused: a v1 log that does not verify, a keyed one without / with the wrong key, a key on an unkeyed one.
+Limits (stated in docs/eventlog.md): truncation of whole records from the end (head fixed) or a rollback of both files to an older copy still verifies, since every
+remaining record has a valid MAC; the anchor file catches a cut past an anchored checkpoint only while its own lines are intact. Detecting that needs an anchor
+copy off this host: not built. Unkeyed logs prove internal consistency only (a forged tail record, a rebuilt chain + anchor are undetectable). Key + disk = full control.
+Tests: tests/server/test_eventlog_keyed.py (the attack and variants: old MACs kept, an edited crash tail, a forged appended record, a wrong MAC at one seq, wrong key,
+an unkeyed segment, the hub refusing; v1 refusal, migrate accept / refuse / idempotent / unsealed tail / key mismatches / CLI / archive link). Existing tests updated:
+inserts name their columns, the forged-tail test now expects keyed detection. Mutants EK1-EK11 (killer: test_eventlog_keyed.py).

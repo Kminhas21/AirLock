@@ -1,12 +1,12 @@
 # Durable, tamper-evident event log (opt-in)
 
 An append-only, hash-chained SQLite log of everything the approval hub does. Every record is written **before** its effect, so a restart loses nothing, every proposed call
-has exactly one decision, and edits to the file are detectable. If the log cannot be written, held calls are denied (`log_unavailable`); a hub whose log is unusable refuses every proxy session.
+has exactly one decision, and edits to the file are detectable (with a key, also by someone who rewrites the whole file: see the last section). If the log cannot be written, held calls are denied (`log_unavailable`); a hub whose log is unusable refuses every proxy session.
 
 ## Turn it on
 ```
 SENTINEL_EVENT_LOG=/var/lib/sentinel/events.db      # required to enable it
-SENTINEL_LOG_KEY=<at least 16 characters>             # HMAC key for checkpoints (strongly recommended)
+SENTINEL_LOG_KEY=<at least 16 characters>             # HMAC key: every record and checkpoint carries a MAC (strongly recommended)
 SENTINEL_LOG_ANCHOR=/var/lib/sentinel/events.anchor   # optional; default <db>.anchor
 SENTINEL_LOG_RESULTS=1                                # optional: also store tool-output summaries (scrubbed); default stores status + length only
 ```
@@ -31,6 +31,7 @@ and tool output is not stored at all unless `SENTINEL_LOG_RESULTS=1`. Redaction 
 
 ## Tools (`cd server && python -m eventlog_cli ...`)
 - `verify <db> [--key-env SENTINEL_LOG_KEY] [--anchor PATH]`: exit 0 ok, 1 tampering or problems (prints the first bad seq and every problem), 2 unreadable.
+- `migrate <db> [--key-env NAME] [--anchor PATH] [--accept-unsealed-tail]` (hub STOPPED): upgrade a log written before per-record MACs (schema v1) in place; see "Upgrading" below. Exit 0 migrated or already current, 1 refused (nothing changed), 2 unreadable / bad arguments.
 - `show <db> --session S [--call C]`: readable timeline. `export <db> --jsonl [--session S]`: one JSON object per event.
 - `policy-test <db> <policy.json> [--registry reg.json]`: evaluate the LOGGED proposals with a policy and compare with what the human actually decided (including "the policy would have auto-allowed a call the human denied").
 - `replay <db> --session S [--monitor rules|action_sim] [--json]`: re-run one LOGGED session through a fresh monitor, built like the live hub's, feeding back the logged human decisions. Prints, per proposal, the original decision and the alerts the monitor raises NOW, and how many alerts fired on a call a human approved. The header names the monitor mode actually used (a fallback to `rules`, which never alerts, is flagged). Exit 1 if the session has no proposals. Stored args are already redacted; only a short preview is printed.
@@ -38,10 +39,31 @@ and tool output is not stored at all unless `SENTINEL_LOG_RESULTS=1`. Redaction 
 - `verify <db> --previous ARCHIVE`: also verifies the archive (same key) and checks its head against `log_continues`; a mismatch, a missing `log_continues` or a missing or failing archive exits 1. Without `--previous`, `verify` prints a NOTE naming the archive. `--previous` and `rotate` need the SAME key for the log and its archive (`rotate` refuses a keyed log without the key, and an unkeyed log with one).
 
 ## What tamper evidence does and does not give you
-Detects edit, delete, reorder and insert (chain), forged checkpoints (HMAC, needs the key), and truncation back past an anchored checkpoint (anchor file). It does **not** protect against: someone holding the key and
-the disk; truncation of the tail after the last checkpoint (checkpoints every 100 events / 60 s and at clean shutdown); and, WITHOUT a key, a chain and anchor rebuilt together. Without a key `verify` says so.
-A keyed log requires a MAC on every checkpoint, so a key cannot be added to an existing unkeyed log; `open()` refuses a log that does not verify, including a missing anchor.
+**With a key** every record carries `HMAC(key, "sentinel-event-v2\n<seq>\n<hash>")` (column `mac`; the record's hash chains every earlier record, so its MAC vouches
+for the whole prefix), and every checkpoint and anchor line carries one too. Keyed `verify` and the hub's start-up require a valid MAC on EVERY record, so someone with
+write access to the files but **without the key** cannot edit, delete, reorder or insert records, rebuild the chain (for example flip a denial to an approval, drop the
+checkpoints and the anchor file and recompute the public hashes), append a forged record, or leave records without a MAC (an "unkeyed segment"): each fails `verify`
+(exit 1, the first bad seq is named) and the hub refuses the log (every proxy session gets `log_unavailable`, as for any unusable log). A hub started without the key on
+a keyed log refuses it too, instead of appending unkeyed records; a key cannot be added to an existing unkeyed log (its records have no MACs).
+
+It does **not** protect against: someone holding the key and the disk; and **truncation**: whole records removed from the END of the log (with the head fixed), or both
+files rolled back to an older copy, leave a log whose every remaining record still has a valid MAC. The anchor file catches a cut back past an anchored checkpoint
+(checkpoints every 100 events / 60 s and at clean shutdown) only while its own lines are intact; an attacker who can also cut the anchor file's tail, or who cuts only
+records after the last checkpoint, leaves no trace. Only a copy of the anchor lines kept OFF this host (shipped elsewhere, append-only) would show that; that is not built.
+**Without a key** edits, deletes, reorders and inserts are detected (chain), but a forged record appended at the end, a truncated tail, and a chain rebuilt together with
+the anchor file are NOT: the hashes are public, so an unkeyed log proves internal consistency only. Without a key `verify` says so.
+
+## Upgrading a log written before per-record MACs (schema v1)
+Logs written before this change (`PRAGMA user_version` 1) carry MACs on checkpoints only, which is exactly what let a log be rebuilt without the key. The hub **refuses** such
+a log at start-up (logged error naming `eventlog_cli migrate`; every proxy session gets `log_unavailable`), and a keyed `verify` fails on it; an unkeyed `verify`, `show`,
+`export`, `policy-test` and `replay` still read it. Nothing is converted silently. With the hub stopped, run `python -m eventlog_cli migrate events.db` (same key as the hub).
+It verifies the log under the old rules and then, for a keyed log, also requires its **last record to be a checkpoint with a valid MAC** (what a clean shutdown leaves):
+that MAC is the only thing in a v1 log an attacker without the key cannot forge, and it vouches for every earlier record. Then it adds the `mac` column and stamps every
+record (hashes, seqs and the head are unchanged, so an archive still matches its `log_continues` link). It refuses, changing nothing, a log that does not verify, a
+keyed log without the key (or with the wrong one), and a keyed log whose last records come after the last checkpoint (a crash, or a rewrite): if you trust those records,
+`--accept-unsealed-tail` adopts them and prints how many were taken on your word. Migrate archives made by `rotate` the same way before `verify --previous` with a key. An
+unkeyed log is migrated without MACs (it stays unkeyed). Alternatively, `rotate` an unkeyed v1 log: the new log starts at schema v2.
 Retention: events are never deleted inside a live log (that would break the chain). Rotate, then delete archives older than your policy; that destroys that history's evidence and `verify --previous` will report the missing archive.
-Limits of v1: append-only (retention is by rotation only), SQLite only, replays logged proposals through policies (`policy-test`) and monitors (`replay`), single host. See DECISIONS D19.
+Limits: append-only (retention is by rotation only), SQLite only, replays logged proposals through policies (`policy-test`) and monitors (`replay`), single host. See DECISIONS D19.
 
 Replay note: a `proxy_cancel` that carries reason `timeout` is logged as `timeout`, exactly like the hub's own timeout, but the live hub registers only the latter with the monitor; `replay` registers both, so it can show one extra denied-effect alert for proxy-reported timeouts.
