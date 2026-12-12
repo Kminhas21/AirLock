@@ -629,10 +629,11 @@ class EventStore:
             self._append_raw("log_open", None, None, {"keyed": self._key is not None, "schema": SCHEMA_VERSION})
             recovered = []
             for u in self._unresolved():
+                body = {"decision": "deny", "reason": "restart", "actor": "system", "rule_id": None, "policy_digest": None}
+                if isinstance(u["tenant"], str) and u["tenant"]:          # identity mode: the proposal names its tenant (B21)
+                    body["operator"], body["tenant"] = None, u["tenant"]
                 try:
-                    self._append_raw("decision", u["session_id"], u["call_id"],
-                                     {"decision": "deny", "reason": "restart", "actor": "system", "rule_id": None,
-                                      "policy_digest": None})
+                    self._append_raw("decision", u["session_id"], u["call_id"], body)
                 except DuplicateEvent:
                     continue
                 recovered.append({"session_id": u["session_id"], "call_id": u["call_id"]})
@@ -806,7 +807,8 @@ class EventStore:
         out = []
         for sid, cid, ptext, ts in rows:
             pl = _loads_obj(ptext)
-            out.append({"session_id": sid, "call_id": cid, "server": pl.get("server"), "tool": pl.get("tool"), "ts": ts})
+            out.append({"session_id": sid, "call_id": cid, "server": pl.get("server"), "tool": pl.get("tool"), "ts": ts,
+                        "tenant": pl.get("tenant")})
         return out
 
     def unresolved_calls(self) -> list:
@@ -817,13 +819,17 @@ class EventStore:
                 raise EventLogError(f"cannot read the event log: {e}") from None
 
     def recent_resolved(self, n: int = 50, tenant: "str | None" = None) -> list:
-        """Newest-first resolved calls. With `tenant`, only decisions whose payload carries that tenant (identity mode)."""
+        """Newest-first resolved calls. With `tenant` (identity mode), only decisions whose payload carries that tenant AND whose session id
+        is '<tenant>/...' (the hub's log_sid). A decision without a tenant (legacy mode, or a restart denial written before B21) is never
+        shown to a tenant: only the unfiltered read (legacy hub, eventlog_cli) sees it."""
         if isinstance(n, bool) or not isinstance(n, int) or n < 0:
             raise ValueError("n must be a non-negative integer")
         if tenant is not None and not isinstance(tenant, str):
             raise ValueError("tenant must be a string or None")
         n = min(n, 10000)
-        where, params = ("", (n,)) if tenant is None else (" AND json_extract(d.payload, '$.tenant') = ?", (tenant, n))
+        where, params = ("", (n,)) if tenant is None else (
+            " AND json_extract(d.payload, '$.tenant') = ? AND substr(d.session_id, 1, ?) = ?",
+            (tenant, len(tenant) + 1, tenant + "/", n))
         with self._lock:
             try:
                 rows = self._require().execute(

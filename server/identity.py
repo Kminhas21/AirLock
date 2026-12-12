@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import math
@@ -439,7 +440,8 @@ def _build(data: Any):
 # ---------------------------------------------------------------------------
 
 class _Throttle:
-    """5 failures per remote in 60 s => that remote is refused for 60 s.  Bounded memory (LRU, 10k remotes)."""
+    """5 failures per key in 60 s => that key is refused for 60 s.  Bounded memory (LRU, 10k keys).  The key is
+    throttle_key(kind, remote): operators and agents have separate buckets, an IPv6 client is bucketed by its /64 (B22)."""
 
     def __init__(self, clock):
         self._clock = clock
@@ -484,6 +486,29 @@ def _remote_key(remote: Any) -> str:
         return str(remote)[:100]
     except Exception:
         return "-"
+
+
+def remote_bucket(remote: Any) -> str:
+    """The address bucket a remote is throttled (and its failed sign-ins audited) under: an IPv4 address as is; an IPv6 address by its
+    /64 (one subscriber or host normally owns a whole /64 and can rotate inside it at will); an IPv4-mapped IPv6 address
+    (::ffff:a.b.c.d) as that IPv4 address (as a /64 it would put every IPv4 client in ONE bucket).  Anything that is not an IP address
+    (a unix socket, a test name, no client) is its own text, cut to 100 characters.  Never raises."""
+    key = _remote_key(remote)
+    text = key[1:-1] if key.startswith("[") and key.endswith("]") else key
+    try:
+        ip = ipaddress.ip_address(text.split("%", 1)[0])
+    except ValueError:
+        return key
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.IPv6Network((ip, 64), strict=False))
+    return str(ip)
+
+
+def throttle_key(kind: str, remote: Any) -> str:
+    """Separate buckets for operator and agent sign-ins (an agent fleet's failures never lock its operators out, nor the reverse)."""
+    return f"{kind}|{remote_bucket(remote)}"
 
 
 # ---------------------------------------------------------------------------
@@ -703,7 +728,7 @@ class IdentityStore:
         try:
             if kind not in ("operator", "agent"):
                 return None, "unsupported"
-            key = _remote_key(remote)
+            key = throttle_key(kind, remote)
             if self._throttle.blocked(key):
                 return None, "throttled"
             p, reason = self._check(kind, credential)

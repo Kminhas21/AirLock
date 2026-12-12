@@ -566,3 +566,26 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
+
+## D-NEXT history-throttle: restart denials reach their tenant's history; per-kind, per-/64 sign-in throttle (review findings B21, B22)
+B21 problem: when the event log is reopened, every `call_proposed` without a decision is denied (reason `restart`, actor `system`) by
+`EventStore.open`, which knows nothing about tenants; that record had no `tenant`, and identity-mode history (`recent_resolved(n, tenant)`,
+filtered on the decision's `tenant`) dropped it, so a tenant never saw its calls denied by a restart.
+Design: in identity mode the hub writes the session's `tenant` into `call_proposed`; the restart denial copies it (a non-empty string only)
+with `operator: null`, the same shape as a hub-written decision. The tenant filter now also requires the session id to be `<tenant>/...` (the
+hub's `log_sid`), so a record whose tenant and session disagree is shown to nobody. Records without a tenant (legacy mode, and restart
+denials written before this fix, whose proposals carry no tenant either) are shown to NO tenant: they cannot be attributed safely (a legacy
+session id may itself contain `/`), so they stay visible only to a legacy hub and to `eventlog_cli`, never across tenants. Not back-filled.
+B22 problem: the sign-in throttle used one bucket per remote address string, shared by operators and agents (5 bad agent tokens behind one
+NAT locked the operators out, and the reverse), and an IPv6 client that rotates addresses inside its /64 got a fresh bucket per address.
+Design: the throttle key is `identity.throttle_key(kind, remote)` = `<kind>|<bucket>`; `identity.remote_bucket` is the IPv4 address, the
+IPv6 /64 (zone id and brackets ignored), an IPv4-mapped IPv6 address as its IPv4 address (as a /64 it would be ONE bucket for all of IPv4),
+anything else its text (100 chars). Same LRU (10k keys in total, both kinds), so memory stays bounded. The failed-sign-in audit
+(`auth_failed`) is rate-limited per the same key and its `remote_hash` hashes the bucket. The legacy single-token mode gets the same split.
+Limits: an attacker holding many /64s (a /48 = 65,536) or many IPv4 addresses still gets 5 guesses per minute per bucket, and can flush
+older buckets from the 10k LRU; tokens are long random secrets, so the throttle limits noise and slows guessing, it is not the barrier.
+Tests: tests/server/test_eventlog.py `TestRecovery::test_restart_decision_carries_the_proposals_tenant`, `..._without_a_tenant_is_hidden_from_every_tenant`,
+`test_tenant_history_requires_the_tenants_session_prefix`; tests/server/test_inbox_identity.py
+`test_calls_denied_at_restart_reach_their_own_tenants_history_only` (real store, close and reopen), `test_auth_failure_audit_is_rate_limited_per_kind_and_ipv6_64`;
+tests/server/test_identity.py `TestThrottle` (separate kinds, /64, zone and brackets, IPv4 and mapped IPv4, `remote_bucket`, bounded memory).
+Mutants HT1 to HT9.

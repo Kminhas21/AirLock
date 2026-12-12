@@ -707,6 +707,51 @@ class TestRecovery:
         assert s.verify().ok
         s.close()
 
+    # B21: a call denied at restart must reach its OWN tenant's history (and nobody else's)
+    def _pending_in_tenants(self, tmp_path, proposals):
+        path = str(tmp_path / "e.db")
+        s = EventStore(path, clock=Clock())
+        s.open()
+        for sid, cid, extra in proposals:
+            s.append("call_proposed", session_id=sid, call_id=cid, payload=proposed(0, **extra))
+        s.close()
+        s = EventStore(path, clock=Clock(5000))
+        s.open()
+        return s
+
+    def test_restart_decision_carries_the_proposals_tenant(self, tmp_path):
+        s = self._pending_in_tenants(tmp_path, [("acme/s", "a1", {"tenant": "acme"}), ("globex/s", "g1", {"tenant": "globex"})])
+        decs = {e.call_id: e.payload for e in s.events() if e.kind == "decision"}
+        assert decs["a1"] == {"decision": "deny", "reason": "restart", "actor": "system", "rule_id": None, "policy_digest": None,
+                              "operator": None, "tenant": "acme"}
+        assert decs["g1"]["tenant"] == "globex"
+        acme = s.recent_resolved(50, "acme")
+        assert [(r["session_id"], r["call_id"], r["reason"]) for r in acme] == [("acme/s", "a1", "restart")]
+        assert [r["call_id"] for r in s.recent_resolved(50, "globex")] == ["g1"]
+        assert s.recent_resolved(50, "other") == []
+        assert s.verify().ok
+        s.close()
+
+    def test_restart_record_without_a_tenant_is_hidden_from_every_tenant(self, tmp_path):
+        # written before the fix (or in legacy mode): no tenant anywhere => never shown to a tenant, whatever the session id says
+        s = self._pending_in_tenants(tmp_path, [("acme/s", "a1", {}), ("acme/t", "a2", {"tenant": 5}), ("acme/u", "a3", {"tenant": ""})])
+        decs = {e.call_id: e.payload for e in s.events() if e.kind == "decision"}
+        assert all("tenant" not in decs[c] for c in ("a1", "a2", "a3"))
+        assert s.recent_resolved(50, "acme") == [] and s.recent_resolved(50, "") == []
+        assert {r["call_id"] for r in s.recent_resolved(50)} == {"a1", "a2", "a3"}           # unfiltered (legacy / CLI) still sees them
+        s.close()
+
+    def test_tenant_history_requires_the_tenants_session_prefix(self, tmp_path):
+        s = EventStore(str(tmp_path / "e.db"), clock=Clock())
+        s.open()
+        for sid, cid, tenant in (("globex/s", "x1", "acme"), ("acme/s", "x2", "globex"), ("acmeX/s", "x3", "acme"),
+                                 ("acme", "x4", "acme"), ("acme/s", "ok", "acme")):
+            s.append("call_proposed", session_id=sid, call_id=cid, payload=proposed(0))
+            s.append("decision", session_id=sid, call_id=cid, payload=decision() | {"tenant": tenant})
+        assert [r["call_id"] for r in s.recent_resolved(50, "acme")] == ["ok"]
+        assert s.recent_resolved(50, "globex") == []
+        s.close()
+
     def test_every_call_has_exactly_one_decision(self, tmp_path):
         path = self.make_with_pending(tmp_path)
         for _ in range(3):

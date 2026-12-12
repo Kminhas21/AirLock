@@ -850,6 +850,87 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "HT1 event log: a restart denial no longer carries the proposal's tenant (missing from that tenant's history)": {
+   "hash": "ea01b480596ef2a9dbf14605e6d4dfef55e699860e663537acafbd2a211f2d16",
+   "killers": [
+    "tests/server/test_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT2 event log: tenant history no longer requires the tenant's session prefix": {
+   "hash": "d73ca649336b2d023d0d911117ab17a83aa80e8733799fb2363de075a73f8281",
+   "killers": [
+    "tests/server/test_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT3 event log: a decision without a tenant is shown to every tenant": {
+   "hash": "112874fa652e4745e7876d4556d6514df111f0833bf81b8339b049ae18c1bcf5",
+   "killers": [
+    "tests/server/test_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT4 hub: a proposal no longer records its tenant (a restart denial cannot name it)": {
+   "hash": "f7b961858b39a5b2fc2d9f867bfb5c8d8554dba53dc5374b98757fa2ee582602",
+   "killers": [
+    "tests/server/test_inbox_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT5 identity: operators and agents share one throttle bucket per address": {
+   "hash": "223812dfd00066de1eafac25572f3c79f1dd10cdef3c85be1554e396a8e90215",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT6 identity: an IPv6 client is throttled per address, not per /64 (rotation evades the throttle)": {
+   "hash": "c72283afeb18eb69309466c8d0b95296a3315042077f2454eaf53b662497840a",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT7 identity: IPv4-mapped IPv6 falls into one ::/64 bucket (all of IPv4 shares one throttle)": {
+   "hash": "0f06edd666503a5f4ac88657216a734abc7cb02f4feb092b205dd7ea010cbb60",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT8 identity: a bracketed IPv6 address is not recognised as one": {
+   "hash": "2c6de5e80c54ec4d027e7ee0a4a6bd5ecc4af304030dfe65313ecd76d70edb92",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT9 hub: failed sign-ins are audited per raw address (an IPv6 /64 floods the log)": {
+   "hash": "a48c8b72949be37e327c64c3d0e03c3815b55b2158efa6be6d52a33ba3e99495",
+   "killers": [
+    "tests/server/test_inbox_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "I1 identity: JWT audience is no longer verified": {
    "hash": "b4796db71267a3182b40e9d995311fb38e94bb7fe2de24ca7f039c9417a4868e",
    "killers": [
@@ -2723,6 +2804,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "1f518708b704ff6cf3bf1106753a71d4e52f65659b76100a9b30d6e2ea411bae",
+ "mutants_hash": "0e15611335f8ef9882b3b549788be66185ea396d653b92d39e8347bad921711c",
  "schema": 1
 }

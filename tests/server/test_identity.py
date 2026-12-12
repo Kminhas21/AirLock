@@ -904,7 +904,6 @@ class TestThrottle:
         for i in range(5):
             assert s.authenticate_ex("operator", "bad", remote="1.1.1.1")[1] == "unauthorized", i
         assert s.authenticate_ex("operator", ALICE, remote="1.1.1.1") == (None, "throttled")
-        assert s.authenticate_ex("agent", BOT, remote="1.1.1.1") == (None, "throttled")
         assert s.authenticate("operator", ALICE, remote="2.2.2.2") is not None                 # other remotes are unaffected
 
     def test_four_failures_do_not_block(self):
@@ -957,6 +956,56 @@ class TestThrottle:
             s.authenticate("operator", ALICE, remote="r")                      # successes in between
         s.authenticate("operator", "bad", remote="r")
         assert s.authenticate_ex("operator", ALICE, remote="r")[1] == "throttled"
+
+    # B22: operators and agents have separate buckets; IPv6 is bucketed by /64, IPv4 by full address (IPv4-mapped IPv6 = IPv4)
+    def test_operator_and_agent_sign_ins_have_separate_buckets(self):
+        s, _ = self.make()
+        for _ in range(5):
+            s.authenticate("operator", "bad", remote="1.1.1.1")
+        assert s.authenticate_ex("operator", ALICE, remote="1.1.1.1") == (None, "throttled")
+        assert s.authenticate_ex("agent", BOT, remote="1.1.1.1")[1] == "ok"                   # an agent behind the same NAT is not locked out
+        for _ in range(5):
+            s.authenticate("agent", "bad", remote="3.3.3.3")
+        assert s.authenticate_ex("agent", BOT, remote="3.3.3.3") == (None, "throttled")
+        assert s.authenticate_ex("operator", ALICE, remote="3.3.3.3")[1] == "ok"
+
+    def test_ipv6_is_bucketed_by_64_prefix(self):
+        s, _ = self.make()
+        for i in range(1, 6):
+            s.authenticate("operator", "bad", remote=f"2001:db8:1:2::{i:x}")                   # a rotating client inside one /64
+        assert s.authenticate_ex("operator", ALICE, remote="2001:db8:1:2:ffff:ffff:ffff:ffff")[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="2001:0db8:0001:0002::abcd")[1] == "throttled"   # another spelling
+        assert s.authenticate_ex("operator", ALICE, remote=("2001:db8:1:2::9", 443))[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="2001:db8:1:3::1")[1] == "ok"         # the next /64 is another client
+
+    def test_ipv6_zone_id_and_brackets_are_ignored(self):
+        s, _ = self.make()
+        for i in range(5):
+            s.authenticate("operator", "bad", remote=f"fe80::{i + 1}%eth{i}")
+        assert s.authenticate_ex("operator", ALICE, remote="[fe80::99]")[1] == "throttled"
+
+    def test_ipv4_is_bucketed_by_full_address_and_mapped_ipv6_is_ipv4(self):
+        s, _ = self.make()
+        for _ in range(5):
+            s.authenticate("operator", "bad", remote="::ffff:192.0.2.7")
+        assert s.authenticate_ex("operator", ALICE, remote="192.0.2.7")[1] == "throttled"         # same client, other spelling
+        assert s.authenticate_ex("operator", ALICE, remote="::ffff:c000:207")[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="::ffff:192.0.2.8")[1] == "ok"         # NOT one ::/64 bucket for all of IPv4
+        assert s.authenticate_ex("operator", ALICE, remote="192.0.2.8")[1] == "ok"
+
+    def test_remote_bucket(self):
+        b = ID.remote_bucket
+        assert b("203.0.113.7") == "203.0.113.7" and b(("203.0.113.7", 5)) == "203.0.113.7"
+        assert b("2001:db8:1:2:3:4:5:6") == b("2001:db8:1:2::") == "2001:db8:1:2::/64"
+        assert b("::ffff:203.0.113.7") == "203.0.113.7"
+        assert b(None) == "-" and b("not-an-ip") == "not-an-ip" and b("x" * 500) == "x" * 100
+
+    def test_bounded_memory_across_kinds_and_prefixes(self):
+        s, _ = self.make()
+        for i in range(ID.THROTTLE_MAX_REMOTES // 2 + 1000):
+            s.authenticate("operator", "x", remote=f"2001:db8:{i // 65536:x}:{i % 65536:x}::1")
+            s.authenticate("agent", "x", remote=f"10.{i // 65536}.{(i // 256) % 256}.{i % 256}")
+        assert s._throttle.size() <= ID.THROTTLE_MAX_REMOTES
 
     def test_unknown_remote_shares_one_bucket(self):
         s = ID.IdentityStore(base_data(), clock=Clock(1000))              # the real class, not the test subclass
