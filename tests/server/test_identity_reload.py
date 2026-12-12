@@ -793,10 +793,17 @@ async def test_approve_claimed_just_before_the_agent_is_revoked_is_logged_as_not
     await wait_for(lambda: "c1" in s.pending)
     await rig.hub.handle_ui_frame({"event": "inbox_decision", "session_id": "s1", "call_id": "c1", "decision": "approve"}, rig.ui_obj(bob))
     rig.hub._mark_session(s)                  # revoked (as a re-check marks it) before the approving task resumes: no await since the claim
+
+    def outcome():
+        dec = [e[3] for e in logged(rig.hub.store, "decision") if e[2] == "c1"]
+        res = [e[3] for e in logged(rig.hub.store, "call_result") if e[2] == "c1"]
+        return dec, res
+
+    # wait for the audit record itself (it is written off the event loop, so a fixed number of loop turns is not enough under load)
+    await wait_for(lambda: (lambda d, r: (d and d[0]["decision"] == "deny") or (r and r[0]["status"] == "not_delivered"))(*outcome()))
     await settle(100)
     assert not [m for m in peer.sent if m.get("event") == "proxy_decision" and m.get("decision") == "approve"]
-    dec = [e[3] for e in logged(rig.hub.store, "decision") if e[2] == "c1"]
-    res = [e[3] for e in logged(rig.hub.store, "call_result") if e[2] == "c1"]
+    dec, res = outcome()
     assert (dec and dec[0]["decision"] == "deny") or (res and res[0]["status"] == "not_delivered"), (dec, res)
 
 
