@@ -437,6 +437,7 @@ describe("reduceInbox", () => {
       expect(f({ action: "rules", reason: "server" })).toEqual({ action: "rules", reason: "server" });
       expect(f({ action: "<img>", reason: "because" })).toEqual({ action: "action", reason: null });
       expect(f({})).toEqual({ action: "action", reason: null });
+      expect(f({ action: "decide", reason: "identity_unavailable" })).toEqual({ action: "decide", reason: "identity_unavailable" });
     });
 
     it("operator on resolved rows and history: id pattern, else null", () => {

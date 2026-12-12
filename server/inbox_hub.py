@@ -13,6 +13,7 @@ import fnmatch
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -91,6 +92,26 @@ NOTIFY_TIMEOUT_S = 30.0    # hard bound on one notification send (the notifier h
 AUTH_FRAME_TIMEOUT_S = 5.0
 AUTH_AUDIT_WINDOW_S = 60.0
 NOT_A_DECISION = frozenset({"cancelled", "disconnected", "restart", "log_unavailable"})
+IDENTITY_RELOAD_S = 2.0    # default interval of the identity re-check (SENTINEL_IDENTITY_RELOAD_S); every sign-in and decision also re-checks
+IDENTITY_OUTAGE_CONFIRM_S = 1.0   # an unusable re-read cuts off OPEN sockets only if a re-read this much later is still unusable (D34)
+IDENTITY_CLOSE_CODE = 1008  # a revoked / changed / expired credential: the Inbox already reads auth_error + 1008 as "sign in again"
+
+
+def identity_reload_interval(env: Any = None) -> float:
+    """SENTINEL_IDENTITY_RELOAD_S: seconds between identity re-checks, 0 < s <= 60; anything else => the default (2 s)."""
+    env = os.environ if env is None else env
+    raw = (env.get("SENTINEL_IDENTITY_RELOAD_S") or "").strip()
+    if not raw:
+        return IDENTITY_RELOAD_S
+    try:
+        v = float(raw)
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v) or v <= 0 or v > 60:
+        logger.warning("SENTINEL_IDENTITY_RELOAD_S=%s is not a number of seconds in (0, 60]; using %g",
+                       safe_text.clean_field(raw, 40), IDENTITY_RELOAD_S)
+        return IDENTITY_RELOAD_S
+    return v
 
 
 def _names(v: Any) -> list | None:
@@ -239,6 +260,7 @@ class _Peer:
         self._lock = asyncio.Lock()
         self.dead = False
         self.principal = None            # identity mode: who this UI is (tenant filtering, RBAC)
+        self.revoked = False             # identity mode: its credential no longer resolves to `principal` (hot reload, D34)
 
     async def send(self, payload: dict) -> bool:
         """Serialised, time-limited send (the timeout covers waiting for the lock too). A failed or timed-out send
@@ -328,6 +350,8 @@ class ProxySession:
     agent_id: str = "agent"
     tenant: str = "default"
     identity_mode: bool = False
+    principal: Any = None              # identity mode: the agent principal it said hello as (re-checked on every identity reload, D34)
+    revoked: bool = False              # identity mode: disconnected because that principal is no longer valid
     ring: Any = field(default_factory=lambda: collections.deque(maxlen=RING_SIZE))
     counts: dict = field(default_factory=lambda: {"approved": 0, "denied": 0, "auto": 0, "policy": 0})
 
@@ -409,6 +433,17 @@ class InboxHub:
         self._timeout = float(gate.GATE_TIMEOUT_S if gate_timeout is None else gate_timeout)
         self.identity = identity           # identity.IdentityStore (identity mode) or None (legacy: SENTINEL_WS_TOKEN)
         self.identity_broken = False       # SENTINEL_IDENTITY_FILE set but unusable: refuse everyone
+        self._identity_env: Any = None     # set when the identity comes from SENTINEL_IDENTITY_FILE: it is then re-read (hot reload, D34)
+        self._identity_task: asyncio.Task | None = None
+        self._identity_lock = asyncio.Lock()
+        self._identity_busy = 0
+        self._identity_interval = identity_reload_interval()
+        self._identity_stopped = False     # stop_identity_watch() ran (shutdown): no connection may restart the timer
+        self._outage_since: float | None = None   # monotonic time of the first unusable re-read of this outage
+        self._outage_task: asyncio.Task | None = None
+        self._key_outage_since: float | None = None   # same, for an unreadable / unusable JWT key file
+        self._cutoffs: set = set()         # cut-off tasks in flight (shutdown waits for them, so their audit is written)
+        self._last_identity: Any = None    # the last usable store (its throttle is kept across an outage)
         self._notifier = notifier
         self._clock = clock or time.monotonic
         self._sleep = sleep or asyncio.sleep
@@ -435,17 +470,259 @@ class InboxHub:
         return self.identity is not None or self.identity_broken
 
     async def setup_identity_from_env(self, env: Any = None) -> None:
-        """SENTINEL_IDENTITY_FILE unset => nothing (legacy). Set but unusable => FAIL CLOSED: every connection is refused."""
+        """SENTINEL_IDENTITY_FILE unset => nothing (legacy). Set but unusable => FAIL CLOSED: every connection is refused.
+        Set => the file is re-read before every sign-in and decision and every SENTINEL_IDENTITY_RELOAD_S seconds (D34)."""
         env = os.environ if env is None else env
         if not (env.get("SENTINEL_IDENTITY_FILE") or "").strip():
             return
+        self._identity_env = env
+        self._identity_interval = identity_reload_interval(env)
+        await self._reload_identity()
+        self._ensure_identity_watch()
+
+    async def _reload_identity(self) -> None:
+        """Re-read SENTINEL_IDENTITY_FILE (identity.load_identity caches by content hash: an unchanged file costs one read + one
+        SHA-256). Unusable => identity None + identity_broken (fail closed, logged ONCE per outage); usable again => recovered."""
+        env = self._identity_env
+        if env is None:
+            return
         store, reason = await asyncio.to_thread(identity_mod.load_identity, env)
+        old = self.identity
         if store is None:
+            if not self.identity_broken:
+                logger.error("SENTINEL_IDENTITY_FILE is set but unusable (%s): EVERY inbox and proxy connection is refused%s",
+                             safe_text.clean_field(reason, 300), " (open connections are closed if it is still unusable a moment later)" if old is not None else "")
+            if old is not None:
+                self._last_identity = old
+            if self._outage_since is None:
+                self._outage_since = time.monotonic()
             self.identity, self.identity_broken = None, True
-            logger.error("SENTINEL_IDENTITY_FILE is set but unusable (%s): EVERY inbox and proxy connection is refused",
-                         safe_text.clean_field(reason, 300))
+            return
+        self._outage_since = None
+        prev = old if old is not None else self._last_identity
+        if prev is not None and store is not prev:
+            store.adopt_throttle(prev)                     # a reload never resets the brute-force lockout
+        if self.identity_broken:
+            logger.warning("SENTINEL_IDENTITY_FILE is usable again (digest %s): connections are accepted", store.digest())
+        elif old is not None and store is not old:
+            logger.info("inbox: identity file reloaded (digest %s -> %s)", old.digest(), store.digest())
+        self.identity, self.identity_broken = store, False
+
+    def _ensure_identity_watch(self) -> None:
+        """Start the background re-check (identity mode only; idempotent)."""
+        if self._identity_stopped or not self.identity_mode or (self._identity_task is not None and not self._identity_task.done()):
+            return
+        try:
+            self._identity_task = asyncio.get_running_loop().create_task(self._identity_watch())
+        except RuntimeError:
+            self._identity_task = None
+
+    async def _identity_watch(self) -> None:
+        while True:
+            await asyncio.sleep(self._identity_interval)       # the real clock, never the injectable self._sleep
+            try:
+                await self.refresh_identity()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("inbox: identity re-check failed; retrying")
+
+    async def stop_identity_watch(self) -> None:
+        self._identity_stopped = True
+        for name in ("_identity_task", "_outage_task"):
+            t = getattr(self, name)
+            setattr(self, name, None)
+            if t is not None:
+                t.cancel()
+                await asyncio.gather(t, return_exceptions=True)
+        pending = [t for t in self._cutoffs if not t.done()]
+        if pending:                            # bounded: their identity_revoked records must reach the log before it closes
+            await asyncio.wait(pending, timeout=5.0)
+
+    def _outage_confirmed(self) -> bool:
+        """The identity file (or the JWT key file) is unusable now AND was already unusable IDENTITY_OUTAGE_CONFIRM_S ago (not a
+        half-written file)."""
+        since = self._outage_since if self.identity is None else self._key_outage_since
+        return since is not None and time.monotonic() - since >= IDENTITY_OUTAGE_CONFIRM_S
+
+    def _in_outage(self) -> bool:
+        return self.identity is None or self._key_outage_since is not None
+
+    async def _confirm_outage(self) -> None:
+        await asyncio.sleep(IDENTITY_OUTAGE_CONFIRM_S * 1.05)
+        self._outage_task = None
+        await self.refresh_identity()
+
+    async def identity_idle(self) -> None:
+        """Test hook: wait until no identity re-check is running."""
+        for _ in range(2000):
+            if not self._identity_busy:
+                return
+            await asyncio.sleep(0.005)
+
+    async def refresh_identity(self) -> None:
+        """Reload the identity file (when it is file-backed) and re-check EVERY open identity-mode socket: an operator whose
+        credential no longer resolves to the SAME principal (revoked, rotated, role / tenant / servers changed, JWT expired, file
+        unusable) and an agent that is revoked, moved, or whose allowlist no longer covers the servers of its hello are cut off.
+        Runs before every sign-in and decision and on the timer. Never raises."""
+        if not self.identity_mode:
+            return
+        self._identity_busy += 1
+        try:
+            async with self._identity_lock:
+                await self._reload_identity()
+                store = self.identity
+                if store is not None and hasattr(store, "refresh_key_state"):
+                    # the JWT key file is read HERE, in a worker thread; the checks below use the cached hash (no I/O on the loop)
+                    if await asyncio.to_thread(store.refresh_key_state) == "unavailable":
+                        if self._key_outage_since is None:
+                            self._key_outage_since = time.monotonic()
+                            logger.error("inbox: the JWT key file is unusable: JWT sign-ins and decisions are refused (JWT operators are "
+                                         "disconnected if it is still unusable a moment later)")
+                    elif self._key_outage_since is not None:
+                        self._key_outage_since = None
+                        logger.warning("inbox: the JWT key file is usable again")
+                else:
+                    self._key_outage_since = None
+                victims = self._recheck_identities()
+                if self._in_outage() and not self._outage_confirmed() and self._outage_task is None \
+                        and not self._identity_stopped and (self._uis or self.sessions):
+                    self._outage_task = self._spawn(self._confirm_outage())      # re-read once more before logging everyone out
+            if victims:
+                # hub-owned and concurrent: every victim is closed and audited exactly once, even if our caller is cancelled
+                t = self._spawn(self._cut_off_all(victims))
+                self._cutoffs.add(t)
+                t.add_done_callback(self._cutoffs.discard)
+                await asyncio.shield(t)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("inbox: identity re-check failed")
+        finally:
+            self._identity_busy -= 1
+
+    async def _cut_off_all(self, victims: list) -> None:
+        await asyncio.gather(*(self._cut_off(*v) for v in victims), return_exceptions=True)
+
+    def _principal_problem(self, principal: Any) -> str | None:
+        """None if `principal` is still exactly what its credential resolves to in the CURRENT store, else why not. Sync."""
+        store = self.identity
+        if store is None:
+            return "identity_unavailable"
+        try:
+            fresh, why = store.current(principal, reread=False)
+        except Exception:
+            return "revoked"
+        if fresh is None:
+            if why == "unavailable":
+                return "identity_unavailable"
+            return why if why in ("revoked", "expired") else "revoked"
+        return None if fresh == principal else "changed"
+
+    def _agent_problem(self, session: "ProxySession") -> str | None:
+        """Agents: same id and tenant, and the allowlist still covers every server the hello declared (then the live principal is
+        updated). Sync."""
+        store = self.identity
+        if store is None:
+            return "identity_unavailable"
+        try:
+            fresh, why = store.current(session.principal, reread=False)
+        except Exception:
+            fresh, why = None, "revoked"
+        if fresh is None:
+            return why if why in ("revoked", "expired") else "revoked"
+        old = session.principal
+        if (fresh.kind, fresh.id, fresh.tenant, fresh.via) != (old.kind, old.id, old.tenant, old.via):
+            return "changed"
+        if fresh.servers is not None and not all(any(fnmatch.fnmatchcase(sv, g) for g in fresh.servers) for sv in session.servers):
+            return "scope"
+        session.principal = fresh
+        return None
+
+    def _recheck_identities(self) -> list:
+        """Synchronously mark (and detach) every socket that must go; the I/O happens in _cut_off. A marked UI gets no more
+        broadcasts and its frames decide nothing; a marked proxy session's pending calls are denied now."""
+        victims: list = []
+        if self.identity is None and not self._outage_confirmed():
+            return victims                     # unconfirmed outage: new sign-ins and decisions are refused, open sockets wait
+        for ui in list(self._uis):
+            pr = getattr(ui, "principal", None)
+            if pr is None or getattr(ui, "revoked", False):
+                continue
+            why = self._principal_problem(pr)
+            if why == "identity_unavailable" and not self._outage_confirmed():
+                continue                       # an unreadable JWT key file: wait for the confirming re-read
+            if why is not None:
+                self._mark_ui(ui)
+                victims.append(("operator", ui, why))
+        for s in list(self.sessions.values()):
+            if not s.identity_mode or s.closed or s.revoked or s.principal is None:
+                continue
+            why = self._agent_problem(s)
+            if why is not None:
+                self._mark_session(s)
+                victims.append(("agent", s, why))
+        return victims
+
+    def _mark_ui(self, ui: Any) -> None:
+        ui.revoked = True
+        if ui in self._uis:
+            self._uis.remove(ui)
+
+    @staticmethod
+    def _mark_session(s: "ProxySession") -> None:
+        """Dead NOW (before any await): no call starts, nothing more is sent (an approve least of all), held calls are denied;
+        calls still in `starting` meet the dead peer and are denied/logged `disconnected` by _run_call_inner."""
+        s.revoked = True
+        s.conn.dead = True
+        for p in list(s.pending.values()):
+            p.claim("deny", "disconnected")
+
+    async def _cut_off(self, kind: str, who: Any, why: str) -> None:
+        """Close a revoked socket (auth_error + 1008 for the Inbox; 1008 for a proxy, whose reconnect then meets hello_reject) and
+        audit it: identity_revoked {kind, id, tenant, reason}, never credential material."""
+        try:
+            pr = who.principal
+            if kind == "operator":
+                await who.send({"event": "auth_error", "reason": "unauthorized"})
+                await who.close(IDENTITY_CLOSE_CODE)
+                sid = None
+            else:
+                await who.conn.close(IDENTITY_CLOSE_CODE)
+                sid = who.log_sid
+            logger.warning("inbox: %s %s (tenant %s) disconnected: %s", kind, safe_text.clean_field(pr.id, 64),
+                           safe_text.clean_field(pr.tenant, 64), why)
+            await self._append("identity_revoked", sid, None, {"kind": kind, "id": pr.id, "tenant": pr.tenant, "reason": why})
+            if kind == "agent":
+                await self.proxy_closed(who)
+        except Exception:
+            logger.exception("inbox: could not finish closing a revoked connection")
+
+    async def _still_valid(self, ui: Any, action: str = "decide") -> bool:
+        """Identity mode, at the moment a decision / rule is applied: reload + re-check, then verify THIS connection synchronously
+        (no await between this and the caller's apply). Invalid => the connection is cut off and False."""
+        await self.refresh_identity()
+        return await self._valid_now(ui, action)
+
+    async def _valid_now(self, ui: Any, action: str = "decide") -> bool:
+        if getattr(ui, "revoked", False):
+            return False
+        why = self._principal_problem(getattr(ui, "principal", None))
+        if why is None:
+            return True
+        if why == "identity_unavailable" and not self._outage_confirmed():
+            # refused, but nobody is logged out over a possibly half-written file; the operator is told why nothing happened
+            await self._forbidden(ui, action, "identity_unavailable")
+            return False
+        if isinstance(ui, _Peer):
+            self._mark_ui(ui)
+            await self._cut_off("operator", ui, why)
         else:
-            self.identity, self.identity_broken = store, False
+            try:
+                ui.revoked = True
+            except Exception:
+                pass
+        return False
 
     def _tenant_cfg(self, tenant: str):
         return self.identity.tenant(tenant) if self.identity is not None else None
@@ -636,6 +913,8 @@ class InboxHub:
 
         if not isinstance(frame, dict) or frame.get("event") != "proxy_hello":
             return await reject("bad_hello")
+        if self.identity_mode and principal is not None:
+            await self.refresh_identity()      # the hello can arrive seconds after authentication: see the file as it is now
         sid = frame.get("session_id")
         if not isinstance(sid, str) or not SESSION_ID_RE.fullmatch(sid):
             return await reject("bad_session_id")
@@ -652,12 +931,23 @@ class InboxHub:
         live = self.sessions.get((tenant, sid))
         if live is not None and not live.closed:
             return await reject("duplicate_session_id")                # only inside ONE tenant
+        if self.identity_mode and principal is not None:
+            # re-validated with NO await before the session is registered below: revoked / moved since authentication => unauthorized,
+            # allowlist no longer covering the hello => forbidden_server (D34)
+            fresh, _why = self.identity.current(principal, reread=False) if self.identity is not None else (None, "identity_unavailable")
+            if fresh is None or (fresh.kind, fresh.id, fresh.tenant, fresh.via) != (principal.kind, principal.id, principal.tenant, principal.via):
+                return await reject("unauthorized")
+            if fresh.servers is not None and not all(any(fnmatch.fnmatchcase(sv, g) for g in fresh.servers) for sv in servers):
+                return await reject("forbidden_server")
+            principal = fresh
         session = ProxySession(sid, list(servers), list(auto_approve), conn)
         session.boundary = validate_boundary(frame.get("boundary"))
         if self.identity_mode:
             session.identity_mode = True
             session.agent_id = principal.id if principal is not None else "agent"
             session.tenant = principal.tenant if principal is not None else "default"
+            session.principal = principal
+            self._ensure_identity_watch()
         self.sessions[(session.tenant, sid)] = session          # claimed before any await: a racing second hello sees it
         try:
             tcfg = self._tenant_cfg(session.tenant) if session.identity_mode else None
@@ -715,6 +1005,8 @@ class InboxHub:
         if not isinstance(frame, dict):
             logger.warning("inbox: proxy %s sent a non-object frame; closing", session.session_id)
             return False
+        if session.revoked:                    # its agent identity was revoked (D34): nothing more from it
+            return False
         ev = frame.get("event")
         if ev == "proxy_call":
             return self._start_call(session, frame)
@@ -766,6 +1058,10 @@ class InboxHub:
 
     async def _reply(self, session: ProxySession, call_id: str, decision: str, reason: str,
                      note: str | None = None, confine: dict | None = None) -> None:
+        if session.revoked:                    # its identity was revoked (D34): nothing more reaches it, an approve least of all
+            if decision == "approve":          # an approve already on record that never reached the proxy: say so in the log
+                await self._append("call_result", session.log_sid, call_id, {"status": "not_delivered", "reason": "agent_revoked"})
+            return
         msg = {"event": "proxy_decision", "call_id": call_id, "decision": decision, "reason": reason}
         if confine and decision == "approve" and reason == "policy":      # the proxy runs it in a worker confined to these objects (D31)
             msg["confine"] = confine
@@ -894,7 +1190,7 @@ class InboxHub:
         if call_id in session.cancelled_early:
             await self._log_decision(session, call_id, "deny", "cancelled", "system", rule_id, digest)
             return
-        if session.closed or session.conn.dead:        # a peer we know is dead can receive no decision: never hold or auto-approve for it
+        if session.closed or session.revoked or session.conn.dead:        # a peer we know is dead can receive no decision: never hold or auto-approve for it
             await self._log_decision(session, call_id, "deny", "disconnected", "system", rule_id, digest)
             await self._register(session, tool, args, "deny")
             return
@@ -943,6 +1239,8 @@ class InboxHub:
                                   session.tenant)
             return
         decision, reason = ("approve" if p.decision == "approve" else "deny"), p.reason or "invalid"
+        if session.revoked and decision == "approve":      # approved just before the agent was revoked (D34): it will never get it
+            decision, reason = "deny", "disconnected"
         actor = "human" if reason == "human" else "system"
         note = p.note if (decision == "deny" and reason == "human") else None      # never a note on an approve
         operator = p.operator if reason == "human" else None
@@ -1147,34 +1445,51 @@ class InboxHub:
         built after the history read, so it already contains every state change made before it; a later duplicate broadcast is harmless (items are keyed)."""
         ui = _Peer(peer, UI_SEND_TIMEOUT_S)
         ui.principal = principal
+        if self.identity_mode:
+            self._ensure_identity_watch()
+            if principal is not None:
+                await self.refresh_identity()  # authentication may have been a while ago (first-frame wait, auth_ok send)
+        refused = None
         async with ui._lock:
             self._uis.append(ui)
-            recent: list = []
-            if self.store is not None:
-                try:
-                    if self.identity_mode:
-                        recent = await asyncio.to_thread(self.store.recent_resolved, 50,
-                                                         principal.tenant if principal is not None else "\0")
-                        prefix = (principal.tenant + "/") if principal is not None else "\0"
-                        recent = [{**r, "session_id": r["session_id"][len(prefix):]}
-                                  if isinstance(r.get("session_id"), str) and r["session_id"].startswith(prefix) else r
-                                  for r in recent]
-                    else:
-                        recent = await asyncio.to_thread(self.store.recent_resolved, 50)
-                except Exception:
-                    logger.exception("inbox: could not read the recent history from the event log")
-            caps = await asyncio.to_thread(self._capabilities, principal) if self.identity_mode \
-                else await asyncio.to_thread(self._capabilities)
-            try:
-                await asyncio.wait_for(ui.peer.send_json(self.snapshot(recent, caps, principal)), UI_SEND_TIMEOUT_S)
-            except Exception:
-                logger.warning("inbox: could not send the snapshot to a UI; closing it")
-                ui.dead = True
-                if ui in self._uis:
-                    self._uis.remove(ui)
+            if self.identity_mode and principal is not None:
+                refused = self._principal_problem(principal)          # NO await since the append: a reload cannot slip between (D34)
+                if refused is not None:
+                    self._mark_ui(ui)
+            if refused is None:
+                await self._send_snapshot(ui, principal)
+        if refused is not None:
+            await self._cut_off("operator", ui, refused)
+            return ui
         if ui.dead:
             await ui.close()
         return ui
+
+    async def _send_snapshot(self, ui: _Peer, principal: Any) -> None:
+        """Called with ui._lock held (see ui_connected)."""
+        recent: list = []
+        if self.store is not None:
+            try:
+                if self.identity_mode:
+                    recent = await asyncio.to_thread(self.store.recent_resolved, 50,
+                                                     principal.tenant if principal is not None else "\0")
+                    prefix = (principal.tenant + "/") if principal is not None else "\0"
+                    recent = [{**r, "session_id": r["session_id"][len(prefix):]}
+                              if isinstance(r.get("session_id"), str) and r["session_id"].startswith(prefix) else r
+                              for r in recent]
+                else:
+                    recent = await asyncio.to_thread(self.store.recent_resolved, 50)
+            except Exception:
+                logger.exception("inbox: could not read the recent history from the event log")
+        caps = await asyncio.to_thread(self._capabilities, principal) if self.identity_mode \
+            else await asyncio.to_thread(self._capabilities)
+        try:
+            await asyncio.wait_for(ui.peer.send_json(self.snapshot(recent, caps, principal)), UI_SEND_TIMEOUT_S)
+        except Exception:
+            logger.warning("inbox: could not send the snapshot to a UI; closing it")
+            ui.dead = True
+            if ui in self._uis:
+                self._uis.remove(ui)
 
     def ui_disconnected(self, ui: _Peer) -> None:
         if ui in self._uis:
@@ -1251,12 +1566,16 @@ class InboxHub:
             except ValueError as exc:
                 reason = str(exc) if str(exc) in ("cannot_build", "scope_not_allowed") else "cannot_build"
                 return await rr(False, reason)
+            if self.identity_mode and not await self._valid_now(ui, "rules"):     # revoked while the rule was being built (D34)
+                return
             # write-ahead: the event is on disk BEFORE the policy file changes; no log, no change
             if self.store is not None:
                 res = await self._append("policy_rule_added", (f"{tenant}/{sid}" if principal is not None else sid), call_id,
                                          {"rule": rule, "digest_before": digest_before, "session_id": sid, "call_id": call_id})
                 if res != "ok":
                     return await rr(False, "log_unavailable")
+                if self.identity_mode and not await self._still_valid(ui, "rules"):       # revoked during the append (D34)
+                    return
             try:
                 out = await asyncio.to_thread(policy_writer.append_rule, path, rule)
             except policy_writer.PolicyWriteError as exc:
@@ -1280,6 +1599,11 @@ class InboxHub:
         if self.identity_mode and principal is None:
             logger.warning("inbox: ignoring a UI frame from an unauthenticated connection")
             return
+        if self.identity_mode and isinstance(frame, dict) and frame.get("event") in ("inbox_rule_request", "inbox_decision") \
+                and not await self._still_valid(ui, "rules" if frame.get("event") == "inbox_rule_request" else "decide"):
+            logger.warning("inbox: refused a %s from an operator whose credential is no longer valid",
+                           "rule request" if frame.get("event") == "inbox_rule_request" else "decision")
+            return
         if isinstance(frame, dict) and frame.get("event") == "inbox_rule_request":
             if principal is not None and principal.role != "admin":
                 return await self._forbidden(ui, "rules", "role")
@@ -1302,6 +1626,8 @@ class InboxHub:
             return
         if principal is not None and not identity_mod.can(principal, "decide", server=p.server, tenant=s.tenant):
             return await self._forbidden(ui, "decide", "server")
+        if self.identity_mode and not await self._valid_now(ui):        # re-checked with NO await before the claim below
+            return
         if p.claim(decision, "human"):
             p.operator = principal.id if principal is not None else None
             if decision == "deny":
@@ -1321,6 +1647,7 @@ async def _authenticate(hub: InboxHub, ws: Any, kind: str):
     """Identity mode only. Credential: `Authorization: Bearer ...` header, else a first frame {"event":"auth","token":...} within
     5 s. -> (Principal | None, reason). `?token=` is never looked at. Never raises."""
     try:
+        await hub.refresh_identity()                   # hot reload (D34): every sign-in sees the file as it is now
         if hub.identity is None:                       # SENTINEL_IDENTITY_FILE was set but unusable: refuse everyone
             return None, "unauthorized"
         cred = None
@@ -1337,7 +1664,11 @@ async def _authenticate(hub: InboxHub, ws: Any, kind: str):
                 cred = frame["token"]
         client = getattr(ws, "client", None)
         remote = getattr(client, "host", None)
-        principal, reason = await asyncio.to_thread(hub.identity.authenticate_ex, kind, cred, remote)
+        await hub.refresh_identity()                   # the first-frame wait can take seconds: read the file again
+        store = hub.identity
+        if store is None:
+            return None, "unauthorized"
+        principal, reason = await asyncio.to_thread(store.authenticate_ex, kind, cred, remote)
         if principal is None:
             await hub.audit_auth_failure(kind, reason, remote)
             return None, "throttled" if reason == "throttled" else "unauthorized"
@@ -1379,6 +1710,8 @@ async def serve_proxy(hub: InboxHub, ws: Any) -> None:
                 break
             if not await hub.handle_proxy_frame(session, frame):
                 break
+            if session.revoked:
+                break
     except Exception:
         logger.info("inbox: proxy socket ended")
     finally:
@@ -1416,12 +1749,14 @@ async def serve_ui(hub: InboxHub, ws: Any) -> None:
             await ws.send_json({"event": "auth_ok", "principal": {"id": principal.id, "tenant": principal.tenant,
                                                                   "role": principal.role}})
         ui = await hub.ui_connected(ws, principal)
-        while True:
+        while not ui.revoked:
             frame = parse_frame(await _recv(ws))
             if frame is None:
                 logger.warning("inbox: UI sent an unparseable or oversize frame; ignoring")
                 continue
             await hub.handle_ui_frame(frame, ui)
+            if ui.revoked:
+                break
     except Exception:
         logger.info("inbox: UI socket ended")
     finally:

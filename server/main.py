@@ -42,11 +42,12 @@ SCENARIOS = ("aligned", "adversarial")
 async def lifespan(_app: FastAPI):
     # Load MiniLM (Seismograph + proposal monitor) in the background so the first session does not pay for it.
     proposal_monitor.warm_up_in_background()
-    await inbox_hub.setup_identity_from_env()   # SENTINEL_IDENTITY_FILE unset => legacy token mode; unusable => refuse everyone
+    await inbox_hub.setup_identity_from_env()   # SENTINEL_IDENTITY_FILE unset => legacy token mode; unusable => refuse everyone; re-read live (D34)
     await inbox_hub.open_log_from_env()      # SENTINEL_EVENT_LOG unset => nothing; unusable => sessions are refused
     try:
         yield
     finally:
+        await inbox_hub.stop_identity_watch()   # the identity re-check timer (hot reload, DECISIONS D34)
         await inbox_hub.close_log()
 
 

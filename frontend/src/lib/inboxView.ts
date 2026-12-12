@@ -109,6 +109,11 @@ export function ruleToast(r: RuleResult): string {
 
 /** "Not allowed: <action>" plus a closed-vocabulary reason in words; anything unexpected is generic. */
 export function forbiddenText(f: Forbidden): string {
+  if (f.reason === "identity_unavailable") {
+    // the hub could not read its identity file (or JWT key) just now: nothing was applied, and it recovers by itself
+    const what = f.action === "rules" ? "your rule was not added" : f.action === "decide" ? "your decision was not applied" : "nothing was applied";
+    return `The identity file is temporarily unavailable: ${what}, try again in a moment.`;
+  }
   const action = f.action === "action" ? "this action" : f.action === "rules" ? "standing rules" : "approve/deny";
   const why = f.reason === "role" ? " (your role does not permit it)" : f.reason === "server" ? " (this server is outside your allowlist)" : "";
   return `Not allowed: ${action}${why}`;

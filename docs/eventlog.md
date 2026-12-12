@@ -15,6 +15,12 @@ The database file is created with mode 0600. Without `SENTINEL_EVENT_LOG` nothin
 ## What is recorded (kinds)
 `log_open`, `proxy_hello` (servers, monitor mode, policy / registry digests, frozen-model hash), `call_proposed` (server, tool, redacted args, alerts, policy verdict and rule),
 `decision` (approve/deny, reason, actor `human|policy|auto|system`, rule id), `call_result` (status, length), `proxy_close`, `checkpoint`.
+Identity mode also writes `auth_failed`, `notification` and `identity_revoked` (an open connection closed because the identity file no longer
+backs it: `{kind: operator|agent, id, tenant, reason: revoked|expired|changed|scope|identity_unavailable}`; agents carry their session id; never a credential).
+A `call_result` `{status: not_delivered, reason: agent_revoked}` follows an approve that was recorded but never reached its proxy because the
+agent was revoked at that moment (the proxy treats the lost link as a deny). A `policy_rule_added` record is written BEFORE the policy file
+changes (write-ahead) and records intent, not proof: the write can still fail or be refused (for example the operator was revoked in between);
+the proof that a rule is in force is the policy digest chain (`digest_before` here, the digest in later `proxy_hello` / `call_proposed` records).
 Restart: on startup every `call_proposed` without a `decision` gets one (deny, reason `restart`, actor `system`): the proxy already denied those calls when the connection dropped.
 The Inbox shows recent history from the log after a restart ("history" badge).
 
