@@ -28,6 +28,7 @@ function setup(opts: { legacy?: boolean; creds?: CredentialStore } = {}) {
   const onStatus = vi.fn();
   const onDropMidSession = vi.fn();
   const onAuthRefused = vi.fn<(r: SessionRefusal | null) => void>();
+  const onSessionRevoked = vi.fn();
   const creds = opts.creds ?? createCredentialStore(memStorage());
   const auth = createSessionAuth(opts.legacy ?? false, creds);
   const cancelled: number[] = [];
@@ -39,8 +40,9 @@ function setup(opts: { legacy?: boolean; creds?: CredentialStore } = {}) {
     cancel: (id) => { cancelled.push(id); },
     auth,
     onAuthRefused,
+    onSessionRevoked,
   });
-  return { ctl, sockets, timers, handlers, onStatus, onDropMidSession, onAuthRefused, creds, cancelled };
+  return { ctl, sockets, timers, handlers, onStatus, onDropMidSession, onAuthRefused, onSessionRevoked, creds, cancelled };
 }
 
 function memStorage(): StorageLike {
@@ -337,6 +339,7 @@ function setupSubscribed() {
   };
   const onDropMidSession = vi.fn();
   const onAuthRefused = vi.fn<(r: SessionRefusal | null) => void>();
+  const onSessionRevoked = vi.fn();
   const creds = createCredentialStore(memStorage());
   const ctl = createSessionSocket({
     url: "ws://x/ws",
@@ -346,9 +349,10 @@ function setupSubscribed() {
     cancel: () => {},
     auth: createSessionAuth(false, creds),
     onAuthRefused,
+    onSessionRevoked,
   });
   creds.subscribe(() => ctl.credentialChanged());
-  return { ctl, sockets, timers, handlers, onDropMidSession, onAuthRefused, creds };
+  return { ctl, sockets, timers, handlers, onDropMidSession, onAuthRefused, onSessionRevoked, creds };
 }
 
 describe("sessionSocket with a subscribed credential store (review of the B6/B14 merge)", () => {
@@ -427,5 +431,52 @@ describe("sessionSocket with a subscribed credential store (review of the B6/B14
     late?.({ code: 1006 });
     expect(onDropMidSession).not.toHaveBeenCalled();
     expect(timers).toHaveLength(0);
+  });
+});
+
+describe("sessionSocket: a running session stopped by a revocation (ws-revocation)", () => {
+  it("auth_error after auth_ok + 1008: shown as revoked, the run is ended, its pending decision disabled, no reconnect, no drop error", () => {
+    const { ctl, sockets, timers, creds, onAuthRefused, onSessionRevoked, onDropMidSession, onStatus, handlers } = setup();
+    creds.set("tok-bob");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_ok", principal: { id: "bob", tenant: "acme", role: "approver" } });
+    expect(ctl.send(START)).toBe(true);
+    sockets[0].recv({ event: "tool_pending", node_id: "n1" });
+    sockets[0].recv({ event: "auth_error", reason: "unauthorized" });
+    sockets[0].close(1008);
+    expect(onAuthRefused).toHaveBeenLastCalledWith("revoked");
+    expect(onSessionRevoked).toHaveBeenCalledTimes(1);
+    expect(handlers.setIsRunning).toHaveBeenLastCalledWith(false);
+    expect(onDropMidSession).not.toHaveBeenCalled();
+    expect(timers).toHaveLength(0);
+    expect(onStatus).toHaveBeenLastCalledWith("disconnected");
+    expect(creds.get()).toBeNull();
+  });
+  it("a sign-in refusal is not a revocation (nothing was running)", () => {
+    const { ctl, sockets, creds, onAuthRefused, onSessionRevoked } = setup();
+    creds.set("tok-carol");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_error", reason: "forbidden" });
+    sockets[0].close(1008);
+    expect(onAuthRefused).toHaveBeenLastCalledWith("forbidden");
+    expect(onSessionRevoked).not.toHaveBeenCalled();
+  });
+  it("wired to a subscribed credential store (as in the app): the clear() of the revoked credential does not hide the revocation", () => {
+    const { ctl, sockets, timers, creds, onAuthRefused, onSessionRevoked } = setupSubscribed();
+    creds.set("tok-bob");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_ok", principal: { id: "bob", tenant: "acme", role: "approver" } });
+    sockets[0].recv({ event: "auth_error", reason: "unauthorized" });
+    sockets[0].fin(1008);
+    expect(onAuthRefused).toHaveBeenLastCalledWith("revoked");
+    expect(onSessionRevoked).toHaveBeenCalledTimes(1);
+    expect(sockets).toHaveLength(1);
+    expect(timers).toHaveLength(0);
+    creds.set("tok-alice");                       // signing in again on the Inbox tab re-opens the Session socket
+    expect(onAuthRefused).toHaveBeenLastCalledWith(null);
+    expect(sockets).toHaveLength(2);
   });
 });

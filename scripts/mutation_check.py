@@ -767,6 +767,32 @@ MUTANTS = [
      'getattr(principal, "role", None) in DEMO_ROLES', 'True', 1),
     ("W3 ?token= reaches uvicorn's log lines again", "server/auth.py",
      'return _REDACTED if unquote_plus(key) == "token" else seg', 'return seg', 1),
+    # an OPEN identity-mode /ws demo session follows the identity file like an Inbox socket (DECISIONS.md "ws-revocation", D34 + D36)
+    ("WV1 the identity re-check skips open /ws demo-agent sockets (a revoked operator's demo agent keeps running)", "server/inbox_hub.py",
+     "        for ui in list(self._uis) + list(self._demos):", "        for ui in list(self._uis):", 1),
+    ("WV2 a revoked /ws demo session is closed but its agent keeps running", "server/inbox_hub.py",
+     "        if d.task is not None:\n            d.task.cancel()", "        if d.task is not None:\n            pass", 1),
+    ("WV3 a /ws demo session is not re-checked at registration (revoked after sign-in, it still runs)", "server/inbox_hub.py",
+     "        refused = self._principal_problem(principal)          # NO await since the append: a reload cannot slip between\n        if refused is None:\n            return d",
+     "        refused = None\n        if refused is None:\n            return d", 1),
+    ("WV4 an unusable identity file never cuts off a lone /ws demo socket (no confirming re-read is scheduled for it)", "server/inbox_hub.py",
+     "and not self._identity_stopped and (self._uis or self.sessions or self._demos):", "and not self._identity_stopped and (self._uis or self.sessions):", 1),
+    ("WV5 /ws never registers its session with the hub in identity mode", "server/main.py",
+     "        if principal is not None:\n            await serve_demo(", "        if False:\n            await serve_demo(", 1),
+    ("WV6 a finished /ws demo session stays registered with the hub", "server/inbox_hub.py",
+     "    finally:\n        hub.demo_disconnected(demo)", "    finally:\n        pass", 1),
+    ("WV7 the revocation frame is sent while the stopped demo session may still write (its frames follow auth_error)", "server/inbox_hub.py",
+     "                await asyncio.wait({t}, timeout=DEMO_STOP_TIMEOUT_S)", "                pass", 1),
+    ("WV8 a stopped /ws demo session is not audited (no identity_revoked)", "server/inbox_hub.py",
+     '            await self._append("identity_revoked", None, None,\n                               {"kind": "operator"',
+     '            None and self._append("identity_revoked", None, None,\n                               {"kind": "operator"', 1),
+    ("WV9 a shutdown that coincides with a revocation is swallowed by serve_demo (the endpoint waits for a cut-off instead)", "server/inbox_hub.py",
+     "            if not demo.revoked or (me is not None and me.cancelling()):", "            if not demo.revoked:", 1),
+    ("WV10 a revoked demo session that does not unwind keeps its socket open (no unwind timeout)", "server/inbox_hub.py",
+     "                await asyncio.wait({t}, timeout=DEMO_STOP_TIMEOUT_S)", "                await asyncio.wait({t})", 1),
+    ("WV11 the re-check awaits a demo cut-off (a slow unwind holds up other operators' sign-ins and decisions)", "server/inbox_hub.py",
+     '            demo_victims = [v for v in victims if v[0] == "demo"]\n            victims = [v for v in victims if v[0] != "demo"]',
+     "            demo_victims = []", 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.
@@ -798,6 +824,13 @@ FRONTEND_MUTANTS = [
      "frontend/src/lib/sessionSocket.ts", "if (disposed || !auth || inAuthMessage) return;", "if (disposed || !auth) return;", 1),
     ("FW8 a server 1008 racing a sign-in is read as a refusal: the Session socket stays down with a credential stored",
      "frontend/src/lib/sessionAuth.ts", "if (stored !== null && stored !== usedCredential) return null;", "if (false) return null;", 1),
+    ("FWV1 a session stopped by a revocation reads as 'credential not accepted' (no word that it was revoked and stopped)",
+     "frontend/src/lib/sessionAuth.ts", 'errorReason = authOk !== null ? "revoked" : reason;', "errorReason = reason;", 1),
+    ("FWV2 a revoked session's pending decision stays clickable (the run is not ended in the store)",
+     "frontend/src/lib/sessionSocket.ts", 'if (refused === "revoked") deps.onSessionRevoked?.();', "", 1),
+    ("FWV3 the store keeps a revoked session's pending decision enabled",
+     "frontend/src/stores/sessionStore.ts", "set((state) => ({ isRunning: false, connectionLost: state.connectionLost || state.pendingNodeId !== null })),",
+     "set((state) => ({ isRunning: false, connectionLost: state.connectionLost })),", 1),
 ]
 
 

@@ -9,7 +9,8 @@
 // - Exposes send() (returns whether the frame went out) for client messages (approve/deny, start_task).
 // - Identity mode (no build-time token; review B6): the operator credential the Inbox holds is sent as the FIRST frame
 //   (lib/sessionAuth via sessionSocket). A refusal (auth_error, or 1008 before auth_ok) stops reconnecting and is exposed as
-//   `authRefused` until the credential changes (sign in on the Inbox tab), which re-opens the socket.
+//   `authRefused` until the credential changes (sign in on the Inbox tab), which re-opens the socket. A running session the server
+//   stopped because its operator was revoked or changed is refusal "revoked" (ws-revocation); the store ends that run.
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useSessionStore } from "../stores/sessionStore";
@@ -42,6 +43,7 @@ export function useWebSocket(url: string = WS_URL) {
   const setIsRunning = useSessionStore((s) => s.setIsRunning);
   const endSessionWithError = useSessionStore((s) => s.endSessionWithError);
   const markConnectionLost = useSessionStore((s) => s.markConnectionLost);
+  const markSessionRevoked = useSessionStore((s) => s.markSessionRevoked);
 
   useEffect(() => {
     const socket = createSessionSocket({
@@ -66,6 +68,7 @@ export function useWebSocket(url: string = WS_URL) {
       cancel: (id) => window.clearTimeout(id),
       auth: createSessionAuth(LEGACY_MODE, operatorCredentials),
       onAuthRefused: setAuthRefused,
+      onSessionRevoked: markSessionRevoked,
     });
     socketRef.current = socket;
     socket.connect();
@@ -88,6 +91,7 @@ export function useWebSocket(url: string = WS_URL) {
     setIsRunning,
     endSessionWithError,
     markConnectionLost,
+    markSessionRevoked,
   ]);
 
   const send = useCallback((message: ClientMessage): boolean => socketRef.current?.send(message) ?? false, []);

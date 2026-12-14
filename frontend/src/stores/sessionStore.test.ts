@@ -51,3 +51,25 @@ describe("sessionStore: errors and connection loss (B14)", () => {
     expect(useSessionStore.getState().sessionError).toBe("Unknown model");
   });
 });
+
+describe("sessionStore: a session stopped by a revocation (ws-revocation)", () => {
+  beforeEach(() => useSessionStore.getState().reset());
+
+  it("ends the run and disables a pending decision, without a second error message (the refusal alert says why)", () => {
+    const s = useSessionStore.getState();
+    s.setIsRunning(true);
+    s.handleToolPendingEvent(pending as never);
+    useSessionStore.getState().markSessionRevoked();
+    const after = useSessionStore.getState();
+    expect(after.isRunning).toBe(false);
+    expect(after.connectionLost).toBe(true);
+    expect(after.pendingNodeId).toBe("n1");
+    expect(after.sessionError).toBeNull();
+  });
+  it("with nothing pending it only ends the run", () => {
+    useSessionStore.getState().setIsRunning(true);
+    useSessionStore.getState().markSessionRevoked();
+    expect(useSessionStore.getState().isRunning).toBe(false);
+    expect(useSessionStore.getState().connectionLost).toBe(false);
+  });
+});

@@ -39,7 +39,7 @@ another tenant's file. A single tenant on `SENTINEL_POLICY`, or the one tenant
 left on it when every other tenant has its own file, may still write it. The check runs when the request is handled (after the identity
 re-read); rules written BEFORE a second tenant started sharing the file stay in it and apply to that tenant too: review the file when
 you add a tenant without its own `policy_file`.
-The built-in demo agent socket (`/ws`, the Session tab) is covered too: in identity mode it runs only for a signed-in operator with role `approver` or `admin` (viewer: refused with `auth_error` `forbidden`; agents: refused), credential in the `Authorization: Bearer` header or an `{"event":"auth"}` first frame, never `?token=`; the operator `servers` globs do not apply (it calls no MCP server). Same lockout and `auth_failed` audit as the Inbox (a viewer refusal is audited with reason `forbidden`). DECISIONS D36.
+The built-in demo agent socket (`/ws`, the Session tab) is covered too: in identity mode it runs only for a signed-in operator with role `approver` or `admin` (viewer: refused with `auth_error` `forbidden`; agents: refused), credential in the `Authorization: Bearer` header or an `{"event":"auth"}` first frame, never `?token=`; the operator `servers` globs do not apply (it calls no MCP server). Same lockout and `auth_failed` audit as the Inbox (a viewer refusal is audited with reason `forbidden`). An OPEN session is stopped when its operator is revoked or changed (see hot reload below). DECISIONS D36, "D-NEXT ws-revocation".
 
 ## Escalation and notifications
 `escalation.levels: [{"after_s": 60, "notify": ["oncall"]}, ...]`: when a held call is still unanswered at each level its card is marked Escalated and the named channels are notified (an empty `notify` only marks the card). The gate timeout (deny) still applies at the end.
@@ -59,6 +59,10 @@ so a revocation that lands while a client is still connecting is never let in.
   if anyone signs in or decides meanwhile). The Inbox gets `auth_error` and close code 1008 and shows the Sign in panel; a proxy gets 1008, its
   pending calls are denied (`disconnected`), and its reconnect meets `hello_reject: unauthorized`.
 - Any change to an operator's role, tenant or `servers` also closes that operator's open sockets (an upgrade too: sign in again to get it).
+- This includes a RUNNING demo-agent session on `/ws` (the Session tab): a revoked, rotated or changed operator (a downgrade to viewer
+  too), or an identity file still unusable after the ~1 s confirmation, stops the demo agent (within the re-check interval) and closes the socket the same way
+  (`auth_error` `unauthorized`, then 1008); the Session tab says the session was stopped because the access was revoked or changed, and
+  signing in again on the Inbox tab re-opens it. The same rule applies between sign-in and the start of the session.
   An agent stays connected while its id and tenant are unchanged and its `servers` still cover every server its hello declared; otherwise it is closed.
 - A decision or standing rule is re-validated at the moment it is applied, so a revoked, rotated or downgraded operator, or a JWT past `exp`,
   cannot approve in the gap before the timer runs: the decision is not applied and the socket is closed.
@@ -68,9 +72,11 @@ so a revocation that lands while a client is still connecting is never let in.
   unusable identity file: JWT sign-ins and decisions are refused at once, open JWT sockets are closed only if it is still unusable ~1 s later.
   The key file is read in a worker thread, never on the hub's event loop.
 - Latency: a revoked operator who only WATCHES keeps receiving broadcasts for up to one re-check interval (default 2 s, cap 60 s) unless
-  someone signs in or decides sooner; they can never decide in that window (every decision re-checks first).
+  someone signs in or decides sooner; they can never decide in that window (every decision re-checks first). A running `/ws` demo
+  session is stopped within the same interval; its own approve/deny frames (they drive only the in-process mock environment) are not
+  re-checked one by one.
 - Every such disconnect is logged (`identity_revoked`, `{kind, id, tenant, reason}`, reason `revoked|expired|changed|scope|identity_unavailable`,
-  no credential material) when the event log is on.
+  plus `socket: demo` for a stopped `/ws` demo session; no credential material) when the event log is on.
 - The brute-force lockout survives a reload.
 
 ## Fail closed

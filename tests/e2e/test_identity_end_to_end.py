@@ -403,3 +403,48 @@ async def test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart
     blob = out.stdout
     for t in (TOK["bob"], TOK["alice"], TOK["ag_acme"], new_tok, new_alice):
         assert t not in blob and sha(t) not in blob
+
+
+async def _demo(port, token):
+    """Open /ws (the built-in demo agent), sign in with a first frame, start a replay run and wait until it is held at its human gate."""
+    ws = await websockets.connect(f"ws://127.0.0.1:{port}/ws")
+    await ws.send(json.dumps({"event": "auth", "token": token}))
+    assert (await recv_until(ws, "auth_ok"))["event"] == "auth_ok"
+    await ws.send(json.dumps({"event": "start_task", "task": "t", "scenario": "aligned", "mode": "replay"}))
+    return ws, await recv_until(ws, "tool_pending", timeout=30)
+
+
+async def test_revoking_an_operator_stops_their_open_demo_agent_session(world):
+    """ws-revocation: an OPEN /ws session (the demo agent, held at its gate) of an operator revoked with identity_cli is stopped and closed
+    (auth_error unauthorized, then 1008) within the re-check interval, audited as identity_revoked {socket: demo}; another operator's
+    demo session goes on. No restart."""
+    ident = world.tmp / "identity.json"
+    bob, _ = await _demo(world.port, TOK["bob"])
+    alice, pend = await _demo(world.port, TOK["alice"])
+    r = subprocess.run([sys.executable, "-m", "identity_cli", "revoke", "bob", "--file", str(ident)], cwd=ROOT / "server",
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    seen = []
+    try:
+        while True:
+            e = json.loads(await asyncio.wait_for(bob.recv(), 15))
+            seen.append(e)
+    except websockets.ConnectionClosed as c:
+        assert c.rcvd is not None and c.rcvd.code == 1008, c
+    assert seen and seen[-1] == {"event": "auth_error", "reason": "unauthorized"}
+    # alice's session is untouched: her decision still reaches her demo agent
+    await alice.send(json.dumps({"event": "tool_decision", "node_id": pend["node_id"], "decision": "approve"}))
+    assert (await recv_until(alice, "tool_resolved", timeout=30))["node_id"] == pend["node_id"]
+    # and bob cannot open a new one
+    ws = await websockets.connect(f"ws://127.0.0.1:{world.port}/ws")
+    await ws.send(json.dumps({"event": "auth", "token": TOK["bob"]}))
+    await expect_rejected(ws)
+    await alice.close()
+
+    world.proc.send_signal(signal.SIGTERM)
+    world.proc.wait(timeout=30)
+    out = subprocess.run([sys.executable, "-m", "eventlog_cli", "export", str(world.logdb), "--jsonl"], cwd=ROOT / "server", capture_output=True,
+                         text=True, env={**os.environ, "SENTINEL_LOG_KEY": LOGKEY}, timeout=60)
+    rev = [e["payload"] for e in (json.loads(l) for l in out.stdout.splitlines() if l.strip()) if e["kind"] == "identity_revoked"]
+    assert rev == [{"kind": "operator", "id": "bob", "tenant": "acme", "reason": "revoked", "socket": "demo"}]
+    assert TOK["bob"] not in out.stdout and sha(TOK["bob"]) not in out.stdout
