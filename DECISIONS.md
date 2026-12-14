@@ -517,3 +517,52 @@ Why `*` still crosses '/': the starter's extension globs (`*.md` = a .md file an
 Compatibility: the digest of an unchanged policy file stays the same (it hashes the file's data), while decisions on odd spellings change. Unchanged: the starter,
 `icontains_any` (it already tried several spellings), `policy_writer`, `is_path_like`. Replay: v3 115 of 376 benign allowed, 0 of 127 violating.
 Tests: tests/server/test_policy_path_spelling.py; tests/server/test_policy.py (`//project//x` is under `/project`); test_policy_writer.py (PATH_KEYS equal).
+
+## D34: the identity file is re-read live; revocation reaches open sockets and every decision (review finding B3/R1)
+Problem: the hub loaded `SENTINEL_IDENTITY_FILE` once at startup. `identity_cli revoke` / `rotate` (which prints "the old token no longer works") and
+`add-*` did nothing until a restart: a revoked operator kept signing in and approving, open sockets were never re-checked, a JWT operator kept deciding
+after `exp`, and docs/DEPLOY_AWS.md promised "without a restart".
+Design: `InboxHub.refresh_identity()` = `identity.load_identity` (cached by content hash: an unchanged file is one read + one SHA-256) + a synchronous
+re-check of every open identity-mode socket. It runs before every sign-in (operator auth, proxy hello; twice when the credential comes in a first frame),
+before every `inbox_decision` / `inbox_rule_request`, and on a timer (`SENTINEL_IDENTITY_RELOAD_S`, default 2 s). A principal now carries a
+non-compared, non-repr `binding` (`("token", digest)` or `("jwt", sub, jwt-config fingerprint)`) and the JWT `exp`; `IdentityStore.current(p)` says what
+that credential resolves to in the current store (`revoked` / `expired` / a principal). Operators: anything other than the SAME principal (role, tenant,
+servers, via) closes the socket, an upgrade too (simplest and clearly safe; a downgrade is immediate). Agents: same id/tenant and an allowlist that still
+covers the hello's servers keeps the session (its live principal is updated), else it is closed. Decisions: after the refresh the connection is checked
+again with no await before `claim` (and before the write-ahead log of a standing rule), so there is no window where a revoked, rotated, downgraded or
+expired operator can still approve, even if the timer has not run.
+Close: Inbox `auth_error {reason: unauthorized}` then 1008 (the UI already reads that as "sign in again", clears the stored credential, no reconnect loop);
+proxy 1008, its pending calls denied `disconnected` (the existing disconnect path), and its reconnect meets `hello_reject: unauthorized` (fatal in the
+proxy). No new close code (4401 is not understood by the UI or the proxy). Audit: new event kind `identity_revoked {kind, id, tenant, reason}` with
+reason `revoked|expired|changed|scope|identity_unavailable`, never credential material (docs/eventlog.md).
+Fail closed: a reload that yields an unusable file (bad JSON, schema errors, unreadable, missing) behaves like startup: identity None + identity_broken,
+every open identity-mode socket closed, every new connection refused, one ERROR per outage; the next good read recovers by itself (WARNING). The
+brute-force throttle is carried over to the new store (a reload never resets a lockout). Legacy mode (no identity file) is unchanged: no timer, no reload.
+Limits: the timer bounds JWT-expiry and background revocation to ~interval (decisions are exact); a revoked token's socket that only views stays open
+up to one interval; the file read is unbounded in time (a hung mount or a FIFO swapped in after the regular-file check stalls sign-ins: out of scope).
+Adversarial review of the fix (two blockers, fixed test-first): (1) a client authenticated, then revoked before its hello / first snapshot, was registered
+with the stale principal until the next tick: `proxy_hello` now refreshes and re-validates with no await before registering (`unauthorized` /
+`forbidden_server`, the live principal follows the file), `ui_connected` refreshes and re-checks right after the append to `_uis`, before the snapshot.
+(2) a marked session was not dead until its sequential cut-off: marking now sets the peer dead and `revoked` synchronously (calls starting or in
+`starting` are denied `disconnected`, `_reply` sends nothing to a revoked session), and cut-offs run concurrently in a hub-owned, shielded task so a
+cancelled caller cannot leave a victim unclosed or unaudited. Should-fixes: an unusable re-read cuts off OPEN sockets only if a re-read
+`IDENTITY_OUTAGE_CONFIRM_S` (1 s) later is still unusable (new sign-ins and decisions are refused at once: a half-written file no longer logs everyone
+out); the JWT binding fingerprint includes the key file's content hash (a replaced key drops JWT sockets); a rule request re-validates between its
+write-ahead log record and the policy write; `SENTINEL_IDENTITY_RELOAD_S` is capped at 60; the timer sleeps on the real clock and cannot be restarted
+by a connection after `stop_identity_watch` (shutdown). Mutants Z7 and H11 re-anchored (same bugs, new text).
+Second review (no blockers; fixed test-first): an unreadable or half-written JWT key file is an outage like an unusable identity file (`current()`
+says `unavailable`; JWT operators are cut off only after the confirming re-read), and the key file is read in a worker thread once per re-check
+(`IdentityStore.refresh_key_state`; the checks on the event loop use the cached hash); a JWKS edit that only adds a key still signs JWT operators
+out (accepted). Shutdown waits (bounded, 5 s) for cut-offs in flight so their `identity_revoked` records reach the log before it closes. An approve
+that was claimed when the agent was revoked is logged as deny/`disconnected`; one already logged but not delivered gets a `call_result
+{status: not_delivered, reason: agent_revoked}`. A decision or rule refused during an unconfirmed outage answers `inbox_forbidden
+{reason: identity_unavailable}`; only a writer of the identity file can cause that window. `policy_rule_added` is intent, not proof (the digest
+chain is the proof). A revoked viewer may receive broadcasts for up to one interval (default 2 s, cap 60 s) but can never decide.
+Final review: ANY exception while reading the JWT key (not only OSError/ValueError) now marks the key unusable (logged) instead of leaving the cached
+"ok" in place, which would have failed open; the Inbox shows `inbox_forbidden {reason: identity_unavailable}` as "The identity file is temporarily
+unavailable: your decision was not applied, try again in a moment." Limit: an identity or key file on a hung mount, or swapped for a FIFO after the
+regular-file check, blocks the re-check thread; decisions and sign-ins stay refused (fail closed) but open sockets, JWT ones included, are not cut off
+until the read returns.
+Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
+decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
+`test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
