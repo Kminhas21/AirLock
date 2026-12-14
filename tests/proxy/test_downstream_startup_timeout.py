@@ -49,7 +49,9 @@ async def test_a_downstream_that_never_answers_initialize_fails_startup_with_a_c
 
 
 async def test_a_downstream_that_never_lists_its_tools_fails_startup_too(monkeypatch):
-    monkeypatch.setenv("SENTINEL_PROXY_INIT_TIMEOUT_S", "1")
+    # 10 s, not 1: the same bound covers `initialize`, and this child imports the MCP SDK (and on CI starts in the sandbox) before it can
+    # answer it; on a loaded runner that took over 1 s, so the error named `initialize` instead of `tools/list` (a flake, CI shard 4)
+    monkeypatch.setenv("SENTINEL_PROXY_INIT_TIMEOUT_S", "10")
     with pytest.raises(DownstreamStartError) as ei:
         await start(NO_TOOLS)
     msg = str(ei.value)
