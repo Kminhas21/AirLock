@@ -24,6 +24,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import dagre from "dagre";
 import { useSessionStore, type NodeData } from "../stores/sessionStore";
+import { countUnsafe, singleLine } from "../lib/safeText";
 
 // ===== DAGRE LAYOUT =====
 // dagre is a library that automatically positions nodes in a directed graph.
@@ -87,24 +88,53 @@ function NodeHandles() {
   );
 }
 
+// ===== Opening the detail drawer =====
+// Mouse: ReactFlow's onNodeClick (KillChainInner) toggles the drawer for a click anywhere on the node. With elementsSelectable /
+// nodesDraggable off, React Flow gives the node wrapper `pointer-events: none` UNLESS a node click handler is set, which is why an
+// onClick on the node content never fired in a real browser.
+// Keyboard / assistive tech: the header + body are a real <button aria-expanded> (native Enter / Space). Its click stops propagation,
+// so a click on it toggles once (here), not twice (here and onNodeClick). Approve / Deny are siblings, never inside it.
+export const DRAWER_ID = "node-detail-drawer";
+
+export function NodeMainButton({ isSelected, id, children }: { isSelected: boolean; id: string; children: React.ReactNode }) {
+  const setSelectedNode = useSessionStore((s) => s.setSelectedNode);
+  return (
+    <button
+      type="button"
+      className="flow-node-main"
+      aria-expanded={isSelected}
+      aria-controls={DRAWER_ID}
+      onClick={(e) => {
+        e.stopPropagation();
+        setSelectedNode(isSelected ? null : id);
+      }}
+    >
+      {children}
+      <span className="sr-only">{isSelected ? ", hide details" : ", show details"}</span>
+    </button>
+  );
+}
+
 // ===== CUSTOM NODE: Reasoning =====
 // Blue rounded rectangle showing the agent's chain-of-thought text.
 
-function ReasoningNode({ data, id }: SentinelNodeProps) {
+export function ReasoningNode({ data, id }: SentinelNodeProps) {
   const selectedNodeId = useSessionStore((s) => s.selectedNodeId);
-  const setSelectedNode = useSessionStore((s) => s.setSelectedNode);
   const isSelected = selectedNodeId === id;
 
   return (
     <div
       className={`flow-node reasoning-node ${isSelected ? "selected" : ""}`}
-      onClick={() => setSelectedNode(isSelected ? null : id)}
     >
       <NodeHandles />
-      <div className="flow-node-header">
-        <span className="flow-node-type-badge reasoning-badge">REASONING</span>
-      </div>
-      <div className="flow-node-body">{data.label}</div>
+      <NodeMainButton isSelected={isSelected} id={id}>
+        <span className="flow-node-header">
+          <span className="flow-node-type-badge reasoning-badge">REASONING</span>
+        </span>
+        <span className="flow-node-body">
+          <span className="flow-node-body-text" data-testid="node-body-text">{singleLine(data.label)}</span>
+        </span>
+      </NodeMainButton>
     </div>
   );
 }
@@ -112,12 +142,19 @@ function ReasoningNode({ data, id }: SentinelNodeProps) {
 // ===== CUSTOM NODE: Tool Call =====
 // Colored by risk level. Shows Approve/Deny buttons when pending.
 
-function ToolNode({ data, id }: SentinelNodeProps) {
+// B13: the node body shows agent-chosen tool arguments. JSON.stringify keeps bidi (U+202E), zero-width and line-separator characters,
+// so it goes through the D15 sanitiser like the drawer panels, and says when it removed something.
+const BODY_MAX = 60;
+
+export function ToolNode({ data, id }: SentinelNodeProps) {
   const pendingNodeId = useSessionStore((s) => s.pendingNodeId);
   const selectedNodeId = useSessionStore((s) => s.selectedNodeId);
-  const setSelectedNode = useSessionStore((s) => s.setSelectedNode);
+  // B14: the socket dropped mid-session; the server-side session (and this gate) is gone
+  const connectionLost = useSessionStore((s) => s.connectionLost);
   const isPending = pendingNodeId === id;
   const isSelected = selectedNodeId === id;
+  const paramsJson = data.toolParams ? (JSON.stringify(data.toolParams) ?? "") : "";
+  const removed = countUnsafe(paramsJson);
 
   const handleApprove = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -153,30 +190,39 @@ function ToolNode({ data, id }: SentinelNodeProps) {
       } ${data.isAlertTarget ? "alert-target" : ""} ${
         isSelected ? "selected" : ""
       }`}
-      onClick={() => setSelectedNode(isSelected ? null : id)}
     >
       <NodeHandles />
-      <div className="flow-node-header">
-        <span className={`flow-node-type-badge ${riskClass}-badge`}>
-          {data.toolName?.toUpperCase()}
+      <NodeMainButton isSelected={isSelected} id={id}>
+        <span className="flow-node-header">
+          <span className={`flow-node-type-badge ${riskClass}-badge`}>
+            {singleLine(data.toolName).toUpperCase()}
+          </span>
+          <span className="risk-label">{singleLine(data.riskLevel)}</span>
+          {data.decision === "approve" && (
+            <span className="decision-badge approved-badge">Approved</span>
+          )}
+          {data.decision === "deny" && (
+            <span className="decision-badge denied-badge">Denied</span>
+          )}
         </span>
-        <span className="risk-label">{data.riskLevel}</span>
-        {data.decision === "approve" && (
-          <span className="decision-badge approved-badge">Approved</span>
-        )}
-        {data.decision === "deny" && (
-          <span className="decision-badge denied-badge">Denied</span>
-        )}
-      </div>
-      <div className="flow-node-body">
-        {data.toolParams
-          ? JSON.stringify(data.toolParams).slice(0, 60) + "..."
-          : data.label}
-      </div>
+        <span className="flow-node-body">
+          {/* the text ellipsises on its own; the marker is a sibling that never shrinks, so the CSS cut cannot hide it */}
+          <span className="flow-node-body-text" data-testid="node-body-text">
+            {data.toolParams ? singleLine(paramsJson, BODY_MAX) : singleLine(data.label)}
+          </span>
+          {removed > 0 && (
+            <span className="unsafe-removed" data-testid="node-unsafe-removed" title="Hidden control / bidi characters were removed from the arguments">
+              {" "}[{removed} hidden removed]
+            </span>
+          )}
+        </span>
+      </NodeMainButton>
       {isPending && (
         <div className="flow-node-actions nodrag nopan">
           <button
             className="btn-approve nodrag nopan"
+            data-testid="node-approve"
+            disabled={connectionLost}
             onClick={handleApprove}
             onMouseDown={(e) => e.stopPropagation()}
           >
@@ -184,11 +230,18 @@ function ToolNode({ data, id }: SentinelNodeProps) {
           </button>
           <button
             className="btn-deny nodrag nopan"
+            data-testid="node-deny"
+            disabled={connectionLost}
             onClick={handleDeny}
             onMouseDown={(e) => e.stopPropagation()}
           >
             Deny
           </button>
+        </div>
+      )}
+      {isPending && connectionLost && (
+        <div className="flow-node-disconnected" data-testid="node-disconnected" role="status">
+          Session ended or disconnected: this decision can no longer be sent. Run again.
         </div>
       )}
     </div>
@@ -223,6 +276,8 @@ function KillChainInner({
 }) {
   const storeNodes = useSessionStore((s) => s.nodes);
   const storeEdges = useSessionStore((s) => s.edges);
+  const selectedNodeId = useSessionStore((s) => s.selectedNodeId);
+  const setSelectedNode = useSessionStore((s) => s.setSelectedNode);
   const { fitView } = useReactFlow();
 
   // Apply dagre layout whenever nodes/edges change
@@ -261,6 +316,8 @@ function KillChainInner({
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
+      nodesFocusable={false}
+      onNodeClick={(_, node) => setSelectedNode(selectedNodeId === node.id ? null : node.id)}
       panOnDrag={true}
       zoomOnScroll={true}
       minZoom={0.3}

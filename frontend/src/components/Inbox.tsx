@@ -8,10 +8,11 @@
 import { useEffect, useId, useState } from "react";
 import { useInboxStore } from "../stores/inboxStore";
 import { callKey, MAX_PENDING_RENDERED, type InboxDecision, type PathLink, type PendingCall, type ResolvedCall } from "../lib/inboxRoute";
-import { panelView, singleLine } from "../lib/safeText";
+import { countUnsafe, panelView, singleLine } from "../lib/safeText";
 import { forbiddenText, ruleToast, WRITE_OK_TEXT, WRITE_WHY_TEXT, type Scope, type Verdict } from "../lib/inboxView";
 import { formatAge, pendingAge } from "../lib/inboxAge";
 import { AgentText } from "./AgentText";
+import { UnsafeMarker } from "./UnsafeMarker";
 import { BoundaryChips, SessionSoFar, SignInPanel, StandingRules, WhyFlagged } from "./InboxPanels";
 
 /** The value the agent wrote for a link's argument ("path", "paths.1"), else the argument name. */
@@ -81,6 +82,7 @@ function PendingCard({
         <span className="inbox-tool" data-testid="inbox-tool">
           {singleLine(call.tool, MAX_TOOL_NAME)}
         </span>
+        <UnsafeMarker texts={[call.tool]} testId="inbox-tool-unsafe-removed" />
         {call.auto && <span className="inbox-auto">auto</span>}
         {call.escalation_level > 0 && (
           <span className="inbox-escalated" data-testid="inbox-escalated">
@@ -98,7 +100,9 @@ function PendingCard({
       </div>
       <div className="inbox-meta">
         <span className="detail-label">Server</span> <span>{singleLine(call.server) || "-"}</span>
+        <UnsafeMarker texts={[call.server]} testId="inbox-server-unsafe-removed" />
         <span className="detail-label">Session</span> <span>{singleLine(call.session_id)}</span>
+        <UnsafeMarker texts={[call.session_id]} testId="inbox-session-unsafe-removed" />
         {call.agent_id && (
           <span data-testid="inbox-agent">
             <span className="detail-label">Agent:</span> {call.agent_id}
@@ -137,6 +141,12 @@ function PendingCard({
           <div className="detail-label">
             {`(as the proxy resolves it; the server may differ${(call.links ?? []).some((l) => l.lexical) ? "; a human-approved call is not confined" : ""})`}
           </div>
+        </div>
+      )}
+      {countUnsafe(argsText) > 0 && (
+        <div className="detail-note" role="note">
+          Arguments:
+          <UnsafeMarker texts={[argsText]} testId="inbox-unsafe-removed" />
         </div>
       )}
       <AgentText text={argsText} max={MAX_ARGS_PANEL} />
@@ -233,6 +243,11 @@ function ResolvedRow({ item }: { item: ResolvedCall }) {
         </span>
       )}
       <span className="inbox-tool">{singleLine(item.tool, MAX_TOOL_NAME) || "(unknown tool)"}</span>
+      <UnsafeMarker
+        compact
+        testId="inbox-resolved-unsafe-removed"
+        texts={[item.tool, item.server, item.note, item.rule_id, item.result?.summary, ...(item.result?.writes ?? []).flatMap((w) => [w.path, w.undo])]}
+      />
       {item.note && (
         <span className="inbox-note-shown" data-testid="inbox-resolved-note">
           note: {singleLine(item.note, 200)}
