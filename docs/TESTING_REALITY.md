@@ -265,7 +265,9 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   map skip inside a mutation run (`MUTATION_CHECK_RUN=1`) so a stale map can never make a survivor look killed. The frontend mutants have the
   same guard (`require_clean_frontend_tree`, DECISIONS.md D-NEXT tooling): `vitest run` once per run on an unmutated `frontend/` copy
   (`node_modules` linked, never copied) before any frontend verdict, in the check and in attribution; red = REFUSED with the failing vitest
-  files named. (It used to re-run vitest on a clean copy for every mutant and report a red copy as one STALE per mutant.)
+  files named (or, when vitest names none, its last 15 lines). It runs before the backend phase, so a red vitest copy is found in seconds, not
+  after hours of backend mutants; both guards are locked (one clean run however many `--jobs`). One flaky vitest run there aborts the run: rerun.
+  (It used to re-run vitest on a clean copy for every mutant and report a red copy as one STALE per mutant.)
   `--jobs N` (env `GATE_MUTATION_JOBS`) runs N mutants at a time, each serial in its own copy; `--log FILE` (env `GATE_MUTATION_LOG`) appends each
   verdict and a rerun skips what is recorded. The clean-tree run happens even when EVERY selected verdict comes from the log: a logged KILLED
   was earned against an earlier run's tests and vouches for nothing if today's clean copy is red (PR #9: a fully cached local gate skipped it

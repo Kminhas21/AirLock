@@ -1012,6 +1012,24 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "Q3 an append after close_log is a silent `ok` again (a call_proposed / decision passes as recorded with no log)": {
+   "hash": "6c54daf75710b70727d389a0987d129ca92e6552950c9a4f7c707a9e33811179",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "Q4 a hello whose session shutdown closed during its awaits is still logged and acked (an orphan proxy_hello)": {
+   "hash": "56cbfbc6ae5d4e434bfcf1f27cce18f24399f9448cc2a8b229900e71993bf4b3",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "R1 denied-party match ignored (denials never reach the registry detector)": {
    "hash": "b66adebf874e4d1309dbbde3bde92cb83ad54c2dc43d25a54a9fc5d47d7e5e8b",
    "killers": [
@@ -1516,8 +1534,26 @@
    "runner": "pytest",
    "tier": "push"
   },
-  "T57 a deleted mutant target crashes the run (FileNotFoundError from a worker thread) instead of being reported STALE by name": {
-   "hash": "91569a785b276d51f29b795fc278f527c9e4d54e4b9a76d0db867971337ffa2e",
+  "T57 a deleted or undecodable mutant target crashes the run (FileNotFoundError / UnicodeDecodeError from a worker thread) instead of being reported STALE by name": {
+   "hash": "2671e3e823d77e86ba9c5c66c846c020ec69f36e3721a0d0d7d7c7c96489e76c",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T58 a red frontend tree is found only after the whole backend phase (hours later) instead of before it": {
+   "hash": "98ddf4dc6dc6188c262538b9d3ae870e53fe39ccb84c796d24cd9384c74e44a0",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T59 the clean-tree guards are an unlocked check-then-set (--jobs N: every thread runs its own clean suite)": {
+   "hash": "bff43026cf2731c862c4206bafc48a0b9b359ec04f849eeffa9c09d003f23005",
    "killers": [
     "tests/test_mutation_check.py"
    ],
@@ -1529,6 +1565,15 @@
    "hash": "6077b7eeb29c9683ee0ab2b2dcb2f21b4c959595d0cd6f2057c1cb84d7000522",
    "killers": [
     "tests/test_gate_tiers.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T60 the frontend clean-tree guard is an unlocked check-then-set (--jobs N: every thread runs its own clean vitest)": {
+   "hash": "afd5cb1a1a85d56441d5610ca5760ed794cebd5d3ebc42b3cae1db29890f206b",
+   "killers": [
+    "tests/test_mutation_check.py"
    ],
    "kind": "single",
    "runner": "pytest",
@@ -2768,6 +2813,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "369acc408dfd26434cd85c9db750b3acc9d64065340f8640544085079ac8a5fb",
+ "mutants_hash": "cca303139f06a0052b4a6e77acf38a7f2070483e9ea10b164add2ca317637b14",
  "schema": 1
 }

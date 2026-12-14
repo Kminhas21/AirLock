@@ -353,6 +353,7 @@ class ProxySession:
     principal: Any = None              # identity mode: the agent principal it said hello as (re-checked on every identity reload, D34)
     revoked: bool = False              # identity mode: disconnected because that principal is no longer valid
     close_task: Any = None             # the one proxy_closed() run of this session: every caller awaits it (none returns while it writes)
+    close_logged: bool = False         # proxy_close written (or being written): set with no await before the append, so exactly one writer
     ring: Any = field(default_factory=lambda: collections.deque(maxlen=RING_SIZE))
     counts: dict = field(default_factory=lambda: {"approved": 0, "denied": 0, "auto": 0, "policy": 0})
 
@@ -461,6 +462,7 @@ class InboxHub:
         self.store = store                 # durable event log (eventlog.EventStore-like) or None: legacy behaviour
         self.log_unusable = False          # a log was configured but could not be opened: refuse every session
         self.log_path: str | None = None
+        self._log_closed = False           # close_log() ran: an append now FAILS (write-ahead callers fail closed) instead of a legacy no-op `ok`
         self.log_keyed = False
         self._log_events: int | None = None   # last known seq (cached for /health; never verify() there)
         if store is not None:
@@ -757,6 +759,7 @@ class InboxHub:
             self.store, self.log_keyed, info = await asyncio.to_thread(_open)
             self._log_events = int(info.get("seq", 0))
             self.log_unusable = False
+            self._log_closed = False
         except Exception as exc:
             self.store, self.log_unusable = None, True
             logger.error("SENTINEL_EVENT_LOG is set but the log is unusable (%s): EVERY proxy session will be refused "
@@ -764,6 +767,8 @@ class InboxHub:
 
     async def close_log(self) -> None:
         store, self.store = self.store, None
+        if store is not None:
+            self._log_closed = True
         if store is not None:
             try:
                 await asyncio.to_thread(store.close)
@@ -781,6 +786,9 @@ class InboxHub:
         """'ok' | 'dup' | 'fail'. With no store configured this is a no-op 'ok' (legacy). Runs in a thread."""
         store = self.store
         if store is None:
+            if self._log_closed:           # after shutdown closed the log: nothing may pass as recorded (a call_proposed / decision fails closed)
+                logger.error("inbox: event log append (%s) after the log was closed: not recorded", kind)
+                return "fail"
             return "ok"
         try:
             ev = await asyncio.to_thread(lambda: store.append(kind, session_id=sid, call_id=cid, payload=payload))
@@ -963,7 +971,9 @@ class InboxHub:
         except Exception:
             logger.exception("inbox: could not build a monitor for session %s; auto calls will be held", sid)
             session.monitor = None
-        if self.store is not None:         # write-ahead: the hello is on disk before the ack
+        if session.closed:                 # closed during the awaits above (shutdown_sessions): never log or ack it now
+            return await reject("log_unavailable")
+        if self.store is not None or self._log_closed:     # write-ahead: the hello is on disk before the ack
             res = await self._append("proxy_hello", session.log_sid, None, self._hello_payload(session))
             if res != "ok":
                 if self.sessions.get((session.tenant, sid)) is session:
@@ -971,6 +981,9 @@ class InboxHub:
                 session.closed = True
                 return await reject("log_unavailable")
             session.logged_hello = True
+            if session.closed:             # closed while the hello was being written: its close saw no logged hello, so the proxy_close is ours
+                await self._log_proxy_close(session)
+                return await reject("log_unavailable")
         if not await conn.send({"event": "hello_ack", "session_id": sid}):
             # the proxy is already gone, but frames it queued first (a call sent in the same instant) are still readable:
             # keep the session so serve_proxy reads them; its finally-cleanup denies and logs whatever is pending
@@ -1301,7 +1314,18 @@ class InboxHub:
             session.close_task = asyncio.ensure_future(self._close_session(session))
             self._closing.add(session.close_task)
             session.close_task.add_done_callback(self._closing.discard)
+            session.close_task.add_done_callback(lambda t, sid=session.session_id: self._close_done(t, sid))
         return session.close_task
+
+    @staticmethod
+    def _close_done(task: "asyncio.Future", sid: str) -> None:
+        """Retrieve a close task's exception (logged), so a failed close is never a silent 'exception was never retrieved'."""
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("inbox: closing proxy session %s failed: %s", safe_text.clean_field(sid, 64),
+                         safe_text.clean_field(f"{type(exc).__name__}: {exc}", 200))
 
     async def shutdown_sessions(self, timeout: float = 5.0) -> None:
         """Lifespan shutdown, BEFORE close_log: close every session still open and wait (bounded) for every close in flight, so the
@@ -1310,7 +1334,10 @@ class InboxHub:
             self._start_close(session)
         pending = [t for t in self._closing if not t.done()]
         if pending:
-            await asyncio.wait(pending, timeout=timeout)
+            _done, left = await asyncio.wait(pending, timeout=timeout)
+            if left:
+                logger.error("inbox: shutdown: %d proxy close(s) still pending after %.1f s: their deny/disconnected and proxy_close records "
+                             "are dropped when the event log closes", len(left), timeout)
 
     async def _close_session(self, session: ProxySession) -> None:
         for p in list(session.pending.values()):
@@ -1320,9 +1347,15 @@ class InboxHub:
         if self.sessions.get((session.tenant, session.session_id)) is session:
             del self.sessions[(session.tenant, session.session_id)]
         if session.logged_hello:
-            await self._append("proxy_close", session.log_sid, None, {"reason": "disconnected"})   # best effort
+            await self._log_proxy_close(session)
         await self._broadcast({"event": "inbox_session", "session_id": session.session_id, "state": "closed"},
                               session.tenant)
+
+    async def _log_proxy_close(self, session: ProxySession) -> None:
+        if session.close_logged:
+            return
+        session.close_logged = True        # no await between the check and this: exactly one proxy_close per session
+        await self._append("proxy_close", session.log_sid, None, {"reason": "disconnected"})   # best effort
 
     async def audit_auth_failure(self, kind: str, reason: str, remote: Any) -> None:
         """Log a failed authentication (no credential material), at most once per (remote, 60 s)."""
@@ -1595,7 +1628,7 @@ class InboxHub:
             if self.identity_mode and not await self._valid_now(ui, "rules"):     # revoked while the rule was being built (D34)
                 return
             # write-ahead: the event is on disk BEFORE the policy file changes; no log, no change
-            if self.store is not None:
+            if self.store is not None or self._log_closed:
                 res = await self._append("policy_rule_added", (f"{tenant}/{sid}" if principal is not None else sid), call_id,
                                          {"rule": rule, "digest_before": digest_before, "session_id": sid, "call_id": call_id})
                 if res != "ok":

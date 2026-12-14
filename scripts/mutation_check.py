@@ -14,7 +14,7 @@ mutation's target text is not found (a stale mutation would silently prove nothi
     python scripts/mutation_check.py --build-killer-map       (re)attribute the mutants that have no current map entry: each runs once, serially
                                                               per mutant, --jobs N mutants in parallel; --rebuild-all redoes every one (~30+ min)
 """
-import argparse, concurrent.futures, contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures, contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,6 +77,10 @@ MUTANTS = [
     ("Q2 a second proxy_closed of a session returns at once while the first is still writing its records", "server/inbox_hub.py",
      "        task = self._start_close(session)\n        if task is not None:\n            await asyncio.shield(task)",
      "        first = session.close_task is None\n        task = self._start_close(session)\n        if task is not None and first:\n            await asyncio.shield(task)", 1),
+    ("Q3 an append after close_log is a silent `ok` again (a call_proposed / decision passes as recorded with no log)", "server/inbox_hub.py",
+     "            if self._log_closed:           # after shutdown closed the log", "            if False:           # after shutdown closed the log", 1),
+    ("Q4 a hello whose session shutdown closed during its awaits is still logged and acked (an orphan proxy_hello)", "server/inbox_hub.py",
+     "        if session.closed:                 # closed during the awaits above", "        if False:                 # closed during the awaits above", 1),
     # policy engine (DECISIONS.md D18)
     ("Y1 a deny rule no longer beats allow/ask", "server/policy.py", '        deny = best("deny")', "        deny = None", 1),
     ("Y2 an alert no longer escalates an allow", "server/policy.py", 'if alerts and verdict == "allow":', "if False:", 1),
@@ -576,8 +580,15 @@ MUTANTS = [
      "    if mutants:\n        require_clean_" "frontend_tree()\n", "", 1),
     ("T56 a frontend witness is attributed in a copy nobody proved green", "scripts/mutation_check.py",
      "    if frontend:\n        require_clean_" "frontend_tree()\n", "", 1),
-    ("T57 a deleted mutant target crashes the run (FileNotFoundError from a worker thread) instead of being reported STALE by name", "scripts/mutation_check.py",
-     "    except OSError as e:          # deleted or renamed" " target: STALE, named", "    except UnicodeError as e:     # deleted or renamed target: STALE, named", 1),
+    ("T57 a deleted or undecodable mutant target crashes the run (FileNotFoundError / UnicodeDecodeError from a worker thread) instead of being reported STALE by name",
+     "scripts/mutation_check.py", "    except (OSError, UnicodeDecodeError) as e:   # deleted, renamed or undecodable" " target: STALE, named",
+     "    except FileExistsError as e:   # deleted, renamed or undecodable target: STALE, named", 1),
+    ("T58 a red frontend tree is found only after the whole backend phase (hours later) instead of before it", "scripts/mutation_check.py",
+     "    if frontend:\n        require_clean_" "frontend_tree()          # fail early", "    if False:\n        require_clean_frontend_tree()          # fail early", 1),
+    ("T59 the clean-tree guards are an unlocked check-then-set (--jobs N: every thread runs its own clean suite)", "scripts/mutation_check.py",
+     "    with _CLEAN_" "LOCK:\n", "    with contextlib.nullcontext():\n", 1),
+    ("T60 the frontend clean-tree guard is an unlocked check-then-set (--jobs N: every thread runs its own clean vitest)", "scripts/mutation_check.py",
+     "    with _CLEAN_FRONTEND_" "LOCK:\n", "    with contextlib.nullcontext():\n", 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.
@@ -1223,7 +1234,7 @@ def _target_text(tree: Path, m: tuple) -> str:
     name, rel, old, _new, count = m
     try:
         text = (tree / rel).read_text()
-    except OSError as e:          # deleted or renamed target: STALE, named
+    except (OSError, UnicodeDecodeError) as e:   # deleted, renamed or undecodable target: STALE, named
         raise StaleMutant(f"{name}: cannot read its target {rel} ({type(e).__name__}): deleted or renamed? (--check-targets says the same)") from None
     if text.count(old) != count:
         raise StaleMutant(f"{name}: expected {count} occurrence(s) of target in {rel}, found {text.count(old)}")
@@ -1243,7 +1254,8 @@ def mutated_backend_tree(m: tuple):
         yield tree
 
 
-_CLEAN: dict = {}
+_CLEAN: dict = {}                     # {"result": (rc, failing tests)} once proved; set only under _CLEAN_LOCK
+_CLEAN_LOCK = threading.Lock()        # --jobs N runs mutants in threads: one clean run, every thread waits for it and reads the same result
 
 
 def run_clean_suite(tree: Path, paths: list[str] | None = None) -> tuple[int, str]:
@@ -1257,17 +1269,20 @@ def run_clean_suite(tree: Path, paths: list[str] | None = None) -> tuple[int, st
 def require_clean_backend_tree() -> None:
     """Refuse (SystemExit) to run any backend mutant unless the UNMUTATED copy passes the suite: with a red clean copy every mutant looks
     KILLED, by a failure that has nothing to do with it. Runs once per process."""
-    if "rc" not in _CLEAN:
-        print("mutation check: running the suite on the UNMUTATED tree first (a red clean tree would make every mutant look killed) ...", flush=True)
-        with backend_tree() as tree:
-            _CLEAN["rc"], out = run_clean_suite(tree)
-        _CLEAN["failed"] = failed_nodes(out)[:10]
-    if _CLEAN["rc"] != 0:
+    with _CLEAN_LOCK:
+        if "result" not in _CLEAN:
+            print("mutation check: running the suite on the UNMUTATED tree first (a red clean tree would make every mutant look killed) ...", flush=True)
+            with backend_tree() as tree:
+                rc, out = run_clean_suite(tree)
+            _CLEAN["result"] = (rc, failed_nodes(out)[:10])
+        rc, failed = _CLEAN["result"]
+    if rc != 0:
         raise SystemExit("mutation check: the UNMUTATED backend tree is RED, so every mutant would read as killed and the check proves nothing. "
-                         f"Fix the copy or the tests first. Failing: {_CLEAN['failed']}")
+                         f"Fix the copy or the tests first. Failing: {failed}")
 
 
-_CLEAN_FRONTEND: dict = {}
+_CLEAN_FRONTEND: dict = {}            # {"result": (rc, failing vitest files, output tail)}; set only under _CLEAN_FRONTEND_LOCK
+_CLEAN_FRONTEND_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
@@ -1282,22 +1297,29 @@ def frontend_tree():
 
 def run_clean_frontend(tree: Path) -> tuple[int, str]:
     """`vitest run` (the frontend's `npm test`) on the UNMUTATED copy: (exit code, output)."""
-    p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+    try:
+        p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+    except FileNotFoundError:
+        raise SystemExit("mutation check: `npx` not found, so the frontend mutants cannot run (install Node.js, or deselect them)") from None
     out = (p.stdout or "") + (p.stderr or "")
     return p.returncode, out
 
 
 def require_clean_frontend_tree() -> None:
     """The twin of require_clean_backend_tree for the vitest mutants: refuse (SystemExit) to report any frontend mutant unless the UNMUTATED
-    copy passes vitest (a red copy makes every frontend mutant look KILLED). Runs once per process."""
-    if "rc" not in _CLEAN_FRONTEND:
-        print("mutation check: running vitest on the UNMUTATED frontend copy first (a red clean tree would make every mutant look killed) ...", flush=True)
-        with frontend_tree() as tree:
-            _CLEAN_FRONTEND["rc"], out = run_clean_frontend(tree)
-        _CLEAN_FRONTEND["failed"] = failed_vitest_files(out)[:10]
-    if _CLEAN_FRONTEND["rc"] != 0:
+    copy passes vitest (a red copy makes every frontend mutant look KILLED). Runs once per process, threads included. Fail closed: one flaky
+    vitest run here aborts the whole run (rerun it), it never lets a mutant through."""
+    with _CLEAN_FRONTEND_LOCK:
+        if "result" not in _CLEAN_FRONTEND:
+            print("mutation check: running vitest on the UNMUTATED frontend copy first (a red clean tree would make every mutant look killed) ...", flush=True)
+            with frontend_tree() as tree:
+                rc, out = run_clean_frontend(tree)
+            _CLEAN_FRONTEND["result"] = (rc, failed_vitest_files(out)[:10], "\n".join(out.rstrip().splitlines()[-15:]))
+        rc, failed, tail = _CLEAN_FRONTEND["result"]
+    if rc != 0:
+        why = f"Failing: {failed}" if failed else f"vitest exited {rc} naming no test file; its last lines:\n{tail}"
         raise SystemExit("mutation check: the UNMUTATED frontend tree is RED (vitest), so every frontend mutant would read as killed and the check "
-                         f"proves nothing. Fix the copy or the tests first. Failing: {_CLEAN_FRONTEND['failed']}")
+                         f"proves nothing. Fix the copy or the tests first. {why}")
 
 
 @contextlib.contextmanager
@@ -1551,6 +1573,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"{f' (cap {limit})' if limit else ''}: within the cap, nothing was run")
             return 0
     survivors, stale = [], []
+    if frontend:
+        require_clean_frontend_tree()          # fail early: a red vitest copy stops the run BEFORE the backend phase, not hours after it
     run_backend(backend, survivors, stale)
     run_frontend(frontend, survivors, stale)
     for s in stale:

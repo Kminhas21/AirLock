@@ -592,4 +592,14 @@ synchronously, every caller awaits the same shielded task; `InboxHub.shutdown_se
 closes every session still open and waits, bounded at 5 s like the cut-offs, for every close in flight. Reproduced deterministically: the fake store
 holds the cleanup inside its decision append (a threading.Event) while the lifespan shuts down. Mutants Q1 (lifespan skips `shutdown_sessions`) and
 Q2 (a second `proxy_closed` returns at once). Limit: a close that takes longer than 5 s (a hung disk) is still cut off by the log closing.
+Review follow-ups (test-first): both clean-tree guards hold a lock and store one result tuple (with `--jobs N` every thread ran its own clean
+suite, and a thread could read `rc` before `failed` was set: KeyError); `main()` proves the vitest copy green BEFORE the backend phase, not hours
+after it; a red vitest copy that names no test file shows the last 15 lines of its output; a missing `npx` is a clean refusal; an undecodable
+target is STALE like a deleted one. Deliberate fail-closed: one flaky vitest run on the clean copy now aborts the whole run (rerun it), where it
+used to show up as STALE for the mutants it hit. Hub: `shutdown_sessions` logs an ERROR with the number of closes still pending after its bounded
+wait (their records are dropped); a close task that raises is logged (its exception retrieved); after `close_log` an append returns `fail`, not the
+legacy no-op `ok`, so every write-ahead caller fails closed (call_proposed / decision: deny `log_unavailable`; hello and standing rule: refused);
+legacy mode (no log ever configured) is unchanged. A hello whose session shutdown closed during its awaits is rejected and never logged; one closed
+while its hello record was being written gets exactly one `proxy_close` (`close_logged`, set with no await before the append). Mutants T57
+(re-anchored), T58-T60, Q3, Q4.
 Tests: tests/test_mutation_check.py (frontend clean tree, deleted target/killer), tests/server/test_inbox_eventlog.py (shutdown).

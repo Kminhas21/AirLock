@@ -654,3 +654,106 @@ async def test_shutdown_closes_a_session_still_open_so_its_pending_calls_are_den
     dec = [e[3] for e in logged(st, "decision") if e[2] == "c1"]
     assert dec and dec[0]["reason"] == "disconnected" and logged(st, "proxy_close") and st.closed
     assert r.session.closed and r.proxy.events("proxy_decision")[-1]["decision"] == "deny"
+
+
+# Review follow-ups (D-NEXT tooling): what shutdown does with closes it cannot wait for, appends after the log closed, and a hello in flight.
+import logging
+
+
+async def test_an_append_after_close_log_fails_instead_of_pretending_ok_and_legacy_mode_stays_ok():
+    """After close_log, `ok` from _append would let a call_proposed / decision "succeed" unlogged (an auto-approve with no record): it is `fail`,
+    so every write-ahead caller fails closed (deny / reject log_unavailable). No log ever configured (legacy) is still a no-op `ok`."""
+    tl = Timeline()
+    r = make(tl, FakeStore(tl))
+    await r.start()
+    await r.hub.close_log()
+    assert await r.hub._append("call_proposed", "s1", "c9", {}) == "fail"
+    await r.send(call("c9", auto=True))
+    await wait_for(lambda: r.decisions())
+    assert r.decisions()[-1]["decision"] == "deny" and r.decisions()[-1]["reason"] == "log_unavailable"
+    legacy = make(Timeline())
+    assert await legacy.hub._append("call_proposed", "s1", "c1", {}) == "ok"
+
+
+async def test_a_hello_after_close_log_is_rejected_not_acked_unlogged():
+    tl = Timeline()
+    r = make(tl, FakeStore(tl))
+    await r.hub.close_log()
+    assert await r.hub.proxy_hello(r.proxy, hello("late")) is None
+    assert r.proxy.events("hello_reject")[0]["reason"] == "log_unavailable" and not r.proxy.events("hello_ack")
+
+
+async def test_shutdown_says_how_many_closes_it_could_not_wait_for(caplog):
+    r, st = await _held_session()
+    try:
+        with caplog.at_level(logging.ERROR, logger="inbox_hub"):
+            await r.hub.shutdown_sessions(timeout=0.2)
+        assert any("1 proxy close(s) still pending" in m and "dropped" in m for m in caplog.messages), caplog.messages
+    finally:
+        st.gate.set()
+    await wait_for(lambda: not r.hub._closing)
+
+
+async def test_a_close_task_that_raises_is_logged_not_left_unretrieved(caplog, monkeypatch):
+    tl = Timeline()
+    r = make(tl, FakeStore(tl))
+    await r.start()
+
+    async def boom(*a, **k):
+        raise RuntimeError("broadcast exploded")
+    monkeypatch.setattr(r.hub, "_broadcast", boom)
+    with caplog.at_level(logging.ERROR, logger="inbox_hub"):
+        await r.hub.shutdown_sessions(timeout=5)
+        await settle()
+    assert any("closing proxy session" in m for m in caplog.messages), caplog.messages
+
+
+class _HeldMonitorFactory:
+    def __init__(self):
+        self.entered, self.gate = threading.Event(), threading.Event()
+
+    def __call__(self):
+        self.entered.set()
+        self.gate.wait(30)
+        return FakeMonitor()
+
+
+def _hello_close_counts(st):
+    return len(logged(st, "proxy_hello")), len(logged(st, "proxy_close"))
+
+
+async def test_a_session_closed_by_shutdown_while_its_hello_builds_the_monitor_is_rejected_and_never_logged():
+    """proxy_hello registers the session before its awaits: shutdown can close it in between. It must not then log proxy_hello and ack (an
+    orphan hello with no proxy_close, on a session nobody will close again)."""
+    tl = Timeline()
+    st = FakeStore(tl)
+    fac = _HeldMonitorFactory()
+    hub = InboxHub(gate_timeout=5.0, monitor_factory=fac)
+    hub.store = st
+    peer = FakePeer()
+    t = asyncio.ensure_future(hub.proxy_hello(peer, hello("s1")))
+    try:
+        await wait_for(fac.entered.is_set)
+        await hub.shutdown_sessions(timeout=5)
+    finally:
+        fac.gate.set()
+    assert await asyncio.wait_for(t, 10) is None
+    assert peer.events("hello_reject") and not peer.events("hello_ack")
+    assert _hello_close_counts(st) == (0, 0)
+
+
+async def test_a_session_closed_while_its_hello_record_is_being_written_gets_exactly_one_proxy_close():
+    tl = Timeline()
+    st = _HeldStore(tl, hold="proxy_hello")
+    hub = InboxHub(gate_timeout=5.0, monitor_factory=FakeMonitor)
+    hub.store = st
+    peer = FakePeer()
+    t = asyncio.ensure_future(hub.proxy_hello(peer, hello("s1")))
+    try:
+        await wait_for(st.entered.is_set)
+        await hub.shutdown_sessions(timeout=5)            # the close finds no logged hello yet: it writes no proxy_close
+    finally:
+        st.gate.set()
+    assert await asyncio.wait_for(t, 10) is None
+    assert not peer.events("hello_ack")
+    assert _hello_close_counts(st) == (1, 1)

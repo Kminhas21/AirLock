@@ -179,13 +179,11 @@ import json
 @pytest.fixture(autouse=True)
 def _clean_tree_is_green_unless_a_test_says_otherwise():
     """The real guard runs the whole suite (minutes); tests that exercise run_backend / build pretend the clean tree was already proven."""
-    mc._CLEAN.update(rc=0, failed=[])
-    if hasattr(mc, "_CLEAN_FRONTEND"):
-        mc._CLEAN_FRONTEND.update(rc=0, failed=[])
+    mc._CLEAN["result"] = (0, [])
+    mc._CLEAN_FRONTEND["result"] = (0, [], "")
     yield
     mc._CLEAN.clear()
-    if hasattr(mc, "_CLEAN_FRONTEND"):
-        mc._CLEAN_FRONTEND.clear()
+    mc._CLEAN_FRONTEND.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -1340,3 +1338,91 @@ def test_a_deleted_killer_still_selects_its_mutants_and_the_map_check_names_it(r
     assert _names(mc.select_changed(ms, ch, km)) == ["A"]
     probs = mc.killer_map_problems(ms, km, repo)
     assert len(probs) == 1 and "A" in probs[0] and "tests/test_w.py" in probs[0] and "no longer exists" in probs[0]
+
+
+
+# Review follow-ups: the clean-tree guards under --jobs N (threads), the frontend check before the backend phase, a readable red message.
+import threading
+import time
+
+
+@pytest.mark.parametrize("which", ["backend", "frontend"])
+@pytest.mark.parametrize("rc", [0, 1])
+def test_concurrent_callers_run_the_clean_check_once_and_all_see_the_same_answer(monkeypatch, tmp_path, which, rc):
+    """Unlocked check-then-set: with --jobs 4 every thread ran its own clean suite, and a thread that saw `rc` before `failed` was set hit KeyError."""
+    calls = []
+
+    def slow(tree):
+        calls.append(1)
+        time.sleep(0.2)
+        return rc, " FAIL  src/a.test.ts > x\nFAILED tests/a.py::t - boom\n"
+    if which == "backend":
+        mc._CLEAN.clear()
+        monkeypatch.setattr(mc, "backend_tree", lambda: contextlib.nullcontext(tmp_path)); monkeypatch.setattr(mc, "run_clean_suite", slow)
+        guard = mc.require_clean_backend_tree
+    else:
+        mc._CLEAN_FRONTEND.clear()
+        monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path)); monkeypatch.setattr(mc, "run_clean_frontend", slow)
+        guard = mc.require_clean_frontend_tree
+    out = []
+
+    def worker():
+        try:
+            guard()
+            out.append("ok")
+        except SystemExit:
+            out.append("refused")
+        except BaseException as e:                     # noqa: BLE001  KeyError & co: the race this test is about
+            out.append(repr(e))
+    ts = [threading.Thread(target=worker) for _ in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert calls == [1] and out == ["ok" if rc == 0 else "refused"] * 8, out
+
+
+def test_a_red_frontend_tree_stops_the_run_before_the_backend_phase(monkeypatch, tmp_path):
+    """Fail early: a full run with frontend mutants proves the vitest copy green BEFORE the (hours of) backend mutants, not after them."""
+    monkeypatch.setattr(mc, "MUTANTS", [_m("B")]); monkeypatch.setattr(mc, "FRONTEND_MUTANTS", [_m("F", "frontend/src/a.tsx")])
+    monkeypatch.setattr(mc, "run_backend", lambda *a: pytest.fail("the backend phase must not start on a red frontend tree"))
+    _red_frontend(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as e:
+        mc.main([])
+    assert "UNMUTATED frontend" in str(e.value)
+
+
+def test_no_selected_frontend_mutant_costs_no_vitest_run_in_main(monkeypatch):
+    monkeypatch.setattr(mc, "MUTANTS", [_m("B")]); monkeypatch.setattr(mc, "FRONTEND_MUTANTS", [])
+    monkeypatch.setattr(mc, "run_backend", lambda *a: None)
+    monkeypatch.setattr(mc, "require_clean_frontend_tree", lambda: pytest.fail("no frontend mutant: no vitest run"))
+    assert mc.main([]) == 0
+
+
+def test_a_red_frontend_tree_that_names_no_test_file_shows_the_end_of_the_vitest_output(monkeypatch, tmp_path):
+    mc._CLEAN_FRONTEND.clear()
+    out = "\n".join(f"line {i}" for i in range(40)) + "\nError: failed to load config vite.config.ts\n"
+    monkeypatch.setattr(mc, "run_clean_frontend", lambda tree: (1, out))
+    monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path))
+    with pytest.raises(SystemExit) as e:
+        mc.require_clean_frontend_tree()
+    assert "failed to load config vite.config.ts" in str(e.value) and "line 30" in str(e.value) and "line 3\n" not in str(e.value)
+
+
+def test_a_missing_npx_is_a_clean_refusal_not_a_traceback(monkeypatch, tmp_path):
+    def no_npx(cmd, **kw):
+        raise FileNotFoundError(2, "No such file or directory", "npx")
+    monkeypatch.setattr(mc.subprocess, "run", no_npx)
+    with pytest.raises(SystemExit) as e:
+        mc.run_clean_frontend(tmp_path)
+    assert "npx" in str(e.value)
+
+
+def test_an_undecodable_target_is_reported_stale_not_a_traceback(monkeypatch, tmp_path):
+    (tmp_path / "server").mkdir()
+    (tmp_path / "server" / "binary.py").write_bytes(b"\xff\xfe\x00 not utf-8 \x80")
+    monkeypatch.setattr(mc, "_JOBS", 1); monkeypatch.setattr(mc, "_LOG", None)
+    monkeypatch.setattr(mc, "backend_tree", lambda: contextlib.nullcontext(tmp_path))
+    surv, stale = [], []
+    mc.run_backend([_m("BIN", "server/binary.py")], surv, stale)
+    assert surv == [] and len(stale) == 1 and "BIN" in stale[0] and "cannot read" in stale[0]
