@@ -120,7 +120,8 @@ Same script, a simpler console, flat pricing.
 phone, sign in with a wrong token 5 times; then sign in from your computer with the right one. It must work. If your computer is
 locked out too, every user looks like one address: re-run the script and read its warnings.
 
-**Add operators and agents** (each command prints a token once; the hub picks up the change without a restart):
+**Add operators and agents** (each command prints a token once; the hub picks up the change without a restart: the next sign-in
+uses the new file, and `revoke` / `rotate` also close the open connections of that credential within about 2 s, `docs/identity.md`):
 ```bash
 cd /opt/sentinel
 docker compose exec -w /app/server sentinel python -m identity_cli add-operator alice --tenant default --role approver --file /var/lib/sentinel/identity.json

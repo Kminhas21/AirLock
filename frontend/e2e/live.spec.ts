@@ -22,6 +22,18 @@ async function start(page: Page, scenario: "aligned" | "adversarial") {
 
 const names = (frames: Record<string, unknown>[], ev: string) => frames.filter((f) => f.event === ev);
 
+/** Approve every card as it appears until the run ends. A deadline, not a fixed number of tries: under load the next card
+ *  can arrive after a short fixed loop has given up, which left a call waiting and the run stuck on "Running...". */
+async function approveUntilDone(page: Page, deadlineMs: number) {
+  const end = Date.now() + deadlineMs;
+  while (Date.now() < end) {
+    if ((await page.locator(".run-button").innerText()) === "Run") return;
+    const approve = page.locator(".btn-approve");
+    if ((await approve.count()) > 0) await approve.first().click().catch(() => undefined); // the card may resolve under us
+    await page.waitForTimeout(200);
+  }
+}
+
 test.beforeEach(async ({ request }) => {
   await request.post(`${LLM}/_reset`);
 });
@@ -37,11 +49,7 @@ test("live approve path: gate blocks until the human clicks, then the tool runs"
   expect(names(received, "tool_resolved")).toHaveLength(0);
 
   // Approve each proposed tool until the session ends.
-  for (let i = 0; i < 6; i++) {
-    if ((await approve.count()) === 0) break;
-    await approve.first().click();
-    await page.waitForTimeout(300);
-  }
+  await approveUntilDone(page, 30_000);
 
   await expect(page.locator(".run-button")).toHaveText("Run", { timeout: 15_000 }); // session_complete handled
   const resolved = names(received, "tool_resolved");
@@ -147,12 +155,7 @@ const dotStates = (page: Page) => page.evaluate(() => (window as unknown as { __
 test("connection dot never shows 'disconnected' (red) when the server merely ended a finished session", async ({ page }) => {
   await start(page, "aligned");
   await watchDot(page);
-  for (let i = 0; i < 6; i++) {
-    if ((await page.locator(".run-button").innerText()) === "Run") break;
-    const approve = page.locator(".btn-approve");
-    if ((await approve.count()) > 0) await approve.first().click();
-    await page.waitForTimeout(250);
-  }
+  await approveUntilDone(page, 30_000);
   await expect(page.locator(".run-button")).toHaveText("Run", { timeout: 15_000 });
   await expect(page.locator(".connection-dot.connected")).toBeVisible({ timeout: 5_000 }); // came back
   const states = await dotStates(page);
@@ -166,12 +169,7 @@ test("a long session (25+ nodes) stays one connected, non-overlapping graph", as
   await expect(page.locator(".connection-dot.connected")).toBeVisible();
   await page.fill(".task-input", "LONG_RUN please");
   await page.click(".run-button");
-  for (let i = 0; i < 20; i++) {
-    if ((await page.locator(".run-button").innerText()) === "Run") break;
-    const approve = page.locator(".btn-approve");
-    if ((await approve.count()) > 0) await approve.first().click();
-    await page.waitForTimeout(200);
-  }
+  await approveUntilDone(page, 45_000);
   await expect(page.locator(".run-button")).toHaveText("Run", { timeout: 20_000 });
 
   const nodeCount = await page.locator(".react-flow__node").count();

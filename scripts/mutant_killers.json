@@ -599,7 +599,7 @@
    "tier": "push"
   },
   "H11 hub: a call on a peer already known to be dead is held or auto-approved instead of denied": {
-   "hash": "1e2eb1bbb820598be9a196457d40bdd85f8c3ed6cba6cf2fb75cf31e16033f6c",
+   "hash": "39e78f1ef857f30033cdf19e06c6d3235013225bc5558422e88ada16b2801331",
    "killers": [
     "tests/server/test_inbox_eventlog.py"
    ],
@@ -2768,7 +2768,7 @@
    "tier": "push"
   },
   "Z7 a UI is registered for broadcasts before its snapshot is sent": {
-   "hash": "b1f4eabaabfd40fa38959ffbe40aa5c38f06c36fee399da2bd37536b9ad06aea",
+   "hash": "578d52e0a4a83598062c951196c7375d1b9f912a2af9e0bab253090dda8018bf",
    "killers": [
     "tests/server/test_inbox_boundary.py"
    ],
@@ -2777,6 +2777,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "4e85bad7753e94bed427b10214f4b406a2ae84c4eff88116e138a75c6b18b4ce",
+ "mutants_hash": "a6a6490750ae4b48b161139c4764c3762c42be3443bc302eca419d7486ff03cb",
  "schema": 1
 }
