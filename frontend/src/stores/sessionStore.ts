@@ -89,6 +89,9 @@ interface SessionState {
   endSessionWithError: (message: string) => void;
   /** The socket closed with no terminal event. A no-op unless a session was running or waiting on a decision. */
   markConnectionLost: () => void;
+  /** The server stopped the session (its operator was revoked or changed): the run ends and a pending decision can no longer be
+   *  sent. No sessionError: the Session tab's refusal alert says why. */
+  markSessionRevoked: () => void;
   reset: () => void;
 }
 
@@ -275,6 +278,9 @@ export const useSessionStore = create<SessionState>((set) => ({
           }
         : {}
     ),
+
+  markSessionRevoked: () =>
+    set((state) => ({ isRunning: false, connectionLost: state.connectionLost || state.pendingNodeId !== null })),
 
   // --- Action: reset everything for a new session ---
   reset: () => {

@@ -5,11 +5,13 @@
 // FRAME {"event":"auth","token":...}; never in the URL. The server answers auth_ok, or auth_error + close 1008 (nothing at all
 // when no credential arrived within its first-frame window). A server without an identity file skips the auth frame.
 // Legacy mode (build-time token in the URL): nothing changes; no auth frame, a 1008 just reconnects as before.
+// A session already running is stopped by the server when its operator is revoked or changed (ws-revocation): the same auth_error
+// "unauthorized" + 1008 the Inbox gets, but AFTER auth_ok; that is reported as its own refusal, "revoked".
 // Pure (no React, no WebSocket) so it can be unit-tested; useWebSocket drives it.
 
 import { authFrame, type CredentialStore } from "./credential";
 
-export type SessionRefusal = "signin_required" | "unauthorized" | "throttled" | "forbidden";
+export type SessionRefusal = "signin_required" | "unauthorized" | "throttled" | "forbidden" | "revoked";
 
 export interface SessionOperator {
   id: string;
@@ -69,10 +71,12 @@ export function createSessionAuth(legacyMode: boolean, creds: CredentialStore): 
         return true;
       }
       if (d.event === "auth_error") {
-        errorReason = typeof d.reason === "string" && KNOWN.has(d.reason) ? (d.reason as SessionRefusal) : "unauthorized";
+        const reason = typeof d.reason === "string" && KNOWN.has(d.reason) ? (d.reason as SessionRefusal) : "unauthorized";
         // a rejected credential must not be retried (throttle) nor kept; a viewer's valid credential stays for the Inbox.
         // Only the credential THIS connection sent: one signed in meanwhile (socket opened without it) was never judged.
-        if (errorReason === "unauthorized" && sentCredential && creds.get() === usedCredential) creds.clear();
+        if (reason === "unauthorized" && sentCredential && creds.get() === usedCredential) creds.clear();
+        // after auth_ok: this connection WAS signed in; the server stopped it because the operator was revoked or changed
+        errorReason = authOk !== null ? "revoked" : reason;
         return true;
       }
       sawSessionEvent = true;
@@ -114,6 +118,8 @@ export function refusalMessage(r: SessionRefusal): string {
       return "Too many failed sign-ins from this address. Wait a minute, then sign in again on the Inbox tab.";
     case "unauthorized":
       return "Your credential was not accepted. Sign in again on the Inbox tab (an approver or admin operator).";
+    case "revoked":
+      return "Your operator access was revoked or changed while this session was open: the demo agent was stopped. Sign in again on the Inbox tab (an approver or admin operator), then run again.";
     default:
       return "This server requires a signed-in operator (approver or admin) to run the demo agent. Sign in on the Inbox tab.";
   }

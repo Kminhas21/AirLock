@@ -615,3 +615,36 @@ meanwhile). The stored credential is dropped ONLY on an explicit `auth_error` "u
 counts as a sign-in (it re-opened the socket and swallowed "not accepted"); a close is a refusal only while no OTHER credential is
 stored (a server 1008 racing a sign-in reconnects with it); a replaced or disposed socket's late events are ignored.
 Mutants W1-W3, FW4-FW8.
+
+## D-NEXT ws-revocation: an OPEN `/ws` demo session follows the identity file like an Inbox socket (extends D34, D36)
+Problem: D36 made `/ws` (the built-in demo agent, Session tab) require a signed-in approver/admin in identity mode, and D34 re-checks every
+open Inbox and proxy socket on every identity reload. But an already-open `/ws` session was not tracked by the hub: revoking its operator,
+downgrading them to viewer, or an identity file that stayed unusable past the outage confirmation left the demo agent running (live
+sessions on the server's OpenRouter/Ollama key, its gate decided by a revoked operator) until the run ended.
+Decision: in identity mode `/ws` runs its session through `inbox_hub.serve_demo`: the socket is registered with its principal
+(`hub._demos`, `_DemoSocket`), the session is a task the hub can stop, and it is unregistered when it ends. Registration re-checks with no
+await after the append (as `ui_connected`, D34 blocker 1), so an operator revoked between sign-in and registration never starts a session.
+The D34 re-check (`_recheck_identities`) applies the SAME rule as for an Inbox operator socket, in the same loop: anything but the same
+principal (revoked, rotated, role/tenant/servers changed, JWT expired, file or key unusable once confirmed) goes. Viewer downgrades are
+covered by that rule (a different principal), so no separate role check is needed. Marking is synchronous: the session task is cancelled
+before any await (it sends nothing more, its gate decides nothing more). The cut-off (hub-owned, concurrent, shielded, as D34) waits
+(bounded, `DEMO_STOP_TIMEOUT_S` 5 s) for the cancelled session to unwind, THEN sends `auth_error {reason: unauthorized}` and closes 1008 (the
+Inbox convention; no new close code), and writes `identity_revoked {kind: operator, id, tenant, reason, socket: demo}` (the new `socket`
+key says which socket of that operator was cut; never credential material). The endpoint waits for that cut-off before its own close, so
+1000 never overtakes the 1008. Outage confirmation is unchanged and now also counts a lone demo socket (the confirming re-read is
+scheduled when only `/ws` sockets are open). Legacy token and open modes are unchanged (not registered, nothing re-checked: there is no
+principal).
+UI: `auth_error` AFTER `auth_ok` on the Session socket is reported as its own refusal `revoked` ("Your operator access was revoked or
+changed while this session was open: the demo agent was stopped. Sign in again on the Inbox tab ..."), shown by the existing
+`session-signin-required` alert (`data-reason="revoked"`); no reconnect; the dropped credential stays dropped (as the Inbox on the same
+frame); the store ends the run and disables a pending Approve/Deny (`markSessionRevoked`, no second error message). Signing in again
+re-opens the socket (D36 behaviour).
+Limits: background revocation reaches a running demo session within the re-check interval (default 2 s, cap 60 s) or at the next sign-in
+or Inbox decision; the demo gate's own approve/deny frames are not re-validated one by one (they only drive the in-process mock
+environment, no MCP server; contrast Inbox decisions, D34). A model call already in flight in a worker thread is abandoned, not aborted:
+its result is discarded. A session whose task does not unwind within 5 s is closed anyway.
+Tests: tests/server/test_ws_revocation.py (hub level via serve_demo: revoke, rotate, downgrade, tenant/role change, unrelated change,
+pre-registration revocation, timer, transient vs confirmed outage, ordering of the revocation frame; app level through main: revoke and
+downgrade close a running `/ws` with auth_error + 1008 and stop the session, unrelated change keeps it, legacy mode untracked);
+tests/e2e/test_identity_end_to_end.py `test_revoking_an_operator_stops_their_open_demo_agent_session` (real backend, `identity_cli
+revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / SessionSignIn vitest. Mutants WV1-WV8, FWV1-FWV3.

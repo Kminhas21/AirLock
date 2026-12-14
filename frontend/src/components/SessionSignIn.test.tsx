@@ -19,3 +19,14 @@ describe("SessionSignIn (the refused state of the Session tab)", () => {
     expect(html).toMatch(/viewer/i);
   });
 });
+
+describe("SessionSignIn after a revocation (ws-revocation)", () => {
+  it("shows that the running session was stopped and how to sign in again", () => {
+    const html = renderToStaticMarkup(<SessionSignIn refusal="revoked" onGoToInbox={() => {}} />);
+    expect(html).toContain('data-testid="session-signin-required"');
+    expect(html).toContain('data-reason="revoked"');
+    expect(html).toContain('role="alert"');
+    expect(html).toMatch(/revoked or changed/i);
+    expect(html).toContain('data-testid="session-signin-goto-inbox"');
+  });
+});

@@ -95,6 +95,7 @@ NOT_A_DECISION = frozenset({"cancelled", "disconnected", "restart", "log_unavail
 IDENTITY_RELOAD_S = 2.0    # default interval of the identity re-check (SENTINEL_IDENTITY_RELOAD_S); every sign-in and decision also re-checks
 IDENTITY_OUTAGE_CONFIRM_S = 1.0   # an unusable re-read cuts off OPEN sockets only if a re-read this much later is still unusable (D34)
 IDENTITY_CLOSE_CODE = 1008  # a revoked / changed / expired credential: the Inbox already reads auth_error + 1008 as "sign in again"
+DEMO_STOP_TIMEOUT_S = 5.0   # how long a revocation waits for a stopped /ws demo session to unwind before it closes the socket anyway
 
 
 def identity_reload_interval(env: Any = None) -> float:
@@ -290,6 +291,18 @@ class _Peer:
             pass
 
 
+class _DemoSocket:
+    """An open identity-mode /ws (built-in demo agent) socket and the session running on it (ws-revocation, extends D34/D36). The hub
+    re-checks its principal like an Inbox operator's; a revocation cancels `task`, then the cut-off sends auth_error + 1008 and sets `cut`."""
+
+    def __init__(self, peer: Any, principal: Any):
+        self.peer = peer
+        self.principal = principal
+        self.revoked = False
+        self.task: asyncio.Task | None = None
+        self.cut = asyncio.Event()
+
+
 @dataclass
 class _Pending:
     session: "ProxySession"
@@ -453,6 +466,7 @@ class InboxHub:
         self._monitor_factory = monitor_factory
         self.sessions: _SessionMap = _SessionMap()
         self._uis: list[_Peer] = []
+        self._demos: list[_DemoSocket] = []   # open identity-mode /ws demo-agent sockets (re-checked like _uis)
         self._bg: set = set()
         self._rule_times: collections.deque = collections.deque()
         self._rule_lock = asyncio.Lock()
@@ -588,7 +602,7 @@ class InboxHub:
                     self._key_outage_since = None
                 victims = self._recheck_identities()
                 if self._in_outage() and not self._outage_confirmed() and self._outage_task is None \
-                        and not self._identity_stopped and (self._uis or self.sessions):
+                        and not self._identity_stopped and (self._uis or self.sessions or self._demos):
                     self._outage_task = self._spawn(self._confirm_outage())      # re-read once more before logging everyone out
             if victims:
                 # hub-owned and concurrent: every victim is closed and audited exactly once, even if our caller is cancelled
@@ -647,7 +661,8 @@ class InboxHub:
         victims: list = []
         if self.identity is None and not self._outage_confirmed():
             return victims                     # unconfirmed outage: new sign-ins and decisions are refused, open sockets wait
-        for ui in list(self._uis):
+        # Inbox operators and /ws demo-agent operators: the SAME rule (anything but the same principal goes)
+        for ui in list(self._uis) + list(self._demos):
             pr = getattr(ui, "principal", None)
             if pr is None or getattr(ui, "revoked", False):
                 continue
@@ -655,8 +670,12 @@ class InboxHub:
             if why == "identity_unavailable" and not self._outage_confirmed():
                 continue                       # an unreadable JWT key file: wait for the confirming re-read
             if why is not None:
-                self._mark_ui(ui)
-                victims.append(("operator", ui, why))
+                if isinstance(ui, _DemoSocket):
+                    self._mark_demo(ui)
+                    victims.append(("demo", ui, why))
+                else:
+                    self._mark_ui(ui)
+                    victims.append(("operator", ui, why))
         for s in list(self.sessions.values()):
             if not s.identity_mode or s.closed or s.revoked or s.principal is None:
                 continue
@@ -671,6 +690,14 @@ class InboxHub:
         if ui in self._uis:
             self._uis.remove(ui)
 
+    def _mark_demo(self, d: _DemoSocket) -> None:
+        """Dead NOW: the demo session is cancelled before any await (it sends nothing more, its gate decides nothing more)."""
+        d.revoked = True
+        if d in self._demos:
+            self._demos.remove(d)
+        if d.task is not None:
+            d.task.cancel()
+
     @staticmethod
     def _mark_session(s: "ProxySession") -> None:
         """Dead NOW (before any await): no call starts, nothing more is sent (an approve least of all), held calls are denied;
@@ -681,8 +708,12 @@ class InboxHub:
             p.claim("deny", "disconnected")
 
     async def _cut_off(self, kind: str, who: Any, why: str) -> None:
-        """Close a revoked socket (auth_error + 1008 for the Inbox; 1008 for a proxy, whose reconnect then meets hello_reject) and
-        audit it: identity_revoked {kind, id, tenant, reason}, never credential material."""
+        """Close a revoked socket (auth_error + 1008 for the Inbox and for a /ws demo session, which is stopped first; 1008 for a proxy,
+        whose reconnect then meets hello_reject) and audit it: identity_revoked {kind, id, tenant, reason} (+ socket: demo), never
+        credential material."""
+        if kind == "demo":
+            await self._cut_off_demo(who, why)
+            return
         try:
             pr = who.principal
             if kind == "operator":
@@ -699,6 +730,46 @@ class InboxHub:
                 await self.proxy_closed(who)
         except Exception:
             logger.exception("inbox: could not finish closing a revoked connection")
+
+    async def _cut_off_demo(self, d: _DemoSocket, why: str) -> None:
+        try:
+            t = d.task
+            if t is not None and t is not asyncio.current_task() and not t.done():
+                await asyncio.wait({t}, timeout=DEMO_STOP_TIMEOUT_S)    # stopped (cancelled in _mark_demo): nothing of it follows below
+            for step in (lambda: d.peer.send_json({"event": "auth_error", "reason": "unauthorized"}),
+                         lambda: d.peer.close(IDENTITY_CLOSE_CODE)):
+                try:
+                    await asyncio.wait_for(step(), 2.0)
+                except Exception:
+                    pass
+            pr = d.principal
+            logger.warning("inbox: operator %s (tenant %s) /ws demo-agent session stopped: %s", safe_text.clean_field(pr.id, 64),
+                           safe_text.clean_field(pr.tenant, 64), why)
+            await self._append("identity_revoked", None, None,
+                               {"kind": "operator", "id": pr.id, "tenant": pr.tenant, "reason": why, "socket": "demo"})
+        except Exception:
+            logger.exception("inbox: could not finish closing a revoked /ws demo session")
+        finally:
+            d.cut.set()
+
+    async def demo_connected(self, peer: Any, principal: Any) -> _DemoSocket | None:
+        """Identity mode, /ws: register an AUTHENTICATED demo-agent socket so the D34 re-check reaches it. Re-checked with no await
+        after the registration (as ui_connected), so a revocation that landed since the sign-in never lets the session start:
+        then it is cut off (auth_error + 1008, audited) and None is returned."""
+        self._ensure_identity_watch()
+        await self.refresh_identity()          # authentication may have been a while ago (first-frame wait, auth_ok send)
+        d = _DemoSocket(peer, principal)
+        self._demos.append(d)
+        refused = self._principal_problem(principal)          # NO await since the append: a reload cannot slip between
+        if refused is None:
+            return d
+        self._mark_demo(d)
+        await self._cut_off_demo(d, refused)
+        return None
+
+    def demo_disconnected(self, d: _DemoSocket) -> None:
+        if d in self._demos:
+            self._demos.remove(d)
 
     async def _still_valid(self, ui: Any, action: str = "decide") -> bool:
         """Identity mode, at the moment a decision / rule is applied: reload + re-check, then verify THIS connection synchronously
@@ -1731,6 +1802,33 @@ async def serve_proxy(hub: InboxHub, ws: Any) -> None:
             await ws.close()
         except Exception:
             pass
+
+
+async def serve_demo(hub: InboxHub, ws: Any, principal: Any, run: Callable[[], Any]) -> None:
+    """Identity mode, /ws (the built-in demo agent): run `run()` (the whole session) as a task the hub can stop. Registered with its
+    principal while it runs, so a revoked / changed operator or a confirmed unusable identity file stops it like an Inbox socket
+    (auth_error {reason: unauthorized}, close 1008, identity_revoked). The caller closes the socket afterwards (a no-op once cut off).
+    A cancellation of the caller itself (shutdown) is passed on."""
+    demo = await hub.demo_connected(ws, principal)
+    if demo is None:
+        return
+    task = asyncio.ensure_future(run())
+    demo.task = task
+    try:
+        try:
+            await task
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if not demo.revoked or (me is not None and me.cancelling()):
+                raise
+        if demo.revoked:
+            # the hub's cut-off sends auth_error + 1008: wait for it, so the caller's own close cannot come first
+            try:
+                await asyncio.wait_for(demo.cut.wait(), DEMO_STOP_TIMEOUT_S + 5.0)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        hub.demo_disconnected(demo)
 
 
 async def serve_ui(hub: InboxHub, ws: Any) -> None:

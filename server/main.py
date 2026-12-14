@@ -30,7 +30,7 @@ from providers import get_client, list_models, DEFAULT_MODEL
 from agent_loop import run_agent_loop
 from live_drift import monitor_info
 import proposal_monitor
-from inbox_hub import InboxHub, serve_proxy, serve_ui, _authenticate
+from inbox_hub import InboxHub, serve_demo, serve_proxy, serve_ui, _authenticate
 from replay import run_replay
 from mock_environment import reset_environment
 
@@ -164,9 +164,29 @@ async def websocket_endpoint(websocket: WebSocket):
     3. The agent loop (or replay) takes over the WebSocket and ends with exactly
        one terminal event (session_complete) or an error event
     4. The connection is closed afterwards
+
+    Identity mode: the session runs registered with the hub (inbox_hub.serve_demo), so revoking or changing the operator, or a
+    confirmed unusable identity file, stops it at once and closes the socket with auth_error {reason: unauthorized} + 1008 (as the
+    Inbox; DECISIONS "D-NEXT ws-revocation").
     """
-    if not await _demo_accept(websocket):
+    accepted, principal = await _demo_accept(websocket)
+    if not accepted:
         return
+    try:
+        if principal is not None:
+            await serve_demo(inbox_hub, websocket, principal, lambda: _demo_session(websocket))
+        else:
+            await _demo_session(websocket)
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass  # Already closed (also: cut off by the hub after a revocation)
+
+
+async def _demo_session(websocket: WebSocket) -> None:
+    """One demo-agent session on an accepted /ws socket. Never closes the socket on its way out (the endpoint does, after the hub's
+    revocation frame when there is one)."""
     try:
         data = await websocket.receive_json()
         if isinstance(data, dict) and data.get("event") == "auth":
@@ -231,11 +251,6 @@ async def websocket_endpoint(websocket: WebSocket):
             await websocket.send_json(events.error("Internal server error."))
         except Exception:
             pass  # Client already disconnected
-    finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass  # Already closed
 
 
 _warned_no_token = False
@@ -264,8 +279,9 @@ async def _identity_accept(websocket: WebSocket, name: str) -> bool:
     return True
 
 
-async def _demo_accept(websocket: WebSocket) -> bool:
-    """/ws access (review B6). -> True once the socket is accepted AND the demo agent may run on it.
+async def _demo_accept(websocket: WebSocket) -> tuple[bool, object]:
+    """/ws access (review B6). -> (True, principal) once the socket is accepted AND the demo agent may run on it (principal: the
+    signed-in operator in identity mode, else None).
     identity mode: an authenticated operator with role approver or admin (auth.DEMO_ROLES), by the same mechanism, throttle
     and failure audit as /inbox/ws; refusals send {"event":"auth_error","reason":"unauthorized"|"throttled"|"forbidden"}
     (nothing on a first-frame timeout) and close 1008. legacy mode: SENTINEL_WS_TOKEN as ?token=, checked before the
@@ -273,7 +289,7 @@ async def _demo_accept(websocket: WebSocket) -> bool:
     global _warned_open_ws
     if inbox_hub.identity_mode:
         if not await _identity_accept(websocket, "/ws"):
-            return False
+            return False, None
         principal, why = await _authenticate(inbox_hub, websocket, "operator")
         if principal is not None and not demo_role_allowed(principal):
             await inbox_hub.audit_auth_failure("operator", "forbidden", getattr(websocket.client, "host", None))
@@ -286,21 +302,21 @@ async def _demo_accept(websocket: WebSocket) -> bool:
                 await websocket.close(code=1008)
             except Exception:
                 pass
-            return False
+            return False, None
         logger.info("/ws demo agent session for operator %s (tenant %s, role %s)", principal.id, principal.tenant, principal.role)
         await websocket.send_json({"event": "auth_ok", "principal": {"id": principal.id, "tenant": principal.tenant,
                                                                      "role": principal.role}})
-        return True
+        return True, principal
     access = check_ws_access(websocket.headers.get("origin"), websocket.query_params.get("token"))
     if not access.allowed:
         logger.warning("rejected /ws connection: %s", access.reason)
         await websocket.close(code=1008)
-        return False
+        return False, None
     if access.reason == "open" and not _warned_open_ws:
         _warned_open_ws = True
         logger.warning(_OPEN_WS_WARNING)
     await websocket.accept()
-    return True
+    return True, None
 
 
 async def _guarded_accept(websocket: WebSocket, name: str) -> bool:

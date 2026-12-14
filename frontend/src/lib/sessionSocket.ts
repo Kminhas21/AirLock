@@ -10,6 +10,8 @@
 //   go out FIRST on open, auth_ok / auth_error are consumed before routing, and a close it reads as a refusal stops reconnecting
 //   and is reported via `onAuthRefused` (until credentialChanged() re-opens the socket). Legacy build-time token mode: the auth
 //   object is created in legacy mode and does nothing, so the socket behaves exactly as without one.
+// - A running session stopped by the server because its operator was revoked or changed (refusal "revoked", ws-revocation) is a
+//   refusal too (shown, no reconnect) and also reported via `onSessionRevoked` (the store ends the run and disables its pending node).
 
 import type { ClientMessage } from "../types/contracts";
 import { createBackoff, type Backoff } from "./backoff";
@@ -45,6 +47,8 @@ export interface SessionSocketDeps {
   auth?: SessionAuth;
   /** The current refusal (null once a credential change clears it). */
   onAuthRefused?: (refusal: SessionRefusal | null) => void;
+  /** The server stopped the running session: its operator was revoked or changed (refusal "revoked"). */
+  onSessionRevoked?: () => void;
 }
 
 export function createSessionSocket(deps: SessionSocketDeps) {
@@ -110,6 +114,7 @@ export function createSessionSocket(deps: SessionSocketDeps) {
         // no reconnect loop against a server that wants a (different) credential; credentialChanged() re-opens.
         // Not a drop: the refusal is shown instead, and a Run sent before the verdict is ended.
         deps.onAuthRefused?.(refused);
+        if (refused === "revoked") deps.onSessionRevoked?.();
         deps.handlers.setIsRunning(false);
         deps.onStatus("disconnected");
         return;

@@ -211,3 +211,42 @@ describe("credential store change notifications", () => {
     expect(n).toBe(1);
   });
 });
+
+describe("ws-revocation: the server stops an open session whose operator was revoked or changed", () => {
+  it("auth_error AFTER auth_ok is a revocation (not 'not accepted'): its own refusal, the dropped credential stays dropped", () => {
+    const creds = createCredentialStore(fake());
+    creds.set("tok-bob");
+    const a = createSessionAuth(false, creds);
+    a.openFrames();
+    a.onMessage({ event: "auth_ok", principal: { id: "bob", tenant: "acme", role: "approver" } });
+    expect(a.onMessage({ event: "reasoning" })).toBe(false);
+    expect(a.onMessage({ event: "auth_error", reason: "unauthorized" })).toBe(true);
+    expect(a.onClose(1008)).toBe("revoked");
+    expect(a.refusal()).toBe("revoked");
+    expect(creds.get()).toBeNull();               // as the Inbox does on the same frame: sign in again
+  });
+  it("auth_error before auth_ok is still a sign-in refusal", () => {
+    const creds = createCredentialStore(fake());
+    creds.set("tok-bob");
+    const a = createSessionAuth(false, creds);
+    a.openFrames();
+    a.onMessage({ event: "auth_error", reason: "unauthorized" });
+    expect(a.onClose(1008)).toBe("unauthorized");
+  });
+  it("a new connection forgets the last one's auth_ok (a later sign-in refusal is not called a revocation)", () => {
+    const creds = createCredentialStore(fake());
+    creds.set("tok-bob");
+    const a = createSessionAuth(false, creds);
+    a.openFrames();
+    a.onMessage({ event: "auth_ok", principal: { id: "bob", tenant: "acme", role: "approver" } });
+    a.onClose(1000);
+    a.openFrames();
+    a.onMessage({ event: "auth_error", reason: "unauthorized" });
+    expect(a.onClose(1008)).toBe("unauthorized");
+  });
+  it("the message says the session was stopped because the operator's access was revoked or changed", () => {
+    expect(refusalMessage("revoked")).toMatch(/revoked or changed/i);
+    expect(refusalMessage("revoked")).toMatch(/stopped/i);
+    expect(refusalMessage("revoked")).toMatch(/Inbox/);
+  });
+});

@@ -527,6 +527,34 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FWV1 a session stopped by a revocation reads as 'credential not accepted' (no word that it was revoked and stopped)": {
+   "hash": "6f12e70499609468e91d86cce3c6fcb09326a306901e64d80cc76fd9259ac6b9",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts",
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FWV2 a revoked session's pending decision stays clickable (the run is not ended in the store)": {
+   "hash": "ed582685944d5b30fc1c18f8ffd39b9c317edc90c68ba766aa5572a9d75e46b0",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FWV3 the store keeps a revoked session's pending decision enabled": {
+   "hash": "af0d2ffc33b9a103295f6d1eaf4020bf8132d8d3aac136d3a92990e43c7c7a15",
+   "killers": [
+    "frontend/src/stores/sessionStore.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "G1 preflight: an HTTPS proxy without the Docker build CA passes (the build then fails hours later)": {
    "hash": "facae3eb90897c500bd6cafd6ae60052aa57ce666f6a52b549d84c5f42be1e45",
    "killers": [
@@ -1940,6 +1968,78 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "WV1 the identity re-check skips open /ws demo-agent sockets (a revoked operator's demo agent keeps running)": {
+   "hash": "92d76e9af5660a9eaaf076c884c285f61cdaf0f05541f84d8918ae565ae053ae",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV2 a revoked /ws demo session is closed but its agent keeps running": {
+   "hash": "e93cea19849bc9875e5f01d98c5a5464be571106cad8d59a90c4a532992f5b7a",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV3 a /ws demo session is not re-checked at registration (revoked after sign-in, it still runs)": {
+   "hash": "ce3eab7d1db2183870cfb0734283622676ad4d6245a1ff2fa4edb906467681fb",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV4 an unusable identity file never cuts off a lone /ws demo socket (no confirming re-read is scheduled for it)": {
+   "hash": "95bd9b57a9ae8d6ee8782206ca385b44267f79d665b36edd17b6c47b84d1f640",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV5 /ws never registers its session with the hub in identity mode": {
+   "hash": "47fd1020ef492eb409a96087954b3c659b4cf1404c7d6a8d2956d6c1ae89a1a1",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV6 a finished /ws demo session stays registered with the hub": {
+   "hash": "8cea9be7cb5ac5da30901e25843e13f0ad153befb8b4b8f1fa1ef64ac51b7899",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV7 the revocation frame is sent while the stopped demo session may still write (its frames follow auth_error)": {
+   "hash": "7668e75fbfd9eff5ec4fa6b9f23e4ba19bfc5533a63bde7fde19bb2cb5ad3089",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV8 a stopped /ws demo session is not audited (no identity_revoked)": {
+   "hash": "4cdb5a6eaf19ca0be5cebaedde79ae1387969959bfc166eb7262c222d2d6298a",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "WW1 write grant: a second name (nlink > 1) no longer refuses the grant": {
    "hash": "ad236d7e3fd971b389ae1365a34718b7c64518b5db25359d05405bd82bcd5fa1",
    "killers": [
@@ -2796,6 +2896,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "eaa61f760e083cfe667420b0662e181958b27c1bd9ac2f45fa78756fbe951f78",
+ "mutants_hash": "601691fd30e84a31b9a9bdf2ade484c144d9f83ec0b05bc7d8b3a5bd14d1f597",
  "schema": 1
 }
