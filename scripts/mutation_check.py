@@ -591,6 +591,13 @@ MUTANTS = [
      '        if len(fallback) > 1:', '        if False:', 1),
     ("SC10 identity lint: tenants naming one policy_file are not reported", "server/identity.py",
      '            if len(tids) > 1:', '            if False:', 1),
+    # /ws (the built-in demo agent) in identity mode: a signed-in approver/admin operator (review B6, DECISIONS.md D36)
+    ("W1 /ws skips the operator sign-in in identity mode (any client runs the demo agent)", "server/main.py",
+     '    if inbox_hub.identity_mode:\n        if not await _identity_accept(websocket, "/ws"):', '    if False:\n        if not await _identity_accept(websocket, "/ws"):', 1),
+    ("W2 /ws lets a viewer run the demo agent", "server/auth.py",
+     'getattr(principal, "role", None) in DEMO_ROLES', 'True', 1),
+    ("W3 ?token= reaches uvicorn's log lines again", "server/auth.py",
+     'return _REDACTED if unquote_plus(key) == "token" else seg', 'return seg', 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.
@@ -612,6 +619,16 @@ FRONTEND_MUTANTS = [
     ("FSC1 the policy_shared rule result is shown as an unknown failure", "frontend/src/lib/inboxRoute.ts",
      '  "policy_shared",\n]);', ']);', 1),
     ("F4 result panel is raw text again", "frontend/src/components/NodeDetail.tsx", "<AgentText text={data.result} />", "<pre className=\"detail-code\">{String(data.result)}</pre>", 1),
+    ("FW4 the Session tab never sends the operator credential (identity mode refuses every run)", "frontend/src/lib/sessionAuth.ts",
+     "return [JSON.stringify(authFrame(cred))];", "return [];", 1),
+    ("FW5 the Session tab reconnects forever against a server that refused its sign-in", "frontend/src/lib/sessionAuth.ts",
+     "} else if (code === 1008 && authOk === null && !sawSessionEvent && !sentCredential) {", "} else if (false) {", 1),
+    ("FW6 the Session socket keeps a connection opened with an older (or no) credential after a sign-in (Run is refused, B6 browser race)",
+     "frontend/src/lib/sessionAuth.ts", "credentialChanged: () => !legacyMode && creds.get() !== usedCredential,", "credentialChanged: () => false,", 1),
+    ("FW7 the Session socket's own clear() of a rejected credential re-opens it: 'not accepted' is never shown, it reconnects with nothing",
+     "frontend/src/lib/sessionSocket.ts", "if (disposed || !auth || inAuthMessage) return;", "if (disposed || !auth) return;", 1),
+    ("FW8 a server 1008 racing a sign-in is read as a refusal: the Session socket stays down with a credential stored",
+     "frontend/src/lib/sessionAuth.ts", "if (stored !== null && stored !== usedCredential) return null;", "if (false) return null;", 1),
 ]
 
 

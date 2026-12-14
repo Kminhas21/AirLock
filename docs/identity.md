@@ -39,6 +39,7 @@ another tenant's file. A single tenant on `SENTINEL_POLICY`, or the one tenant
 left on it when every other tenant has its own file, may still write it. The check runs when the request is handled (after the identity
 re-read); rules written BEFORE a second tenant started sharing the file stay in it and apply to that tenant too: review the file when
 you add a tenant without its own `policy_file`.
+The built-in demo agent socket (`/ws`, the Session tab) is covered too: in identity mode it runs only for a signed-in operator with role `approver` or `admin` (viewer: refused with `auth_error` `forbidden`; agents: refused), credential in the `Authorization: Bearer` header or an `{"event":"auth"}` first frame, never `?token=`; the operator `servers` globs do not apply (it calls no MCP server). Same lockout and `auth_failed` audit as the Inbox (a viewer refusal is audited with reason `forbidden`). DECISIONS D36.
 
 ## Escalation and notifications
 `escalation.levels: [{"after_s": 60, "notify": ["oncall"]}, ...]`: when a held call is still unanswered at each level its card is marked Escalated and the named channels are notified (an empty `notify` only marks the card). The gate timeout (deny) still applies at the end.
@@ -73,7 +74,7 @@ so a revocation that lands while a client is still connecting is never let in.
 - The brute-force lockout survives a reload.
 
 ## Fail closed
-An unusable identity file refuses EVERY inbox and proxy connection (with an ERROR in the log) instead of falling back to open access. This holds
+An unusable identity file refuses EVERY inbox, proxy and demo-agent (`/ws`) connection (with an ERROR in the log) instead of falling back to open access. This holds
 for a reload too: if the file becomes unusable (bad JSON, schema errors, unreadable, missing) every NEW connection and every decision is refused at
 once (one ERROR per outage); open sockets are closed only if the file is still unusable on a re-read about 1 s later, so a half-written file from a
 non-atomic editor or `cp` does not log everyone out. During that window a decision is refused with `inbox_forbidden {reason: identity_unavailable}` (the
