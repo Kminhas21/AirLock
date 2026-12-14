@@ -54,9 +54,13 @@ records after the last checkpoint, leaves no trace. Only a copy of the anchor li
 the anchor file are NOT: the hashes are public, so an unkeyed log proves internal consistency only. Without a key `verify` says so.
 
 ## Upgrading a log written before per-record MACs (schema v1)
-Logs written before this change (`PRAGMA user_version` 1) carry MACs on checkpoints only, which is exactly what let a log be rebuilt without the key. The hub **refuses** such
-a log at start-up (logged error naming `eventlog_cli migrate`; every proxy session gets `log_unavailable`), and a keyed `verify` fails on it; an unkeyed `verify`, `show`,
-`export`, `policy-test` and `replay` still read it. Nothing is converted silently. With the hub stopped, run `python -m eventlog_cli migrate events.db` (same key as the hub).
+Logs written before this change (`PRAGMA user_version` 1) carry MACs on checkpoints only, which is exactly what let a log be rebuilt without the key. A keyed `verify` fails
+on such a log; an unkeyed `verify`, `show`, `export`, `policy-test` and `replay` still read it.
+**At hub start-up the log is migrated automatically when that is safe**, by exactly the rules of `migrate` below: it verifies under the old rules, and either it is keyed, the
+hub has the same key and its last record is a checkpoint with a valid MAC (what a normal stop leaves: the hub writes a final checkpoint when it shuts down cleanly), or it is
+unkeyed. One WARNING line in the hub's log says it was migrated. In every other case (a crash left records after the last checkpoint, the log does not verify, the key is
+missing or wrong) the hub **refuses** the log (an error naming `eventlog_cli migrate` and `--accept-unsealed-tail`; every proxy session gets `log_unavailable`) and changes nothing.
+To migrate by hand, with the hub stopped, run `python -m eventlog_cli migrate events.db` (same key as the hub).
 It verifies the log under the old rules and then, for a keyed log, also requires its **last record to be a checkpoint with a valid MAC** (what a clean shutdown leaves):
 that MAC is the only thing in a v1 log an attacker without the key cannot forge, and it vouches for every earlier record. Then it adds the `mac` column and stamps every
 record (hashes, seqs and the head are unchanged, so an archive still matches its `log_continues` link). It refuses, changing nothing, a log that does not verify, a

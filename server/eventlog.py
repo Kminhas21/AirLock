@@ -746,6 +746,7 @@ class EventStore:
                     os.close(fd)
             except OSError as e:
                 raise EventLogError(f"cannot create {p}: {e}") from None
+            self._upgrade_legacy()
             conn = _connect(p, readonly=False)
             try:
                 try:
@@ -786,6 +787,31 @@ class EventStore:
             self._maybe_checkpoint()
             seq, h = self._head()
             return {"seq": seq, "head": h, "recovered": recovered}
+
+    def _upgrade_legacy(self) -> None:
+        """A schema v1 log (written before per-record MACs) is migrated HERE, automatically, only when `migrate_file`'s own
+        rules say it is safe (it verifies under the v1 rules; keyed: the key matches and the last record is a checkpoint with a
+        valid MAC, i.e. a clean shutdown; or it is unkeyed).  Otherwise open() refuses with the CLI hint: an upgrade never takes
+        a cleanly stopped deployment down, and never adopts records no MAC vouches for."""
+        try:
+            peek = _connect(self._path, readonly=True)
+            try:
+                version = peek.execute("PRAGMA user_version").fetchone()[0]
+            finally:
+                peek.close()
+        except (EventLogError, sqlite3.Error):
+            return                                          # open() itself reports an unreadable file
+        if version != LEGACY_SCHEMA_VERSION:
+            return
+        try:
+            out = migrate_file(self._path, key=self._key, anchor_path=self._anchor_path, accept_unsealed_tail=False)
+        except EventLogError as e:
+            raise EventLogError(f"event log {self._path} is schema v{version} (written before per-record MACs) and cannot be "
+                                f"migrated automatically: {e}. {MIGRATE_HINT}; add --accept-unsealed-tail only if you trust "
+                                f"the records after the last checkpoint") from None
+        log.warning("event log %s: migrated automatically from schema v%s to v%s (%d events, %s); it verified under the v%s rules%s",
+                    self._path, out["from"], out["to"], out["events"], "keyed: every record now carries a MAC" if out["keyed"]
+                    else "unkeyed", version, " and ended with a checkpoint whose MAC is valid" if out["keyed"] else "")
 
     def close(self) -> None:
         with self._lock:

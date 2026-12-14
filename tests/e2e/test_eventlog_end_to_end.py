@@ -158,6 +158,8 @@ async def test_tampering_is_detected_and_the_backend_refuses_to_run_unlogged(tmp
     await run_session(tmp_path, port)
     stop_gracefully(proc)
     assert cli("verify", str(db)).returncode == 0
+    exported = [json.loads(l) for l in cli("export", str(db), "--jsonl").stdout.splitlines() if l.strip()]
+    assert exported[-1]["kind"] == "checkpoint", "a graceful stop seals the log (what lets an older log migrate automatically)"
     conn = sqlite3.connect(str(db))
     conn.execute("UPDATE events SET payload = REPLACE(payload, '\"approve\"', '\"deny\"') WHERE kind = 'decision' AND seq = (SELECT MIN(seq) FROM events WHERE kind = 'decision')")
     conn.commit()

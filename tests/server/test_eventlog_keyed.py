@@ -350,18 +350,91 @@ def cli(*argv, key=KEY):
 
 
 class TestLegacyLogs:
-    @pytest.mark.parametrize("key", [KEY, None])
-    def test_the_hub_refuses_a_v1_log_and_says_how_to_migrate(self, tmp_path, key):
-        path = v1_log(tmp_path, key=key)
-        n = len(rows(path))
-        with pytest.raises(EventLogError, match="migrate"):
-            EventStore(path, key=key).open()
-        assert len(rows(path)) == n and user_version(path) == 1          # untouched
+    # an upgrade must not take a running deployment down when nothing is wrong: open() migrates a v1 log automatically when
+    # migrate's own rules say it is safe, and refuses (with the CLI hint) in every other case
+    def test_open_auto_migrates_a_cleanly_shut_down_keyed_v1_log(self, tmp_path, caplog):
+        import logging
+        path = v1_log(tmp_path)
+        before = rows(path)
+        assert before[-1][4] == "checkpoint"                              # a clean shutdown left a sealed log
+        with caplog.at_level(logging.INFO, logger="sentinel.eventlog"):
+            s = EventStore(path, key=KEY)
+            s.open()
+            s.close()
+        assert user_version(path) == 2 and rows(path)[:len(before)] == before
+        assert all(m == ref_record_mac(KEY, seq, h) for seq, m, h in
+                   ((r[0], macs(path)[r[0]], r[7]) for r in rows(path)))
+        assert verify_file(path, key=KEY).ok
+        assert [r for r in caplog.records if "migrated" in r.getMessage() and r.levelno >= logging.INFO]
 
-    async def test_the_hub_reports_a_v1_log_as_unusable(self, tmp_path):
+    def test_open_auto_migrates_an_unkeyed_v1_log(self, tmp_path):
+        path = v1_log(tmp_path, key=None)
+        s = EventStore(path)
+        s.open()
+        s.close()
+        assert user_version(path) == 2 and set(macs(path).values()) == {None} and verify_file(path).ok
+
+    def test_open_refuses_a_keyed_v1_log_with_an_unsealed_tail(self, tmp_path):
+        path = v1_log(tmp_path, crash=True)
+        before = rows(path)
+        with pytest.raises(EventLogError, match="accept-unsealed-tail") as ei:
+            EventStore(path, key=KEY).open()
+        assert "eventlog_cli migrate" in str(ei.value)
+        assert rows(path) == before and user_version(path) == 1 and not has_mac_column(path)
+
+    def test_open_refuses_the_b9_rebuild_of_a_v1_log(self, tmp_path):
+        path = v1_log(tmp_path)
+        rebuild(path, flip_denials_drop_checkpoints)
+        drop_anchor(path)
+        with pytest.raises(EventLogError, match="eventlog_cli migrate"):
+            EventStore(path, key=KEY).open()
+        assert user_version(path) == 1 and not has_mac_column(path)
+
+    def test_open_refuses_a_keyed_v1_log_without_its_key(self, tmp_path):
+        path = v1_log(tmp_path)
+        with pytest.raises(EventLogError, match="eventlog_cli migrate"):
+            EventStore(path).open()
+        assert user_version(path) == 1 and not has_mac_column(path)
+
+    def test_open_refuses_a_v1_log_with_the_wrong_key(self, tmp_path):
+        path = v1_log(tmp_path)
+        with pytest.raises(EventLogError, match="eventlog_cli migrate"):
+            EventStore(path, key=b"another-key-another-key").open()
+        assert user_version(path) == 1
+
+    def test_the_writable_schema_check_still_refuses_v1(self, tmp_path):
+        """Defence in depth behind the automatic migration: a writer never runs on a v1 schema (e.g. one swapped in after the check)."""
+        path = v1_log(tmp_path)
+        c = raw(path)
+        try:
+            with pytest.raises(EventLogError, match="eventlog_cli migrate"):
+                EL._check_schema(c, create=True)
+            assert EL._check_schema(c, create=False, allow_legacy=True) == []
+        finally:
+            c.close()
+
+    async def test_the_hub_starts_on_a_clean_v1_log(self, tmp_path):
         hub = InboxHub()
         await hub.open_log_from_env({"SENTINEL_EVENT_LOG": v1_log(tmp_path), "SENTINEL_LOG_KEY": KEY.decode()})
+        try:
+            assert not hub.log_unusable and hub.event_log_info()["ok"] is True
+        finally:
+            await hub.close_log()
+
+    async def test_the_hub_reports_an_unsafe_v1_log_as_unusable(self, tmp_path):
+        hub = InboxHub()
+        await hub.open_log_from_env({"SENTINEL_EVENT_LOG": v1_log(tmp_path, crash=True), "SENTINEL_LOG_KEY": KEY.decode()})
         assert hub.log_unusable and hub.event_log_info()["ok"] is False
+
+    async def test_the_hub_seals_the_log_at_clean_shutdown(self, tmp_path):
+        """What makes a normally stopped hub's log qualify for the automatic migration: the last record is a checkpoint."""
+        path = str(tmp_path / "e.db")
+        hub = InboxHub()
+        await hub.open_log_from_env({"SENTINEL_EVENT_LOG": path, "SENTINEL_LOG_KEY": KEY.decode()})
+        hub.store.append("proxy_hello", session_id="s1", payload={"servers": ["fs"]})
+        await hub.close_log()
+        last = rows(path)[-1]
+        assert last[4] == "checkpoint" and json.loads(last[5])["mac"] is not None
 
     def test_keyed_verify_of_a_v1_log_fails_unkeyed_notes_it(self, tmp_path):
         path = v1_log(tmp_path)

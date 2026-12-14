@@ -586,6 +586,11 @@ MAC (the one thing in a v1 log the attacker cannot forge; a clean shutdown leave
 transaction, re-verifying before commit. Hashes and head are unchanged, so rotated archives (migrated the same way) still match `log_continues`. A keyed v1 log
 with records after the last checkpoint is refused unless `--accept-unsealed-tail` (the count is printed and logged: taken on the operator's word). Unkeyed v1
 logs migrate without MACs. Refused: a v1 log that does not verify, a keyed one without / with the wrong key, a key on an unkeyed one.
+Follow-up (coordinator: an upgrade must not take a running deployment down when nothing is wrong): `open()` now migrates a v1 log AUTOMATICALLY when `migrate_file`'s own
+rules say it is safe (verifies under v1; keyed with the matching key and the last record a checkpoint with a valid MAC, i.e. a clean shutdown; or unkeyed), with one WARNING
+line; every unsafe case is still refused, unchanged on disk, with the `eventlog_cli migrate` / `--accept-unsealed-tail` hint. The hub already sealed the log at clean
+shutdown (`lifespan` -> `close_log` -> final checkpoint); now pinned by a unit test and the end-to-end graceful-stop test. The writer's v1 schema refusal stays as defence in
+depth behind it (EK7 re-described, pinned by a direct test). Mutants EK12 (auto-migrate accepts an unsealed tail), EK13 (auto-migrate never runs).
 Limits (stated in docs/eventlog.md): truncation of whole records from the end (head fixed) or a rollback of both files to an older copy still verifies, since every
 remaining record has a valid MAC; the anchor file catches a cut past an anchored checkpoint only while its own lines are intact. Detecting that needs an anchor
 copy off this host: not built. Unkeyed logs prove internal consistency only (a forged tail record, a rebuilt chain + anchor are undetectable). Key + disk = full control.

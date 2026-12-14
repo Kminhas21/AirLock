@@ -405,6 +405,24 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "EK12 event log: open() auto-migrates a keyed v1 log whose tail no checkpoint MAC vouches for": {
+   "hash": "76214d0bbdbd8bd24309fdb85e7145de2c5d7382d53ab0529563c33c35e0fb8d",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK13 event log: open() never auto-migrates (a cleanly stopped v1 deployment is taken down by the upgrade)": {
+   "hash": "b78a18a259f36af9df1cf7bf1a7e22bccfbbab70d90098720fcd5d0f8f54354a",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "EK2 event log: a record without a MAC is accepted in a keyed log (unkeyed segment / forged tail)": {
    "hash": "5556674427c5b5d87e940d6b5e6f3fb7c94f7287c19ea35f1f4ec3c2f3ffb5c3",
    "killers": [
@@ -450,8 +468,8 @@
    "runner": "pytest",
    "tier": "push"
   },
-  "EK7 event log: the hub opens a schema v1 log without an explicit migrate": {
-   "hash": "3179533d67b43a5627ac9a2fbe12778ac9e7adcc2a8cf1ffcd850ee59fe5103c",
+  "EK7 event log: the writer's schema check accepts a v1 log (defence in depth behind the automatic migration)": {
+   "hash": "f462612fffb418fbcc9b586a183b25ec6f94eeb0c171202177f3058f25b90c6d",
    "killers": [
     "tests/server/test_eventlog_keyed.py"
    ],
@@ -2822,6 +2840,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "7ff38fda127b9fdb3a1c52ca73351fbb6028a5470d8a3fda3c73c79ad641b0f9",
+ "mutants_hash": "2dd719c3d68d6c9888f51ade006847c7a904fca10b589ee8639fe06a9b96053b",
  "schema": 1
 }
