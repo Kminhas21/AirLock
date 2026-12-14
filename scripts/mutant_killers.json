@@ -1472,6 +1472,42 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "Q1 shutdown closes the event log while a proxy close is still writing its deny/disconnected and proxy_close records": {
+   "hash": "827b8dc1bc6850d529c6f834294469b056977488bd41f2b7d364cf1e745ec73c",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "Q2 a second proxy_closed of a session returns at once while the first is still writing its records": {
+   "hash": "3b48dc7c0a16e7f348ca5e5ebb2c6213e0ff053fb1b103ec17d31d3e2b11697d",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "Q3 an append after close_log is a silent `ok` again (a call_proposed / decision passes as recorded with no log)": {
+   "hash": "6c54daf75710b70727d389a0987d129ca92e6552950c9a4f7c707a9e33811179",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "Q4 a hello whose session shutdown closed during its awaits is still logged and acked (an orphan proxy_hello)": {
+   "hash": "56cbfbc6ae5d4e434bfcf1f27cce18f24399f9448cc2a8b229900e71993bf4b3",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "R1 denied-party match ignored (denials never reach the registry detector)": {
    "hash": "b66adebf874e4d1309dbbde3bde92cb83ad54c2dc43d25a54a9fc5d47d7e5e8b",
    "killers": [
@@ -2219,10 +2255,73 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "T55 the frontend mutants run without first proving the UNMUTATED frontend copy passes vitest (a red copy makes every mutant look killed)": {
+   "hash": "e60c3da61a59c63e316eb8fe579e576827cea57a2092cadf6f0f03bf9e6b89ef",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T56 a frontend witness is attributed in a copy nobody proved green": {
+   "hash": "1137e9a88cbe56df77fabdc04716ce17dff0a0e0a5ee7efd130c0f35069236cb",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T57 a deleted or undecodable mutant target crashes the run (FileNotFoundError / UnicodeDecodeError from a worker thread) instead of being reported STALE by name": {
+   "hash": "2671e3e823d77e86ba9c5c66c846c020ec69f36e3721a0d0d7d7c7c96489e76c",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T58 a red frontend tree is found only after the whole backend phase (hours later) instead of before it": {
+   "hash": "98ddf4dc6dc6188c262538b9d3ae870e53fe39ccb84c796d24cd9384c74e44a0",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T59 the clean-tree guards are an unlocked check-then-set (--jobs N: every thread runs its own clean suite)": {
+   "hash": "bff43026cf2731c862c4206bafc48a0b9b359ec04f849eeffa9c09d003f23005",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "T6 the research browser stages run on every PR": {
    "hash": "6077b7eeb29c9683ee0ab2b2dcb2f21b4c959595d0cd6f2057c1cb84d7000522",
    "killers": [
     "tests/test_gate_tiers.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T60 the frontend clean-tree guard is an unlocked check-then-set (--jobs N: every thread runs its own clean vitest)": {
+   "hash": "afd5cb1a1a85d56441d5610ca5760ed794cebd5d3ebc42b3cae1db29890f206b",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T61 the suites the mutation check starts inherit GATE_MUTATION_* (its tests append fake verdicts to the real gate log)": {
+   "hash": "3097b0c187606f82e4d11188d95acf8e68918eaf8651c2c7c4b2ca1037f299d1",
+   "killers": [
+    "tests/test_mutation_check.py"
    ],
    "kind": "single",
    "runner": "pytest",
@@ -3489,6 +3588,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "6c01b0b32dff814b676aff4804674cecf919bd3d5b1f14f218ca8d9d8794fdbb",
+ "mutants_hash": "46157bc2ba0965464986e6054caad9808250b5d6edfd66a107a82127ac03c3a5",
  "schema": 1
 }

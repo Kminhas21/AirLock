@@ -249,7 +249,8 @@ def test_the_ci_workflow_has_a_sharded_resumable_mutation_job_and_the_gate_job_d
     assert mut["strategy"]["matrix"]["shard"] == [1, 2, 3, 4] and mut["strategy"]["fail-fast"] is False
     # measured on GitHub (runs 44400641698, 44414893564, 44466951686, 44477505120, 44488473730; 4 shards each): slowest shard job 46.5 min, typical 30-41.
     # Enough headroom (1.5x the slowest) but short: a hung shard is cancelled instead of burning runner minutes (the verdict log is cached, a rerun resumes)
-    assert 1.5 * 46.5 <= mut["timeout-minutes"] <= 90, mut["timeout-minutes"]
+    # re-measured 2026-12 (343-361 mutants): slowest completed shard job 69 min and one shard per run over 75 (DECISIONS.md tooling)
+    assert 1.5 * 69 <= mut["timeout-minutes"] <= 120, mut["timeout-minutes"]
     text = CI.read_text()
     assert "--shard ${{ matrix.shard }}/4" in text and "--log" in text and "--jobs 3" in text or "GATE_MUTATION_JOBS: \"3\"" in text
     assert "actions/cache" in text and "mutation-log" in text                                  # a rerun resumes from the verdict log

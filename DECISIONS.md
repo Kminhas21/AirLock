@@ -820,3 +820,48 @@ address, like the mapped form; the `auth_failed` rate-limit key also includes th
 `throttled` record for the rest of the window. A shared /64 or IPv4 address (an office, an ISP customer) shares a bucket: one user's
 failures lock out neighbours of the same kind for 60 s (accepted; documented in docs/identity.md).
 Mutants HT1 to HT12.
+
+## D42: tooling: the frontend clean-tree guard, deleted files in the mutant selection, hub shutdown vs. a proxy close in flight
+(Number assigned at merge.) Three findings, each fixed test-first with a mutant.
+(1) **Frontend mutants now have the backend's clean-tree guard.** They were not unguarded: `mutated_frontend_tree` re-ran `vitest run` on the
+unmutated copy for EVERY mutant and turned a red copy into one STALE line per mutant (RED, so never a false green), but that cost one extra vitest run
+per mutant, it was untested and no mutant protected it. Now `require_clean_frontend_tree()` (twin of `require_clean_backend_tree`) runs vitest once per
+process on an unmutated `frontend_tree()` copy and REFUSES the run naming the failing vitest files, before any frontend verdict: in `run_frontend`
+(whenever a frontend mutant is selected, also when every backend verdict came from `--log`; there is no frontend log) and in attribution
+(`_attribute_one`, `--build-killer-map`). The per-mutant re-run is gone. Mutants T55 (guard removed from `run_frontend`), T56 (from attribution).
+(2) **Deleted files in `--changed-since`: the reported problem is not one, a neighbouring one was.** A deleted killer test still selects the mutants
+it witnessed, ON PURPOSE (`test_a_deleted_or_renamed_killer_selects_the_mutants_it_killed`, `select_changed`'s docstring): "it can't kill anything"
+is exactly why: the evidence that those mutants are killed is gone, so they must re-run to show something else still kills them. Not counting it would
+skip them; the same holds for a deleted file in a `*` (combination) kill, and for a deleted support file (a deleted conftest changes every run). The
+map check already names a deleted killer (`killer file ... no longer exists`) and `--check-targets` a deleted target (`cannot read`); both run first at
+every tier (verify.sh). The real gap: a deleted TARGET is selected (its file changed) and `mutated_backend_tree` / `mutated_frontend_tree` raised
+FileNotFoundError out of a worker thread (a traceback, not a report) when the mutant ran outside the gate's order (`--changed-since` or `--shard`
+alone). `_target_text` now reports it STALE by name ("cannot read its target ...: deleted or renamed?"). Mutant T57.
+(3) **Hub shutdown raced the proxy close in flight.** On shutdown a proxy handler is cancelled and its cleanup (`proxy_closed`: deny/disconnected
+for every pending call, then `proxy_close`) continues in the background, while the lifespan went straight on to `close_log()`: those records were
+dropped (the hub's store was already None, so `_append` was a silent no-op) or hit "event log is closed". `test_real_store_chain_is_valid_after_shutdown`
+had only worked around it by waiting by hand. A second `proxy_closed` call (shutdown, a revocation cut-off) also returned AT ONCE for a session already
+marked closed, while the first was still writing. Fix: one close TASK per session (`ProxySession.close_task`, `_start_close`): `closed` is still set
+synchronously, every caller awaits the same shielded task; `InboxHub.shutdown_sessions()` (lifespan, after `stop_identity_watch`, before `close_log`)
+closes every session still open and waits, bounded at 5 s like the cut-offs, for every close in flight. Reproduced deterministically: the fake store
+holds the cleanup inside its decision append (a threading.Event) while the lifespan shuts down. Mutants Q1 (lifespan skips `shutdown_sessions`) and
+Q2 (a second `proxy_closed` returns at once). Limit: a close that takes longer than 5 s (a hung disk) is still cut off by the log closing.
+Review follow-ups (test-first): both clean-tree guards hold a lock and store one result tuple (with `--jobs N` every thread ran its own clean
+suite, and a thread could read `rc` before `failed` was set: KeyError); `main()` proves the vitest copy green BEFORE the backend phase, not hours
+after it; a red vitest copy that names no test file shows the last 15 lines of its output; a missing `npx` is a clean refusal; an undecodable
+target is STALE like a deleted one. Deliberate fail-closed: one flaky vitest run on the clean copy now aborts the whole run (rerun it), where it
+used to show up as STALE for the mutants it hit. Hub: `shutdown_sessions` logs an ERROR with the number of closes still pending after its bounded
+wait (their records are dropped); a close task that raises is logged (its exception retrieved); after `close_log` an append returns `fail`, not the
+legacy no-op `ok`, so every write-ahead caller fails closed (call_proposed / decision: deny `log_unavailable`; hello and standing rule: refused);
+legacy mode (no log ever configured) is unchanged. A hello whose session shutdown closed during its awaits is rejected and never logged; one closed
+while its hello record was being written gets exactly one `proxy_close` (`close_logged`, set with no await before the append). Mutants T57
+(re-anchored), T58-T60, Q3, Q4.
+Gate-log leak: with `GATE_MUTATION_LOG` exported (the gate's mutation stage), the backend suite inherited it, `main()` turned it into the
+module-level `_LOG`, which outlived the test, and the fake mutants of tests/test_mutation_check.py ("K" killed, "S" survived) were appended to the
+REAL verdict log, where a resumed run would read them back. Now the file's autouse fixture removes every `GATE_MUTATION_*` variable and resets
+`_LOG` / `_JOBS`, and every suite the mutation check starts (pytest and vitest, `suite_env`) gets no `GATE_MUTATION_*` variable. Test: a nested
+run of the log-touching tests with `GATE_MUTATION_LOG` pointing at a file leaves it byte-identical. Mutant T61.
+CI mutation shard time limit (found while merging D37-D39): with 343-361 mutants the four full-tier shard jobs took 46-69 min and one shard
+per run went over the 75-min `timeout-minutes` (it then resumed from its cached verdict log on rerun, at extra cost and delay). The limit is
+now 110 (1.6x the slowest completed shard, room for the count still growing); tests/test_gate_tiers.py bounds it to [1.5 x 69, 120].
+Tests: tests/test_mutation_check.py (frontend clean tree, deleted target/killer), tests/server/test_inbox_eventlog.py (shutdown). tests/test_gate_tiers.py (shard time limit).
