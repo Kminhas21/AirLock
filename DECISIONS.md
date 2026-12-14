@@ -714,6 +714,9 @@ Number assigned at merge. Each fix was written test-first and has mutants (RB1 t
   entries; only the v3 modes fell back. Now EVERY registry mode treats "no entries" as "no registry": the same loud fallback to
   `action_sim` (reason "has no entries", `/health` shows `monitor != requested_monitor`), never a registry-trained detector without a
   registry (D9 was 16.7% on time without one). `server/proposal_monitor.py`; tests/server/test_proposal_monitor_registry.py `no_entries`; RB1.
+  The research parity test (tests/e2e/test_registry_parity.py, weekly tier) ran its 16 default-registry traces through D8/D9 live;
+  they now assert the loud fallback instead (mode `action_sim`, reason "has no entries", no registry alert), and "the registry makes the
+  difference" compares against that fallback. The live-vs-offline parity cases are the 44 traces with registry entries, unchanged.
 * **B16, channel validation.** The identity file had its own webhook checks, looser than the notifier's (private / loopback IP literals,
   fragments, URLs of 2000-2048 characters, channel names with `@` or over 40 characters loaded and linted clean, then the hub refused the
   channel at escalation time), and lint said a channel whose `secret_env` is unset sends "unsigned" while the notifier sends nothing
