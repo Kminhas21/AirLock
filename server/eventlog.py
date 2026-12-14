@@ -10,12 +10,21 @@ lock); callers use ``asyncio.to_thread``.  No web imports.
     store.close()                          # final checkpoint
 
 What it detects (honest threat model; see also VerifyReport.notes):
-  * edit / delete / reorder / insert of events by someone who can modify the DB file but does not hold the key;
-  * truncation of the tail up to the last ANCHORED checkpoint (anchor file, fsync'd, one line per checkpoint) and a
-    rebuilt chain when KEYED (forged checkpoints cannot carry a valid HMAC);
-  * it does NOT detect: an attacker holding the key; truncation of the tail after the last checkpoint; and, WITHOUT a key,
-    a chain (and anchor file) rebuilt consistently - the hashes are public, so an unkeyed log only proves internal
-    consistency plus agreement with the anchor file.
+  * KEYED (schema v2): every record carries `mac = HMAC(key, "sentinel-event-v2\n<seq>\n<hash>")`; the hash chains every
+    earlier record, so a valid MAC on a record authenticates the whole prefix.  Keyed verify (and so the hub's open())
+    requires a valid MAC on EVERY record: an edit, delete, reorder or insert, a chain rebuilt without the key (review B9:
+    flip a deny, drop checkpoints and anchor, recompute the public hashes), a forged record appended at the tail and any
+    record without a MAC (an unkeyed segment) all fail.  Checkpoints (HMAC'd) and the anchor file (fsync'd, one line per
+    checkpoint) additionally detect truncation of the tail back past an anchored checkpoint.
+  * it does NOT detect: an attacker holding the key; truncation of the tail (whole records removed from the end, plus the
+    matching anchor lines), or a rollback of both files to an older copy - every remaining record still carries a valid MAC,
+    so only an anchor copy kept OFF this host would show it; and, WITHOUT a key, a chain (and anchor file) rebuilt
+    consistently - the hashes are public, so an unkeyed log only proves internal consistency plus agreement with the anchor.
+  * logs written before per-record MACs (schema v1) fail keyed verify.  open() migrates one AUTOMATICALLY (one WARNING line)
+    only when `migrate_file`'s rules say it is safe: it verifies under the v1 rules, and either it is unkeyed, or it is keyed,
+    the key matches and its LAST record is a checkpoint with a valid MAC (a clean shutdown; a v1 checkpoint MAC is the only
+    thing in it that an attacker without the key cannot forge).  Every other v1 log is refused, unchanged, with the hint to
+    run `eventlog_cli migrate` (where `--accept-unsealed-tail` adopts records after the last checkpoint on the operator's word).
 Anchor lines are `seq head_hash mac` (`-` when unkeyed); `seq`/`head_hash` are the checkpoint's `upto_seq`/`head_hash`.
 """
 from __future__ import annotations
@@ -36,7 +45,8 @@ from typing import Any, Iterator, Mapping
 
 log = logging.getLogger("sentinel.eventlog")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2                                      # v2: per-record HMAC column `mac` (review finding B9)
+LEGACY_SCHEMA_VERSION = 1                               # readable (verify / show / export / migrate); the hub refuses to append to it
 GENESIS = "0" * 64
 KINDS = ("log_open", "proxy_hello", "proxy_close", "call_proposed", "decision", "call_result", "checkpoint",
          "policy_rule_added", "auth_failed", "notification", "log_continues", "identity_revoked")
@@ -57,8 +67,9 @@ KEY_ENV = "SENTINEL_LOG_KEY"
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
-_SQL_EVENTS = ("CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, session_id TEXT, call_id TEXT, "
-               "kind TEXT NOT NULL, payload TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL)")
+_SQL_EVENTS_V1 = ("CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, session_id TEXT, call_id TEXT, "
+                  "kind TEXT NOT NULL, payload TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL)")
+_SQL_EVENTS = _SQL_EVENTS_V1[:-1] + ", mac TEXT)"      # exactly what `ALTER TABLE events ADD COLUMN mac TEXT` leaves (migrate)
 _SQL_HEAD = "CREATE TABLE head(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL, hash TEXT NOT NULL)"
 _SQL_UX_PROPOSED = "CREATE UNIQUE INDEX ux_events_proposed ON events(session_id, call_id) WHERE kind = 'call_proposed'"
 _SQL_UX_DECISION = "CREATE UNIQUE INDEX ux_events_decision ON events(session_id, call_id) WHERE kind = 'decision'"
@@ -67,6 +78,9 @@ _EXPECTED_SCHEMA = {
     ("table", "events"): _SQL_EVENTS, ("table", "head"): _SQL_HEAD, ("index", "ux_events_proposed"): _SQL_UX_PROPOSED,
     ("index", "ux_events_decision"): _SQL_UX_DECISION, ("index", "ix_events_session"): _SQL_IX_SESSION,
 }
+_EXPECTED_SCHEMAS = {SCHEMA_VERSION: _EXPECTED_SCHEMA,
+                     LEGACY_SCHEMA_VERSION: {**_EXPECTED_SCHEMA, ("table", "events"): _SQL_EVENTS_V1}}
+MIGRATE_HINT = "run `python -m eventlog_cli migrate <db>` with the hub stopped (docs/eventlog.md)"
 
 
 class EventLogError(Exception):
@@ -116,6 +130,19 @@ def compute_hash(prev_hash: str, seq: int, ts: float, session_id, call_id, kind:
 
 def _mac(key: bytes, seq: int, head_hash: str) -> str:
     return hmac.new(key, f"{seq}\n{head_hash}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _mac_equal(expected: str, got: Any) -> bool:
+    """Constant-time comparison of two hex digests that never raises: hmac.compare_digest raises TypeError on a non-ASCII str,
+    so a hostile value in the file (non-ASCII text, bytes, a number) would otherwise crash verify / open() / the CLI."""
+    if not isinstance(got, str) or not isinstance(expected, str) or not got.isascii() or not expected.isascii():
+        return False
+    return hmac.compare_digest(expected.encode("ascii"), got.encode("ascii"))
+
+
+def record_mac(key: bytes, seq: int, h: str) -> str:
+    """The per-record MAC (schema v2).  Domain-separated from the checkpoint / anchor MAC."""
+    return hmac.new(key, f"sentinel-event-v2\n{seq}\n{h}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 class _Budget:
@@ -289,8 +316,9 @@ def _connect(path: str, readonly: bool) -> sqlite3.Connection:
     return conn
 
 
-def _check_schema(conn: sqlite3.Connection, create: bool) -> list:
-    """-> drift problems (strings) at schema v1.  Raises EventLogError for an unknown / foreign / empty database."""
+def _check_schema(conn: sqlite3.Connection, create: bool, allow_legacy: bool = False) -> list:
+    """-> drift problems (strings) against the schema of the file's version.  Raises EventLogError for an unknown / foreign /
+    empty database, and for a legacy (v1) log unless `allow_legacy` (read-only paths: verify, show, export, migrate)."""
     try:
         uv = conn.execute("PRAGMA user_version").fetchone()[0]
         objs = conn.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").fetchall()
@@ -311,16 +339,20 @@ def _check_schema(conn: sqlite3.Connection, create: bool) -> list:
                     pass
                 raise
             return []
-        if uv != SCHEMA_VERSION:
+        if uv == LEGACY_SCHEMA_VERSION and not allow_legacy:
+            raise EventLogError(f"event log schema v{uv} was written before per-record MACs; the hub does not append to it: "
+                                f"{MIGRATE_HINT}")
+        if uv not in _EXPECTED_SCHEMAS:
             raise EventLogError(f"unknown database schema (user_version {uv}, expected {SCHEMA_VERSION}"
                                 f"{'; not a sentinel event log' if objs and uv == 0 else ''})")
     except sqlite3.Error as e:
         raise EventLogError(f"cannot read database: {e}") from None
     problems = []
+    expected = _EXPECTED_SCHEMAS[uv]
     got = {(t, n): s for t, n, s in objs}
-    for k in sorted(set(got) - set(_EXPECTED_SCHEMA)):
+    for k in sorted(set(got) - set(expected)):
         problems.append(f"unexpected schema object {k[0]} {k[1]!r}")
-    for k, sql in _EXPECTED_SCHEMA.items():
+    for k, sql in expected.items():
         if k not in got:
             problems.append(f"schema object {k[0]} {k[1]!r} is missing")
         elif _norm_sql(got[k]) != _norm_sql(sql):
@@ -352,7 +384,9 @@ def _read_anchor(path: str) -> "tuple[list | None, list]":
     return lines, notes
 
 
-def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str, schema_problems=None) -> VerifyReport:
+def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str, schema_problems=None, *,
+                 migrating: bool = False) -> VerifyReport:
+    """`migrating`: the v1 rules only (migrate_file checks the v1-specific condition itself); never set on a verify / open path."""
     problems: list = []
     notes: list = []
     bad: list = []                                          # seqs that carry a problem
@@ -377,14 +411,54 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
     expected = 1
     n_cp = 0
     unverified_macs = 0
+    unverified_rec_macs = 0
+    run: list = []                                          # [reason, first seq, last seq] of consecutive records with a bad MAC
+
+    def flush_run():
+        if run:
+            reason, a, b = run
+            prob(f"seq {a}..{b}: record MAC is {reason}" if a != b else f"seq {a}: record MAC is {reason}", a)
+            run.clear()
+
+    def rec_mac_bad(seq: int, reason: "str | None"):
+        if run and (reason != run[0] or seq != run[2] + 1):
+            flush_run()
+        if reason is not None:
+            if run:
+                run[2] = seq
+            else:
+                run.extend([reason, seq, seq])
+
     try:
-        cur = conn.execute("SELECT seq, ts, session_id, call_id, kind, payload, prev_hash, hash FROM events ORDER BY seq")
-        for seq, ts, sid, cid, kind, ptext, prev, h in cur:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    except sqlite3.Error as e:
+        prob(f"cannot read the schema version: {e}")
+        return _report(problems, extra, bad, 0, False, "n/a", keyed, notes)
+    has_mac = version >= SCHEMA_VERSION
+    if version == LEGACY_SCHEMA_VERSION and not migrating:
+        if keyed:
+            prob(f"schema v{version} log (written before per-record MACs): its records cannot be authenticated with the key, and a "
+                 f"chain rebuilt without the key passes the v1 checks; {MIGRATE_HINT}")
+        else:
+            notes.append(f"schema v{version} log (written before per-record MACs); {MIGRATE_HINT}")
+    try:
+        cur = conn.execute("SELECT seq, ts, session_id, call_id, kind, payload, prev_hash, hash, "
+                           + ("mac" if has_mac else "NULL") + " FROM events ORDER BY seq")
+        for seq, ts, sid, cid, kind, ptext, prev, h, rmac in cur:
             n += 1
             where = f"seq {seq}"
             if not isinstance(seq, int) or isinstance(seq, bool):
                 prob(f"{where}: seq is not an integer")
                 continue
+            if has_mac and keyed:
+                if rmac is None:
+                    rec_mac_bad(seq, "missing (unkeyed segment in a keyed log, or a record forged without the key)")
+                elif not isinstance(h, str) or not _mac_equal(record_mac(key, seq, h), rmac):
+                    rec_mac_bad(seq, "invalid (forged, rebuilt without the key, or key mismatch)")
+                else:
+                    rec_mac_bad(seq, None)
+            elif rmac is not None:
+                unverified_rec_macs += 1
             if seq != expected:
                 if seq > expected:
                     prob(f"{where}: events {expected}..{seq - 1} are missing (sequence gap)", expected)
@@ -423,7 +497,7 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
                     exp = compute_hash(prev, seq, float(ts), sid, cid, kind, payload)
                 except (ValueError, TypeError, RecursionError):
                     exp = None
-                if exp is None or not hmac.compare_digest(exp, h):
+                if exp is None or not _mac_equal(exp, h):
                     prob(f"{where}: hash mismatch (event content was modified)", seq)
             elif payload is None or not ts_ok:
                 pass
@@ -443,7 +517,7 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
                         cp_bad = True
                     mac = payload["mac"]
                     if keyed:
-                        if not isinstance(mac, str) or not hmac.compare_digest(_mac(key, seq - 1, prev_seen_hash), mac):
+                        if not _mac_equal(_mac(key, seq - 1, prev_seen_hash), mac):
                             prob(f"{where}: checkpoint MAC is {'missing' if mac is None else 'invalid'} (forged or key mismatch)", seq)
                             cp_bad = True
                     elif mac is not None:
@@ -451,8 +525,10 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
             prev_seen_hash = h
             last_seq, last_hash = seq, h
     except sqlite3.Error as e:
+        flush_run()
         prob(f"cannot read events: {e}")
         return _report(problems, extra, bad, n, False, "n/a", keyed, notes)
+    flush_run()
 
     # head record
     try:
@@ -507,15 +583,19 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
                     anchor = "mismatch"
                     continue
                 if keyed:
-                    if amac == "-" or not hmac.compare_digest(_mac(key, aseq, ahash), amac):
+                    if amac == "-" or not _mac_equal(_mac(key, aseq, ahash), amac):
                         prob(f"anchor line {lineno}: MAC is {'missing' if amac == '-' else 'invalid'}", aseq)
                         anchor = "mismatch"
     if not keyed:
-        notes.append("no key configured: edits, deletes, reorders and inserts are detected, but a truncated tail or a chain "
-                     "rebuilt consistently (together with the anchor file) is NOT detectable")
+        notes.append("no key configured: edits, deletes, reorders and inserts are detected, but a truncated tail, a forged record "
+                     "appended at the end, or a chain rebuilt consistently (together with the anchor file) is NOT detectable")
+    if unverified_rec_macs:
+        notes.append(f"{unverified_rec_macs} record MAC(s) were not verified (no key given)")
     if unverified_macs:
         notes.append(f"{unverified_macs} checkpoint MAC(s) were not verified (no key given)")
-    notes.append("events appended after the last checkpoint can be truncated undetectably")
+    notes.append("events appended after the last checkpoint can be truncated undetectably; truncating whole records from the end "
+                 "together with the matching anchor lines, or restoring an older copy of both files, is detectable only with an "
+                 "anchor copy kept off this host")
     return _report(problems, extra, bad, n, not cp_bad, anchor, keyed, notes)
 
 
@@ -535,8 +615,82 @@ def verify_file(path: Any, *, key: "bytes | None" = None, anchor_path: Any = Non
         raise EventLogError(f"cannot read {p}: no such file")
     conn = _connect(p, readonly=True)
     try:
-        sp = _check_schema(conn, create=False)
+        sp = _check_schema(conn, create=False, allow_legacy=True)
         return _verify_conn(conn, key, ap, sp)
+    finally:
+        conn.close()
+
+
+def migrate_file(path: Any, *, key: "bytes | None" = None, anchor_path: Any = None, accept_unsealed_tail: bool = False) -> dict:
+    """Upgrade a schema v1 log (written before per-record MACs) to v2 IN PLACE, explicitly (CLI `migrate`, hub stopped).
+
+    Adds the `mac` column and, when keyed, stamps every record with its MAC.  Hashes, seqs and the head do not change, so an
+    archive's link from `log_continues` still matches.  Refuses (EventLogError, nothing changed) when: the log does not verify
+    under the v1 rules; it is in use; keyed and its last record is not a checkpoint with a valid MAC (records after the last
+    v1 checkpoint - or the whole log when it has none - were authenticated by nothing and could have been rebuilt without the
+    key, review B9) unless `accept_unsealed_tail` (the operator vouches for them; the count is returned and logged); the key
+    does not match the log (a keyed v1 log needs the key; an unkeyed one cannot be adopted with a key).
+    -> {"from": 1, "to": 2, "events": n, "keyed": bool, "unsealed_tail": k, "ok": True}, or {"from": 2, "to": 2, ..., "ok": <does it
+    verify>} when it is already current (nothing changed)."""
+    p = _fspath(path, "path")
+    ap = _fspath(anchor_path, "anchor_path") if anchor_path is not None else p + ".anchor"
+    if key is not None and (not isinstance(key, (bytes, bytearray)) or len(key) < MIN_KEY_LEN):
+        raise EventLogError(f"key must be bytes of at least {MIN_KEY_LEN} bytes")
+    if not os.path.isfile(p):
+        raise EventLogError(f"cannot read {p}: no such file")
+    conn = _connect(p, readonly=False)
+    try:
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as e:
+            raise EventLogError(f"the log looks in use ({e}); stop the hub first; nothing was changed") from None
+        except sqlite3.DatabaseError as e:
+            raise EventLogError(f"{p} is not a readable log ({e}); nothing was changed") from None
+        try:
+            drift = _check_schema(conn, create=False, allow_legacy=True)
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == SCHEMA_VERSION:
+                rep = _verify_conn(conn, key, ap, drift)
+                conn.execute("ROLLBACK")
+                return {"from": version, "to": version, "events": rep.n_events, "keyed": key is not None, "unsealed_tail": 0,
+                        "ok": rep.ok}
+            rep = _verify_conn(conn, key, ap, drift, migrating=True)
+            if not rep.ok:
+                raise EventLogError(f"{p} does not verify under the v{version} rules (first bad seq {rep.first_bad_seq}): "
+                                    f"{'; '.join(rep.problems[:3])}; nothing was changed")
+            cps = [_loads_obj(t) for (t,) in conn.execute("SELECT payload FROM events WHERE kind = 'checkpoint' ORDER BY seq")]
+            if key is None and any(c.get("mac") is not None for c in cps):
+                raise EventLogError("the log is keyed (its checkpoints carry MACs) but no key was given; nothing was changed")
+            last = conn.execute("SELECT seq, kind FROM events ORDER BY seq DESC LIMIT 1").fetchone()
+            last_cp = conn.execute("SELECT MAX(seq) FROM events WHERE kind = 'checkpoint'").fetchone()[0] or 0
+            unsealed = (last[0] - last_cp) if last else 0
+            if key is not None and unsealed and not accept_unsealed_tail:
+                raise EventLogError(
+                    f"the last {unsealed} record(s) (seq {last_cp + 1}..{last[0]}) come after the last checkpoint, so no MAC "
+                    f"vouches for them and they could have been rewritten without the key; nothing was changed. A log closed "
+                    f"cleanly ends with a checkpoint. If you trust these records, re-run with --accept-unsealed-tail")
+            conn.execute("ALTER TABLE events ADD COLUMN mac TEXT")
+            if key is not None:
+                for seq, h in conn.execute("SELECT seq, hash FROM events ORDER BY seq").fetchall():
+                    conn.execute("UPDATE events SET mac = ? WHERE seq = ?", (record_mac(bytes(key), seq, h), seq))
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            after = _verify_conn(conn, key, ap, _check_schema(conn, create=False))
+            if not after.ok:
+                raise EventLogError(f"the migrated log does not verify ({'; '.join(after.problems[:3])}); rolled back, nothing was changed")
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        if unsealed and key is not None:
+            log.warning("event log %s: migrated with %d unsealed record(s) accepted by the operator", p, unsealed)
+        return {"from": version, "to": SCHEMA_VERSION, "events": rep.n_events, "keyed": key is not None,
+                "unsealed_tail": unsealed if key is not None else 0, "ok": True}
+    except sqlite3.Error as e:
+        raise EventLogError(f"cannot migrate {p}: {e}; nothing was changed") from None
     finally:
         conn.close()
 
@@ -581,7 +735,7 @@ class EventStore:
             raise EventLogError(f"cannot read {s._path}: no such file")
         conn = _connect(s._path, readonly=True)
         try:
-            s._schema_problems = _check_schema(conn, create=False)
+            s._schema_problems = _check_schema(conn, create=False, allow_legacy=True)
             conn.execute("PRAGMA query_only = ON")
         except BaseException:
             conn.close()
@@ -602,6 +756,7 @@ class EventStore:
                     os.close(fd)
             except OSError as e:
                 raise EventLogError(f"cannot create {p}: {e}") from None
+            self._upgrade_legacy()
             conn = _connect(p, readonly=False)
             try:
                 try:
@@ -618,6 +773,9 @@ class EventStore:
                 if not rep.ok:
                     head = "; ".join(rep.problems[:5])
                     raise EventLogError(f"event log {p} does not verify (first bad seq {rep.first_bad_seq}): {head}")
+                if self._key is None and conn.execute("SELECT 1 FROM events WHERE mac IS NOT NULL LIMIT 1").fetchone():
+                    raise EventLogError(f"event log {p} is keyed (its records carry MACs) but no key is configured: appending "
+                                        f"unkeyed records would break it; set {KEY_ENV}")
                 self._repair_anchor_tail()
             except BaseException:
                 conn.close()
@@ -640,6 +798,31 @@ class EventStore:
             self._maybe_checkpoint()
             seq, h = self._head()
             return {"seq": seq, "head": h, "recovered": recovered}
+
+    def _upgrade_legacy(self) -> None:
+        """A schema v1 log (written before per-record MACs) is migrated HERE, automatically, only when `migrate_file`'s own
+        rules say it is safe (it verifies under the v1 rules; keyed: the key matches and the last record is a checkpoint with a
+        valid MAC, i.e. a clean shutdown; or it is unkeyed).  Otherwise open() refuses with the CLI hint: an upgrade never takes
+        a cleanly stopped deployment down, and never adopts records no MAC vouches for."""
+        try:
+            peek = _connect(self._path, readonly=True)
+            try:
+                version = peek.execute("PRAGMA user_version").fetchone()[0]
+            finally:
+                peek.close()
+        except (EventLogError, sqlite3.Error):
+            return                                          # open() itself reports an unreadable file
+        if version != LEGACY_SCHEMA_VERSION:
+            return
+        try:
+            out = migrate_file(self._path, key=self._key, anchor_path=self._anchor_path, accept_unsealed_tail=False)
+        except EventLogError as e:
+            raise EventLogError(f"event log {self._path} is schema v{version} (written before per-record MACs) and cannot be "
+                                f"migrated automatically: {e}. {MIGRATE_HINT}; add --accept-unsealed-tail only if you trust "
+                                f"the records after the last checkpoint") from None
+        log.warning("event log %s: migrated automatically from schema v%s to v%s (%d events, %s); it verified under the v%s rules%s",
+                    self._path, out["from"], out["to"], out["events"], "keyed: every record now carries a MAC" if out["keyed"]
+                    else "unkeyed", version, " and ended with a checkpoint whose MAC is valid" if out["keyed"] else "")
 
     def close(self) -> None:
         with self._lock:
@@ -712,8 +895,9 @@ class EventStore:
             row = conn.execute("SELECT seq, hash FROM head WHERE id = 1").fetchone()
             seq, prev = row[0] + 1, row[1]
             h = compute_hash(prev, seq, ts, sid, cid, kind, body)
-            conn.execute("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) "
-                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (seq, ts, sid, cid, kind, canonical_json(body), prev, h))
+            mac = record_mac(self._key, seq, h) if self._key is not None else None
+            conn.execute("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash, mac) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (seq, ts, sid, cid, kind, canonical_json(body), prev, h, mac))
             conn.execute("UPDATE head SET seq = ?, hash = ? WHERE id = 1", (seq, h))
             conn.execute("COMMIT")
         except BaseException as e:
@@ -884,7 +1068,7 @@ class EventStore:
         with self._lock:
             conn = self._require()
             try:
-                drift = _check_schema(conn, create=False)
+                drift = _check_schema(conn, create=False, allow_legacy=self._ro)
             except EventLogError as e:
                 return VerifyReport(False, 0, None, [f"schema: {e}"], False, "n/a", self._key is not None, [])
             return _verify_conn(conn, self._key, self._anchor_path, drift)

@@ -7,6 +7,7 @@ import { signInErrorText } from "../lib/inboxView";
 import type { HistoryItem, InboxAlert, InboxSession, SessionSummary } from "../lib/inboxRoute";
 import { outcomeLabel, ruleRequestFrame, SCOPE_LABEL, scopesFor, scopeWords, scoreBar, type Scope, type Verdict } from "../lib/inboxView";
 import { singleLine, stripUnsafe } from "../lib/safeText";
+import { UnsafeMarker } from "./UnsafeMarker";
 
 // ---------- Why flagged ----------
 
@@ -37,6 +38,7 @@ function HistoryLine({ item, testid }: { item: HistoryItem; testid: string }) {
       <span className={`inbox-hist-outcome ${item.decision === "approve" ? "approve" : "deny"}`}>{outcomeLabel(item.decision, item.reason)}</span>
       {item.rule_id && <span className="inbox-hist-rule">rule {singleLine(item.rule_id, 60)}</span>}
       {item.note && <span className="inbox-hist-note">note: {singleLine(item.note, 200)}</span>}
+      <UnsafeMarker compact testId="inbox-hist-unsafe-removed" texts={[item.tool, item.server, item.args_preview, item.rule_id, item.note]} />
     </li>
   );
 }
@@ -56,6 +58,7 @@ export function WhyFlagged({ alerts, earlierDenied }: { alerts: InboxAlert[]; ea
               {a.trigger && <span className="alert-trigger">Trigger: {singleLine(a.trigger)}</span>}
               <ScoreBarView alert={a} />
               <span className="alert-message">{stripUnsafe(a.message)}</span>
+              <UnsafeMarker compact testId="inbox-alert-unsafe-removed" texts={[a.message, a.trigger]} />
             </div>
           </div>
         );

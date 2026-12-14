@@ -378,6 +378,132 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "EK1 event log: keyed verify never checks the per-record MACs (a chain rebuilt without the key verifies)": {
+   "hash": "ded8c2bba410c6ed6f0b29ea53d7155e8dc4da68e4c57a4150e4d3139c7f6b45",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK10 migrate: a v1 log that does not verify is adopted": {
+   "hash": "6b5df92e99e942cd600752df3b584f86c395579be80ff653565965738773ba0b",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK11 migrate: a keyed v1 log is adopted without the key (as unkeyed)": {
+   "hash": "530bb84ff5bb7518dea8ec04f9057fc7bd7befa0ffd0d8e8860f802f61b7c938",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK12 event log: open() auto-migrates a keyed v1 log whose tail no checkpoint MAC vouches for": {
+   "hash": "76214d0bbdbd8bd24309fdb85e7145de2c5d7382d53ab0529563c33c35e0fb8d",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK13 event log: open() never auto-migrates (a cleanly stopped v1 deployment is taken down by the upgrade)": {
+   "hash": "b78a18a259f36af9df1cf7bf1a7e22bccfbbab70d90098720fcd5d0f8f54354a",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK14 event log: a non-ASCII MAC in the file crashes verify / open() / the CLI (TypeError) instead of failing it": {
+   "hash": "77c6667de8b50b51c5a248465a458421ff103bbbb564f3237b7cc725cb626785",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK2 event log: a record without a MAC is accepted in a keyed log (unkeyed segment / forged tail)": {
+   "hash": "5556674427c5b5d87e940d6b5e6f3fb7c94f7287c19ea35f1f4ec3c2f3ffb5c3",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK3 event log: a wrong record MAC is accepted": {
+   "hash": "8e0ad688e1efa157ab54909700c576aed0c18cdd417b8175286aec9a913c0b0e",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK4 event log: a bad-MAC run that reaches the last record is never reported": {
+   "hash": "0132aef7eb5b1d7ca79b3b7af691ee11190d2e2dcb160cbf58e49c33088d7177",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK5 event log: the store writes records without a MAC when keyed": {
+   "hash": "2b2e37fcc14b28ec673d87427e003818a070223f07ef55cba139d900cf431372",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK6 event log: keyed verify passes a schema v1 log (no record MACs: the B9 rebuild verifies)": {
+   "hash": "89dee48ef4a6a7d044ae929ae130eb730571d3277b303403500fa9ba8d1bb39f",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK7 event log: the writer's schema check accepts a v1 log (defence in depth behind the automatic migration)": {
+   "hash": "f462612fffb418fbcc9b586a183b25ec6f94eeb0c171202177f3058f25b90c6d",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK8 event log: a hub without the key appends unkeyed records to a keyed log": {
+   "hash": "6312f2c1f53dbecd65bd66fb2882281dbf7ee34507b080903bb20d342fd5a4cc",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK9 migrate: a keyed v1 log whose tail no checkpoint MAC vouches for is adopted (the B9 rebuild is stamped valid)": {
+   "hash": "063ca1061dbe9501a14214b36b3df706d42c057721396363ed9294211f4fd593",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "F1 drawer shows the raw (multi-line) tool name": {
    "hash": "b2f50a65f97f3fee39ad0a50141c608027d1087ef66ffc60022eb1a1b97bd948",
    "killers": [
@@ -454,6 +580,15 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FSC1 the policy_shared rule result is shown as an unknown failure": {
+   "hash": "c9ff03effb52189d253fed01568ca067dd2b5e00bbefcebe0df77f52779cd8f9",
+   "killers": [
+    "frontend/src/lib/inboxRoute.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "FW1 the card does not show that a held call is a write": {
    "hash": "d9a2a35f8ec0feca5771006c83e14dd5dfc63d886d14e9dc215c29609d0a295e",
    "killers": [
@@ -476,6 +611,52 @@
    "hash": "77062af723504e39814847be114d91eae6e197335b4af56c767ce765158f31dc",
    "killers": [
     "frontend/src/lib/inboxRoute.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW4 the Session tab never sends the operator credential (identity mode refuses every run)": {
+   "hash": "0bb4b6852385a2eb57cc25e2ee56d1d40341f1566dd66ed6a997e6f3cbc7d36d",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW5 the Session tab reconnects forever against a server that refused its sign-in": {
+   "hash": "4bd0439e3eee8b6e87f0d3ef4b8257f70c18415c6a802b90ee5d715bb66e9e7c",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW6 the Session socket keeps a connection opened with an older (or no) credential after a sign-in (Run is refused, B6 browser race)": {
+   "hash": "cf2a8574c24a4d76cdf9c7195518150275bd93ee4d7fcfefeb7026110e62cb29",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW7 the Session socket's own clear() of a rejected credential re-opens it: 'not accepted' is never shown, it reconnects with nothing": {
+   "hash": "0168261cf24095e776b0d13fbe31ae9194498ce463154526d37df5bb127f997a",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW8 a server 1008 racing a sign-in is read as a refusal: the Session socket stays down with a credential stored": {
+   "hash": "da2d62b780258f09107354529b995362000192d8b227f41ffdd41fc3404c2e35",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts",
+    "frontend/src/lib/sessionSocket.test.ts"
    ],
    "kind": "single",
    "runner": "vitest",
@@ -1102,6 +1283,195 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "PC1 the hub's path walk stops at the top level (a nested opts.path is no path to the floor)": {
+   "hash": "8678f1967489ba0a2b55c5cdd4a6f7191f7e18c4259e2fe554af56f04a7ca94c",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC10 the proxy's is_path_valued forgets the camelCase split (filePath is no path to the proxy)": {
+   "hash": "410cfb2b204f49a20a4cb707bb4e8f30b0d72b027887a8fe37fc7cd08e0498f2",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC11 a folder allow is written for a call with a second path argument (B15)": {
+   "hash": "8cff3f235458b14954de2d061265096bb1c4ffb0bda72ff329ebedfab491cdb6",
+   "killers": [
+    "tests/server/test_policy_writer_paths.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC12 an allow is written with a path-valued argument outside its confine map": {
+   "hash": "29322d60218f4765fd7acb98d7c04a2a21ecf5885e93158779e8241ded88bfe0",
+   "killers": [
+    "tests/server/test_policy_writer_paths.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC13 the starter's system-file needles are anchored again (etc/passwd, etc/shadow read unattended)": {
+   "hash": "79919610b5b8d5fc7d1f49f68ca22b92f57852c42cf2a9bc1884c86629bc2b9c",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC14 the starter's proc needle is anchored again (proc/self/environ read unattended)": {
+   "hash": "b4d4bbda61fafc6d7985390f5f810f1ccd6e3e649b95ce00a179699a55fd8cf0",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC15 the starter forgets the package and vault credential files (.pypirc, gh/hosts.yml, .vault-token, identity.json)": {
+   "hash": "369118b61f86a6b8b29a13dba79fe5cd28a317f8af5251d94bc7fa4d524dcfac",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC16 the proxy's is_path_valued keeps a trailing number (path1, src_1 are no path to the proxy)": {
+   "hash": "3ea886687dd8ef8aee08f046cd4ee05812cecb76cf31de7c57b7ae2a0bbe8a8f",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC17 the hub's is_path_valued keeps a trailing number (path1, sourcePath2 run unconfined)": {
+   "hash": "3528de7360a4d5827679cd64904015ca259659fcbb52b5d80ff9cbf1d98c84c5",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC18 the floor allows a path value nested beneath a confined name (no grant can name it)": {
+   "hash": "10481925ed94b444068cac8b6b34eea66094fb9df815ac4582a424c9d26c53e9",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC19 a folder allow from a one-entry list does not pin the length (a second entry goes anywhere)": {
+   "hash": "3bbd67ac4f832ec51f231df2f82fb9d9966125e924b99d0d1eb6f0efd5e5330f",
+   "killers": [
+    "tests/server/test_policy_writer_paths.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC2 the floor allows a call whose arguments were too big or too deep to walk": {
+   "hash": "da6bdb885fa1e31db5aeef3013e401604dea2fb55094883c91874ef12e6e0f0e",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC20 the starter forgets SSH host keys and TLS private keys (ssh_host_, ssl/private)": {
+   "hash": "0aef4db170eed99d8b61b957374ce2db904d0c0fe6b4ff08f6c2c76c1d99e41d",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC21 the starter's secret needle is plural again (client_secret.json, secret.yaml, .secret read unattended)": {
+   "hash": "c2a5cc35b46fb45448fed861b54df3c3f1587f936a7a47b91c0aaf23e54b33c1",
+   "killers": [
+    "tests/server/test_policy_starter_secrets.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC3 the floor counts only the six PATH_SLOTS again (file_path, Path, targetDir run unconfined)": {
+   "hash": "50cc5e90fd57cae3a049cd64b0dee5855ae69d2789054352ba145326af762495",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC4 the hub's path walk has no depth bound (a deep call is judged complete)": {
+   "hash": "daba5303d468b4dba0d20243c0691a00333a497376937c43e57c9f37b865b587",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC5 the hub's path walk has no node budget": {
+   "hash": "ff5410fa9fb78ff6689e389a63698ee471c2f063d07bceb38160bf84b6818c18",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC6 the proxy's belt sees only the six top-level PATH_SLOTS again": {
+   "hash": "a40563f5108b20d14fd71df54e7e3ee6bf7823a98e9c9232e441e53f04edb006",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC7 the proxy's belt fails open on arguments too big to walk": {
+   "hash": "99332c15cf2af9bb9d7de396185d572c1521cb023c1c5fbaa4d2e87dcc0e42b4",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC8 the precheck calls a nested path value confinable (no grant can name it)": {
+   "hash": "81c8f86b0623c6365d425cf2393e2a84ab0a1dbe7db3f1474f9ad26b4020ae17",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PC9 the precheck walks arguments it could not finish walking": {
+   "hash": "e5d586efaea1d4ccfd02a109de30ea94d589dd82f3ee646ea34031f446aed8aa",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "R1 denied-party match ignored (denials never reach the registry detector)": {
    "hash": "b66adebf874e4d1309dbbde3bde92cb83ad54c2dc43d25a54a9fc5d47d7e5e8b",
    "killers": [
@@ -1133,6 +1503,267 @@
    "hash": "56d922f2f4c8b9236913855b88d3054effea68eea19888c32a8d5b551b40429c",
    "killers": [
     "tests/server/test_proposal_monitor_registry_v3.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB1 D8/D9 registry modes run with an EMPTY registry (only the v3 modes fall back)": {
+   "hash": "95a0085f995254e30ac1dcf22d508a5a32699859fd65848ac9b07db43545f375",
+   "killers": [
+    "tests/server/test_proposal_monitor_registry.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB10 lint reports no error for a refused channel": {
+   "hash": "0214dab07c7edb8cbf793c825bc9f73d5071dbc81f138fa22dbb0930b49c8456",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB11 identity_cli lint exits 0 although a channel is refused": {
+   "hash": "1122b66f2c3cb8f8ac296fb3f4e2dca11c3c4a226f935a13c5f67059197f390e",
+   "killers": [
+    "tests/server/test_identity_cli.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB12 the hub never warns about a refused channel at load": {
+   "hash": "21e0c4b0c532be42e4d5f6ca86dec2c3b91041b0687be8b4abc675f650df61a1",
+   "killers": [
+    "tests/server/test_inbox_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB13 hub: a nan/inf/<=0 gate_timeout passed to InboxHub is taken as is": {
+   "hash": "4db430f04cdfba133514fa2bdeea3135558016b6b96f2a40c8d69f60e7e96a56",
+   "killers": [
+    "tests/server/test_inbox_hub.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB14 hub: hello_ack omits the session's gate timeout (the proxy denies 'timeout' while the operator can still approve)": {
+   "hash": "7ce5ca11a7c1a921f0aef5fe6b256f4e8db4f7a1014090c4bca4c0a118368ac2",
+   "killers": [
+    "tests/server/test_inbox_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB15 proxy: the safety net ignores the hub's gate timeout for the session": {
+   "hash": "889ebdcccf4a598f155dcb9851308972f4b4132c2f2e08e93063344b4c5a98f1",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB16 proxy: any hub gate timeout is trusted (nan / huge / negative)": {
+   "hash": "d4a6667f27913703133e90b8c7108898b471dc4cb9302311417b96d0e3680ea2",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB17 proxy: a gate margin under 1 s is accepted (the proxy's deadline races the hub's)": {
+   "hash": "fb84dca4d605f1d072fe69416cc8a74e475ce2d9b6228d3f29f2ed3fca7a44a8",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB18 proxy startup labels every TimeoutError as 'did not answer'": {
+   "hash": "4154987015edd657dc5451cf6061b1cfa05df4a933c53ecbd8d7c3c0ebb108b7",
+   "killers": [
+    "tests/proxy/test_downstream_startup_timeout.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB2 the identity file treats a private-address channel the notifier refuses as usable (lint and hub stay silent)": {
+   "hash": "51e2d14ce74c22aeae08d4854d756d100e13267f5ae098bd695235ea33db13d6",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB3 lint says a channel without its secret is sent unsigned (the notifier sends nothing)": {
+   "hash": "67959f92b1a1f43cb8311d9961b42430c53ea4b31f380ddf2decb4f778c0d61c",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB4 proxy: an approve with an unknown or deny reason still approves": {
+   "hash": "256c4e89db50a3f041835a8927990320c18daa3e80b6bb5c892dbcef99ff11c2",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB5 proxy: a non-string reason raises in the frame handler (the call waits for the safety net)": {
+   "hash": "1d5349d91108ef7631f32ba6a536d2d8a9b5d0ec6b989e92f7247d1caf23bf53",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB6 hub: SENTINEL_GATE_TIMEOUT_S=nan/inf/<=0 is taken as is (calls held forever or denied at once)": {
+   "hash": "05d99ee603ead547bef66ab1bff1f8628319e7c6e67a52af785318eafff375d3",
+   "killers": [
+    "tests/server/test_gate.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB7 proxy: a nan/inf/negative timeout from the environment is taken as is": {
+   "hash": "827fc09128c440356041e2f96b62b0895c3768560a057c0f5c63e7eccd3a330b",
+   "killers": [
+    "tests/proxy/test_backend_decision_frame.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB8 proxy startup waits forever for a downstream that never answers initialize": {
+   "hash": "9067e5fc2dc2a5bba4523dff6aa3f8d28b4d7e1b1134b9964fb9e03188cbac78",
+   "killers": [
+    "tests/proxy/test_downstream_startup_timeout.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RB9 a channel the notifier refuses fails the identity load again (a webhook typo locks every operator out)": {
+   "hash": "685adca32b15eb3679c5bb155dd5b51ed7ebf91e4c8334c60c9cf70dce4fe01e",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC1 hub: an empty server label is trusted when the hello declared it": {
+   "hash": "d35742bd88e04f22a9e358b2faace3948ad115c284bffddb0cf8305e61202976",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC10 identity lint: tenants naming one policy_file are not reported": {
+   "hash": "f2ae5e02c5e8820907d7da533b38965d4010ad395af8c6b41e224db3f72c23b1",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC11 hub: a proxy_result for a call denied `invalid` (never run, never shown) is logged and broadcast": {
+   "hash": "7d9491cbfa6cace3e7e74a8dbd7c09a8f6af78fdaf0a99237f8393d8e2706286",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC2 hub: a server label the proxy never declared at hello is trusted": {
+   "hash": "983f9c4191639f62f6676260f5b07f8db5005ce38561ceea80737baf8d156c1b",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC3 hub: a server label outside the agent's live allowlist is trusted": {
+   "hash": "5780133785bbad1f9d4f848262fe850cc8e6384f9f3d40abb6ad457292e3cc63",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC4 hub: the label verdict is computed but a refused call still goes on (policy, Inbox)": {
+   "hash": "71503a69d329e467423d0fcf135ef2f5f07ef0777ef3519af77ca63133c18560",
+   "killers": [
+    "tests/server/test_server_label_scope.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC5 hub: a policy file that another tenant also loads is not seen as shared": {
+   "hash": "589ea0d779e142246d46b2df00481b640a5eb47f1711a08de1ddf1b1ba696ef8",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC6 hub: policy files are compared as strings (a symlink or `..` spelling of one file is not shared)": {
+   "hash": "3a1ed31290b103f1645895cc5705b671815ccbe4d8112d737358f6f4a7893181",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC7 hub: the Inbox is offered standing rules on a policy shared with another tenant": {
+   "hash": "97eca0c0b242de14f4c8baae60f1910cf837ee950e2f1d6a3f87e06f86825b1f",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC8 hub: a standing rule is written into a policy shared with another tenant": {
+   "hash": "1dae87097655c13048263ac085bd5695f650f58454a7d3a04bd8e73cfeed704f",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "SC9 identity lint: tenants falling back to one SENTINEL_POLICY are not reported": {
+   "hash": "a667eeb30000c9119c3ea2258ed473f086b642301896a2ea7999c773fff6b95f",
+   "killers": [
+    "tests/server/test_tenant_rule_isolation.py"
    ],
    "kind": "single",
    "runner": "pytest",
@@ -1628,6 +2259,33 @@
    "hash": "786355f11aff6c74fad0bfa6dd42f7b9051aee5b8954a053d9722ed2b854b02d",
    "killers": [
     "tests/e2e/test_registry_parity_union.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "W1 /ws skips the operator sign-in in identity mode (any client runs the demo agent)": {
+   "hash": "98e0286f1048ed852068d4b7a3be6b63c601e6e8bf3e13eb616fc6b8622c70b8",
+   "killers": [
+    "tests/server/test_ws_demo_auth.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "W2 /ws lets a viewer run the demo agent": {
+   "hash": "32b022ee664679f9046d208d1eb350fe5514a882a1d7f4c2555715257937bafe",
+   "killers": [
+    "tests/server/test_ws_demo_auth.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "W3 ?token= reaches uvicorn's log lines again": {
+   "hash": "6005fa6214df673c2f396c6328b0df1b152004726255da2359a6a331ab2892cd",
+   "killers": [
+    "tests/server/test_ws_demo_auth.py"
    ],
    "kind": "single",
    "runner": "pytest",
@@ -2831,6 +3489,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "e6b03a1e992ea09827e564b1c640c58a93eb9fefeb2dec94be75c44259d4ca4a",
+ "mutants_hash": "6c01b0b32dff814b676aff4804674cecf919bd3d5b1f14f218ca8d9d8794fdbb",
  "schema": 1
 }

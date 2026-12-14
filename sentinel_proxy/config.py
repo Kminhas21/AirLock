@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import sys
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -356,13 +358,43 @@ def summarize(text: str, limit: int = 300) -> str:
     return _CTRL.sub(" ", text).strip()[:limit]
 
 
+def _env_seconds(name: str, default: float, *, at_least: "float | None" = None) -> float:
+    """A finite number of seconds from the environment: > 0, or >= `at_least` when given; anything else => `default`, said on stderr."""
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        v = float(raw)
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v) or (v <= 0 if at_least is None else v < at_least):
+        rule = "> 0" if at_least is None else f">= {at_least:g}"
+        print(f"sentinel-proxy: {name}={raw[:40]!r} is not a finite number of seconds {rule}; using {default:g}", file=sys.stderr, flush=True)
+        return default
+    return v
+
+
+MAX_HUB_GATE_TIMEOUT_S = 86400.0      # the largest gate timeout a tenant may set (server/identity.py gate_timeout_s): a bigger hub value is ignored
+
+
+def gate_margin_s() -> float:
+    """SENTINEL_PROXY_GATE_MARGIN_S (default 30): how long after the hub's deadline the proxy's own safety net fires. At least 1 s, so the
+    hub always decides "timeout" first (D-NEXT robustness)."""
+    return _env_seconds("SENTINEL_PROXY_GATE_MARGIN_S", 30.0, at_least=1.0)
+
+
 def gate_timeout_s() -> float:
-    """Proxy safety net: hub gate timeout + margin (SENTINEL_PROXY_GATE_MARGIN_S, default 30; a test knob)."""
-    try:
-        margin = float(os.environ.get("SENTINEL_PROXY_GATE_MARGIN_S", "30"))
-    except ValueError:
-        margin = 30.0
-    try:
-        return float(os.environ.get("SENTINEL_GATE_TIMEOUT_S", "300")) + margin
-    except ValueError:
-        return 300.0 + margin
+    """Proxy safety net before the hub says anything: SENTINEL_GATE_TIMEOUT_S + margin, both validated like the hub's
+    server/gate.py gate_timeout_from_env (a nan / inf safety net would hold a call forever; DECISIONS.md D-NEXT robustness, B18). The
+    hub's hello_ack may RAISE it for the session (BackendLink._apply_ack), never lower it."""
+    return _env_seconds("SENTINEL_GATE_TIMEOUT_S", 300.0) + gate_margin_s()
+
+
+def connect_wait_s() -> float:
+    """SENTINEL_PROXY_CONNECT_WAIT_S (default 3): how long startup waits for the first hello_ack; a finite number > 0."""
+    return _env_seconds("SENTINEL_PROXY_CONNECT_WAIT_S", 3.0)
+
+
+def send_timeout_s() -> float:
+    """SENTINEL_SEND_TIMEOUT_S (default 10): bound of one frame send to the hub; a finite number > 0."""
+    return _env_seconds("SENTINEL_SEND_TIMEOUT_S", 10.0)

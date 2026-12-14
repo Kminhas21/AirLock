@@ -240,6 +240,12 @@ def cmd_lint(ns) -> int:
     warns = store.lint()
     for w in warns:
         print(f"WARN:  {w}")
+    errors = store.lint_errors()                  # the file loads, but these never work (D-NEXT robustness, B16)
+    for m in errors:
+        print(f"ERROR: {m}")
+    if errors:
+        print(f"FAILED: {len(errors)} error(s) in {path} (the file loads; the hub ignores what they name)")
+        return 1
     print(f"OK: {len(store.tenants)} tenant(s), {len(data.get('operators', []))} operator(s), {len(data.get('agents', []))} agent(s), "
           f"{len(warns)} warning(s), digest {store.digest()}")
     return 0
