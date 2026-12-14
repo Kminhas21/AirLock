@@ -273,6 +273,8 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   was earned against an earlier run's tests and vouches for nothing if today's clean copy is red (PR #9: a fully cached local gate skipped it
   and said GREEN; CI, with no log, was red). A logged verdict is still keyed only by the mutant's definition, not by its killing tests, so
   a shared log can repeat a KILLED that today's tests would no longer earn: for a gate whose result you rely on, use a fresh `--log`.
+  The suites the check starts never see a `GATE_MUTATION_*` variable, and the check's own tests clear them, so nothing but the run itself writes
+  to its log (tests of the script used to append fake verdicts to the real one; D-NEXT tooling, mutant T61).
 * **Keeping the map current.** `python scripts/mutation_check.py --check-killer-map` is a push-tier stage (and `tests/test_mutation_check.py`
   runs the same check): it is RED when a mutant has no entry, its definition hash differs, an entry names a mutant that is gone, a killer file
   no longer exists, or the map's `mutants_hash` does not match. The fix is `python scripts/mutation_check.py --build-killer-map`, which

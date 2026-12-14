@@ -589,6 +589,8 @@ MUTANTS = [
      "    with _CLEAN_" "LOCK:\n", "    with contextlib.nullcontext():\n", 1),
     ("T60 the frontend clean-tree guard is an unlocked check-then-set (--jobs N: every thread runs its own clean vitest)", "scripts/mutation_check.py",
      "    with _CLEAN_FRONTEND_" "LOCK:\n", "    with contextlib.nullcontext():\n", 1),
+    ("T61 the suites the mutation check starts inherit GATE_MUTATION_* (its tests append fake verdicts to the real gate log)", "scripts/mutation_check.py",
+     'if not k.startswith("GATE_MUTATION' '_")}', "if True}", 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.
@@ -654,8 +656,11 @@ def fails(rc: int) -> bool:
 
 
 def suite_env(extra: dict | None = None) -> dict:
-    """MUTATION_CHECK_RUN=1: the tests that read the COMMITTED killer map skip (a stale map must not make a surviving mutant read as killed)."""
-    return {**os.environ, "OMP_NUM_THREADS": "1", "MUTATION_CHECK_RUN": "1", **(extra or {})}
+    """MUTATION_CHECK_RUN=1: the tests that read the COMMITTED killer map skip (a stale map must not make a surviving mutant read as killed).
+    No GATE_MUTATION_* variable: the gate's verdict log, jobs, proof and cap are THIS run's, never the suites it starts (a test of this script
+    that saw GATE_MUTATION_LOG appended its fake mutants to the real log)."""
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GATE_MUTATION_")}
+    return {**base, "OMP_NUM_THREADS": "1", "MUTATION_CHECK_RUN": "1", **(extra or {})}
 
 
 def shard_of(name: str, n: int) -> int:
@@ -1298,7 +1303,7 @@ def frontend_tree():
 def run_clean_frontend(tree: Path) -> tuple[int, str]:
     """`vitest run` (the frontend's `npm test`) on the UNMUTATED copy: (exit code, output)."""
     try:
-        p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+        p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env())
     except FileNotFoundError:
         raise SystemExit("mutation check: `npx` not found, so the frontend mutants cannot run (install Node.js, or deselect them)") from None
     out = (p.stdout or "") + (p.stderr or "")
@@ -1353,13 +1358,13 @@ def _attribute_one(m: tuple, frontend: bool, tier_of) -> dict | None:
     try:
         if frontend:
             with mutated_frontend_tree(m) as tree:
-                p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+                p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env())
                 if p.returncode == 0:
                     return None
                 files = failed_vitest_files(p.stdout + p.stderr)
 
                 def alone(f: str) -> bool:
-                    q = subprocess.run(["npx", "vitest", "run", f[len("frontend/"):]], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+                    q = subprocess.run(["npx", "vitest", "run", f[len("frontend/"):]], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env())
                     return q.returncode != 0
                 return classify_kill(m, files, alone, lambda n: "push", "vitest")
         with mutated_backend_tree(m) as tree:
@@ -1515,7 +1520,7 @@ def run_frontend(mutants: list, survivors: list, stale: list) -> None:
     for m in mutants:
         try:
             with mutated_frontend_tree(m) as tree:
-                rc = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300).returncode
+                rc = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env()).returncode
         except StaleMutant as e:
             stale.append(str(e))
             continue

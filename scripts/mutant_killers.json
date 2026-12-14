@@ -1579,6 +1579,15 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "T61 the suites the mutation check starts inherit GATE_MUTATION_* (its tests append fake verdicts to the real gate log)": {
+   "hash": "3097b0c187606f82e4d11188d95acf8e68918eaf8651c2c7c4b2ca1037f299d1",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "T7 the reality stages and the live-coverage proof are skipped at pr": {
    "hash": "d3536f5a9ad6696433d29336f86a805846ce08a61a78a2e3991293e9d9a902f5",
    "killers": [
@@ -2813,6 +2822,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "cca303139f06a0052b4a6e77acf38a7f2070483e9ea10b164add2ca317637b14",
+ "mutants_hash": "cf513575cf31364acc943da96b40e6e5c1e35ec6e7fe0f5ac84812a2c8562454",
  "schema": 1
 }

@@ -190,8 +190,12 @@ def _clean_tree_is_green_unless_a_test_says_otherwise():
 def _no_ambient_cap_proof(monkeypatch):
     """The PR job exports GATE_MUTATION_PROOF / GATE_HEAD_SHA once a full run of the commit is green; the cap tests must not inherit it (they
     passed locally and went red only in that job: the proof they were not meant to see lifted the cap)."""
-    for k in ("GATE_MUTATION_PROOF", "GATE_HEAD_SHA", "GATE_MUTATION_MAX"):
+    for k in ("GATE_MUTATION_PROOF", "GATE_HEAD_SHA", "GATE_MUTATION_MAX", "GATE_MUTATION_LOG", "GATE_MUTATION_JOBS", "GATE_MUTATION_SHARD",
+              "GATE_MUTATION_FULL"):
         monkeypatch.delenv(k, raising=False)
+    # main() turns GATE_MUTATION_LOG into the module-level _LOG, which outlived the test: the next run_backend test wrote to that log
+    monkeypatch.setattr(mc, "_LOG", None)
+    monkeypatch.setattr(mc, "_JOBS", 1)
 
 
 def _m(name, rel="server/a.py", old="o", new="n", count=1):
@@ -1426,3 +1430,31 @@ def test_an_undecodable_target_is_reported_stale_not_a_traceback(monkeypatch, tm
     surv, stale = [], []
     mc.run_backend([_m("BIN", "server/binary.py")], surv, stale)
     assert surv == [] and len(stale) == 1 and "BIN" in stale[0] and "cannot read" in stale[0]
+
+
+# The gate exports GATE_MUTATION_LOG (and _JOBS, _PROOF ...) for the mutation stage; the backend suite inherited it, main() turned it into the
+# module-level _LOG, and the fake mutants "K"/"S" of the tests below were appended to the REAL verdict log (a later resumed run would then report
+# "SURVIVED  S" from it). Neither these tests nor any suite the mutation check starts may see a GATE_MUTATION_* variable.
+_LOG_TOUCHERS = "run_backend or log or main or changed_since or proof or frontend or deleted"
+
+
+def test_the_tests_never_touch_a_real_gate_log(tmp_path):
+    if os.environ.get("_MC_NESTED") == "1":
+        pytest.skip("nested run of this file")
+    real = tmp_path / "gate-verdicts.jsonl"
+    real.write_text('{"name": "REAL", "hash": "h", "status": "killed", "line": "KILLED  REAL"}\n')
+    before = real.read_text()
+    env = {**os.environ, "GATE_MUTATION_LOG": str(real), "GATE_MUTATION_JOBS": "3", "_MC_NESTED": "1"}
+    p = subprocess.run([os.sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "tests/test_mutation_check.py", "-k", _LOG_TOUCHERS],
+                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=900)
+    assert p.returncode == 0, p.stdout[-3000:]
+    assert real.read_text() == before
+
+
+def test_every_suite_the_mutation_check_starts_has_no_gate_mutation_variable(monkeypatch, tmp_path):
+    monkeypatch.setenv("GATE_MUTATION_LOG", str(tmp_path / "v.jsonl")); monkeypatch.setenv("GATE_MUTATION_PROOF", "1:" + "a" * 40)
+    assert not [k for k in mc.suite_env() if k.startswith("GATE_MUTATION_")]
+    seen = []
+    monkeypatch.setattr(mc.subprocess, "run", lambda cmd, **kw: seen.append(kw.get("env")) or subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""))
+    mc.run_clean_frontend(tmp_path)
+    assert seen and all(e is not None and not [k for k in e if k.startswith("GATE_MUTATION_")] for e in seen)

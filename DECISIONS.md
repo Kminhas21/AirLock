@@ -602,4 +602,9 @@ legacy no-op `ok`, so every write-ahead caller fails closed (call_proposed / dec
 legacy mode (no log ever configured) is unchanged. A hello whose session shutdown closed during its awaits is rejected and never logged; one closed
 while its hello record was being written gets exactly one `proxy_close` (`close_logged`, set with no await before the append). Mutants T57
 (re-anchored), T58-T60, Q3, Q4.
+Gate-log leak: with `GATE_MUTATION_LOG` exported (the gate's mutation stage), the backend suite inherited it, `main()` turned it into the
+module-level `_LOG`, which outlived the test, and the fake mutants of tests/test_mutation_check.py ("K" killed, "S" survived) were appended to the
+REAL verdict log, where a resumed run would read them back. Now the file's autouse fixture removes every `GATE_MUTATION_*` variable and resets
+`_LOG` / `_JOBS`, and every suite the mutation check starts (pytest and vitest, `suite_env`) gets no `GATE_MUTATION_*` variable. Test: a nested
+run of the log-touching tests with `GATE_MUTATION_LOG` pointing at a file leaves it byte-identical. Mutant T61.
 Tests: tests/test_mutation_check.py (frontend clean tree, deleted target/killer), tests/server/test_inbox_eventlog.py (shutdown).
