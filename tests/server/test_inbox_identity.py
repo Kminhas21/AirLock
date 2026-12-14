@@ -212,14 +212,41 @@ async def test_throttle_after_five_failures_and_audit_once_per_remote_window():
     await run_ui(w, ws)
     assert ws.sent == [{"event": "auth_error", "reason": "throttled"}]
     ev = logged(st, "auth_failed")
-    assert len(ev) == 1                                                     # once per (remote, 60 s)
+    assert [e[3]["reason"] for e in ev] == ["unauthorized", "throttled"]   # once per (kind, remote, reason, 60 s)
     p = ev[0][3]
     assert set(p) == {"kind", "reason", "remote_hash"} and len(p["remote_hash"]) == 12 and p["kind"] == "operator"
     assert "1.2.3.4" not in json.dumps(p) and "bad-0" not in json.dumps(ev)
     w.ft.advance(61)                                                        # window over: audited again (other remote too)
     await w.hub.audit_auth_failure("operator", "unauthorized", "1.2.3.4")
     await w.hub.audit_auth_failure("agent", "unauthorized", "5.6.7.8")
-    assert len(logged(st, "auth_failed")) == 3
+    assert len(logged(st, "auth_failed")) == 4
+
+
+async def test_auth_failure_audit_is_rate_limited_per_kind_and_ipv6_64():
+    """B22: the audit follows the throttle's buckets: a client rotating inside its IPv6 /64 is audited once per window; operator and
+    agent failures from one address are audited separately; the hash names the bucket, never the address."""
+    st = FakeStore(Timeline())
+    w = World(store=st)
+    for i in range(1, 30):
+        await w.hub.audit_auth_failure("operator", "unauthorized", f"2001:db8:7:7::{i:x}")
+    assert len(logged(st, "auth_failed")) == 1
+    await w.hub.audit_auth_failure("agent", "unauthorized", "2001:db8:7:7::1")
+    await w.hub.audit_auth_failure("operator", "unauthorized", "2001:db8:7:8::1")
+    ev = logged(st, "auth_failed")
+    assert [e[3]["kind"] for e in ev] == ["operator", "agent", "operator"]
+    assert ev[0][3]["remote_hash"] == ev[1][3]["remote_hash"] != ev[2][3]["remote_hash"]
+    assert "2001" not in json.dumps([e[3] for e in ev])
+
+
+async def test_auth_failure_audit_key_includes_the_reason():
+    """A typo (unauthorized) must not hide, for the rest of the window, the burst's later `throttled` record from the same bucket."""
+    st = FakeStore(Timeline())
+    w = World(store=st)
+    await w.hub.audit_auth_failure("operator", "unauthorized", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "unauthorized", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "throttled", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "throttled", "198.51.100.4")
+    assert [e[3]["reason"] for e in logged(st, "auth_failed")] == ["unauthorized", "throttled"]
 
 
 async def run_proxy(w, ws):
@@ -232,7 +259,7 @@ async def test_agent_auth_and_forbidden_server():
     w = World()
     ws = FakeWS([hello("a1", servers=["fs"])], {"authorization": "Bearer " + TOK["ci"]})
     task = await run_proxy(w, ws)
-    assert ws.sent[0] == {"event": "hello_ack", "session_id": "a1"}
+    assert ws.sent[0] == {"event": "hello_ack", "session_id": "a1", "gate_timeout_s": 5.0}
     assert w.hub.sessions[("acme", "a1")].agent_id == "ci-bot" and w.hub.sessions[("acme", "a1")].tenant == "acme"
     task.cancel()
     ws2 = FakeWS([hello("a2", servers=["fs", "shell"])], {"authorization": "Bearer " + TOK["ci"]})
@@ -260,6 +287,36 @@ async def test_unusable_identity_file_refuses_everything(tmp_path, caplog):
     ws2 = FakeWS([hello("a")], {"authorization": "Bearer " + TOK["ci"]})
     await run_proxy(w, ws2)
     assert ws2.sent == [{"event": "hello_reject", "reason": "unauthorized"}] and ws2.closed_code == 1008
+
+
+async def test_refused_channels_are_logged_once_per_channel_at_load_and_never_used(tmp_path, caplog):
+    """D-NEXT robustness (B16): a channel the notifier refuses does not fail the load (no lock-out); the hub logs ONE WARNING per refused
+    channel when the file is (re)loaded, none for an unchanged re-read, and escalation skips it without an 'unknown channel' error."""
+    import logging
+    import os
+    d = data()
+    d["tenants"]["acme"]["channels"]["manager"]["url"] = "https://10.0.0.7/hook"
+    d["tenants"]["acme"]["channels"]["bad@name"] = {"type": "webhook", "url": URL}
+    f = tmp_path / "id.json"
+    f.write_text(json.dumps(d))
+    os.chmod(f, 0o600)
+    hub = InboxHub()
+    with caplog.at_level(logging.WARNING, logger="inbox_hub"):
+        await hub.setup_identity_from_env({"SENTINEL_IDENTITY_FILE": str(f)})
+        await hub.refresh_identity()                                   # unchanged file: no second warning
+    try:
+        assert hub.identity is not None and not hub.identity_broken
+        warns = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "will not send" in r.getMessage()]
+        assert len(warns) == 2, warns
+        assert any("manager" in w and "acme" in w and "private" in w for w in warns), warns
+        assert any("bad@name" in w for w in warns), warns
+        assert hub._channel("acme", "oncall") is not None
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="inbox_hub"):
+            assert hub._channel("acme", "manager") is None
+        assert not [r for r in caplog.records if "unknown channel" in r.getMessage()]
+    finally:
+        await hub.stop_identity_watch()
 
 
 # ------------------------------------------------------------------ tenancy
@@ -334,6 +391,35 @@ async def test_recent_history_is_filtered_by_tenant_with_a_real_store(tmp_path):
     assert [r["call_id"] for r in ld.sent[0]["recent"]] == ["g1"]
     assert st.recent_resolved(50, "nobody") == [] and len(st.recent_resolved(50)) == 2
     st.close()
+
+
+async def test_calls_denied_at_restart_reach_their_own_tenants_history_only(tmp_path):
+    """B21: calls held when the hub stopped are denied (reason restart) when the log is reopened; that record must carry the tenant, so the
+    tenant's history shows it after the restart, and never another tenant's."""
+    st = eventlog.EventStore(tmp_path / "e.db")
+    st.open()
+    w = World(store=st)
+    await w.ui("alice")
+    await w.ui("dave")
+    await w.agent("ci", "acme-s")
+    await w.agent("gbot", "globex-s")
+    await w.send("acme-s", "a1")
+    await w.send("globex-s", "g1")
+    await w.pending("alice", "a1")
+    await w.pending("dave", "g1")
+    props = {e.call_id: e.payload for e in st.events() if e.kind == "call_proposed"}
+    assert props["a1"]["tenant"] == "acme" and props["g1"]["tenant"] == "globex"       # the proposal names its tenant
+    st.close()                                                                            # the hub "dies" with both calls held
+    st2 = eventlog.EventStore(tmp_path / "e.db")
+    assert len(st2.open()["recovered"]) == 2
+    w2 = World(store=st2)
+    la, ld = FakePeer(), FakePeer()
+    await w2.hub.ui_connected(la, w2.principal("operator", "alice"))
+    await w2.hub.ui_connected(ld, w2.principal("operator", "dave"))
+    ra, rd = la.sent[0]["recent"], ld.sent[0]["recent"]
+    assert [(r["session_id"], r["call_id"], r["decision"], r["reason"]) for r in ra] == [("acme-s", "a1", "deny", "restart")]
+    assert [(r["session_id"], r["call_id"], r["reason"]) for r in rd] == [("globex-s", "g1", "restart")]
+    st2.close()
 
 
 # ------------------------------------------------------------------ RBAC
@@ -461,6 +547,16 @@ async def test_per_tenant_gate_timeout():
     assert w.decisions("a")[0]["reason"] == "timeout"
     await w.send("g", "c1")
     assert (await w.pending("dave", "c1"))["deadline_s"] == 30.0              # the other tenant keeps the hub default
+
+
+async def test_hello_ack_carries_the_session_effective_gate_timeout():
+    """D-NEXT robustness: the proxy's safety net must not deny 'timeout' while the operator can still approve, so the hub tells the
+    proxy the gate timeout that applies to THIS session: the tenant's gate_timeout_s, else the hub default."""
+    w = World(store_data=data(gate=900), timeout=30.0)
+    await w.agent("ci", "a")
+    await w.agent("gbot", "g")
+    assert w.proxies["a"].events("hello_ack")[0]["gate_timeout_s"] == 900.0
+    assert w.proxies["g"].events("hello_ack")[0]["gate_timeout_s"] == 30.0
 
 
 async def test_per_tenant_policy_file(tmp_path):
@@ -637,7 +733,7 @@ def test_app_full_flow_with_tenants_and_first_frame_auth(app_client):
         assert snap["event"] == "inbox_snapshot" and snap["principal"]["tenant"] == "acme"
         with c.websocket_connect("/proxy/ws", headers=hdr("ci")) as proxy:
             proxy.send_json(hello("p1"))
-            assert proxy.receive_json() == {"event": "hello_ack", "session_id": "p1"}
+            assert {k: v for k, v in proxy.receive_json().items() if k != "gate_timeout_s"} == {"event": "hello_ack", "session_id": "p1"}
             assert ui.receive_json()["event"] == "inbox_session"
             proxy.send_json(call("c1"))
             pend = ui.receive_json()

@@ -14,7 +14,7 @@ mutation's target text is not found (a stale mutation would silently prove nothi
     python scripts/mutation_check.py --build-killer-map       (re)attribute the mutants that have no current map entry: each runs once, serially
                                                               per mutant, --jobs N mutants in parallel; --rebuild-all redoes every one (~30+ min)
 """
-import argparse, concurrent.futures, contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, concurrent.futures, contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,6 +71,16 @@ MUTANTS = [
     ("X7 cancelled call is still sent to the monitor/proxy as a decision", "server/inbox_hub.py", "        if p.cancelled:                  # proxy_cancel: no proxy_decision, no monitor registration", "        if False:                  # proxy_cancel: no proxy_decision, no monitor registration", 1),
     ("X8 call cancelled while the monitor ran is still held", "server/inbox_hub.py", "        if call_id in session.cancelled_early:     # the proxy dropped it while the monitor ran: never hold or approve", "        if False:     # the proxy dropped it while the monitor ran: never hold or approve", 1),
     ("X9 proxy never tells the hub it abandoned a call", "sentinel_proxy/backend.py", 'frame = json.dumps({"event": "proxy_cancel", "call_id": call_id, "reason": reason})\n        task = asyncio.get_running_loop().create_task(self._send(ws, frame))', 'return\n        task = asyncio.get_running_loop().create_task(self._send(ws, frame))', 1),
+    # hub shutdown vs. a proxy close in flight (DECISIONS.md D-NEXT tooling)
+    ("Q1 shutdown closes the event log while a proxy close is still writing its deny/disconnected and proxy_close records", "server/main.py",
+     "        await inbox_hub.shutdown_sessions()", "        pass", 1),
+    ("Q2 a second proxy_closed of a session returns at once while the first is still writing its records", "server/inbox_hub.py",
+     "        task = self._start_close(session)\n        if task is not None:\n            await asyncio.shield(task)",
+     "        first = session.close_task is None\n        task = self._start_close(session)\n        if task is not None and first:\n            await asyncio.shield(task)", 1),
+    ("Q3 an append after close_log is a silent `ok` again (a call_proposed / decision passes as recorded with no log)", "server/inbox_hub.py",
+     "            if self._log_closed:           # after shutdown closed the log", "            if False:           # after shutdown closed the log", 1),
+    ("Q4 a hello whose session shutdown closed during its awaits is still logged and acked (an orphan proxy_hello)", "server/inbox_hub.py",
+     "        if session.closed:                 # closed during the awaits above", "        if False:                 # closed during the awaits above", 1),
     # policy engine (DECISIONS.md D18)
     ("Y1 a deny rule no longer beats allow/ask", "server/policy.py", '        deny = best("deny")', "        deny = None", 1),
     ("Y2 an alert no longer escalates an allow", "server/policy.py", 'if alerts and verdict == "allow":', "if False:", 1),
@@ -87,6 +97,41 @@ MUTANTS = [
     ("Z5 hub: alert messages are logged unscrubbed", "server/inbox_hub.py", '"message": eventlog.scrub(a.get("message"), secrets)', '"message": a.get("message")', 1),
     ("Z6 hub: tool output is stored by default", "server/inbox_hub.py", 'if os.environ.get("SENTINEL_LOG_RESULTS") == "1":', "if True:", 1),
     ("Z7 a UI is registered for broadcasts before its snapshot is sent", "server/inbox_hub.py", "        async with ui._lock:\n            self._uis.append(ui)\n            if self.identity_mode and principal is not None:", "        self._uis.append(ui)\n        async with asyncio.Lock():\n            if self.identity_mode and principal is not None:", 1),
+    # keyed event log: every record carries an HMAC (review finding B9, DECISIONS.md D-NEXT eventlog-keyed)
+    ("EK1 event log: keyed verify never checks the per-record MACs (a chain rebuilt without the key verifies)", "server/eventlog.py",
+     "            if has_mac and keyed:\n                if rmac is None:", "            if False:\n                if rmac is None:", 1),
+    ("EK2 event log: a record without a MAC is accepted in a keyed log (unkeyed segment / forged tail)", "server/eventlog.py",
+     'rec_mac_bad(seq, "missing (unkeyed segment in a keyed log, or a record forged without the key)")', "rec_mac_bad(seq, None)", 1),
+    ("EK3 event log: a wrong record MAC is accepted", "server/eventlog.py",
+     "elif not isinstance(h, str) or not _mac_equal(record_mac(key, seq, h), rmac):", "elif False:", 1),
+    ("EK4 event log: a bad-MAC run that reaches the last record is never reported", "server/eventlog.py",
+     '        return _report(problems, extra, bad, n, False, "n/a", keyed, notes)\n    flush_run()\n',
+     '        return _report(problems, extra, bad, n, False, "n/a", keyed, notes)\n', 1),
+    ("EK5 event log: the store writes records without a MAC when keyed", "server/eventlog.py",
+     "            mac = record_mac(self._key, seq, h) if self._key is not None else None", "            mac = None", 1),
+    ("EK6 event log: keyed verify passes a schema v1 log (no record MACs: the B9 rebuild verifies)", "server/eventlog.py",
+     '        if keyed:\n            prob(f"schema v{version} log', '        if False:\n            prob(f"schema v{version} log', 1),
+    ("EK7 event log: the writer's schema check accepts a v1 log (defence in depth behind the automatic migration)", "server/eventlog.py",
+     "        if uv == LEGACY_SCHEMA_VERSION and not allow_legacy:", "        if False:", 1),
+    ("EK12 event log: open() auto-migrates a keyed v1 log whose tail no checkpoint MAC vouches for", "server/eventlog.py",
+     "            out = migrate_file(self._path, key=self._key, anchor_path=self._anchor_path, accept_unsealed_tail=False)",
+     "            out = migrate_file(self._path, key=self._key, anchor_path=self._anchor_path, accept_unsealed_tail=True)", 1),
+    ("EK13 event log: open() never auto-migrates (a cleanly stopped v1 deployment is taken down by the upgrade)", "server/eventlog.py",
+     "        if version != LEGACY_SCHEMA_VERSION:\n            return\n        try:\n            out = migrate_file(",
+     "        if True:\n            return\n        try:\n            out = migrate_file(", 1),
+    ("EK14 event log: a non-ASCII MAC in the file crashes verify / open() / the CLI (TypeError) instead of failing it", "server/eventlog.py",
+     "    if not isinstance(got, str) or not isinstance(expected, str) or not got.isascii() or not expected.isascii():",
+     "    if not isinstance(got, str) or not isinstance(expected, str):", 1),
+    ("EK8 event log: a hub without the key appends unkeyed records to a keyed log", "server/eventlog.py",
+     '                if self._key is None and conn.execute("SELECT 1 FROM events WHERE mac IS NOT NULL LIMIT 1").fetchone():',
+     "                if False:", 1),
+    ("EK9 migrate: a keyed v1 log whose tail no checkpoint MAC vouches for is adopted (the B9 rebuild is stamped valid)", "server/eventlog.py",
+     "            if key is not None and unsealed and not accept_unsealed_tail:", "            if False:", 1),
+    ("EK10 migrate: a v1 log that does not verify is adopted", "server/eventlog.py",
+     '            if not rep.ok:\n                raise EventLogError(f"{p} does not verify under the v{version} rules',
+     '            if False:\n                raise EventLogError(f"{p} does not verify under the v{version} rules', 1),
+    ("EK11 migrate: a keyed v1 log is adopted without the key (as unkeyed)", "server/eventlog.py",
+     '            if key is None and any(c.get("mac") is not None for c in cps):', "            if False:", 1),
     # operator UI (DECISIONS.md D20)
     ("O1 hub: a standing rule is written without the explicit confirm", "server/inbox_hub.py", '            if frame.get("confirm") is not True:', "            if False:", 1),
     # O2 was EQUIVALENT as first written (it removed one of three guards: the decision path at note = p.note if ..., this record guard, and the
@@ -108,6 +153,31 @@ MUTANTS = [
     ("I3 identity: a viewer may decide", "server/identity.py", 'need = {"view": 1, "decide": 2, "rules": 3}[action]', 'need = {"view": 1, "decide": 1, "rules": 3}[action]', 1),
     ("I4 hub: broadcasts reach the UIs of every tenant", "server/inbox_hub.py", "uis = [u for u in self._uis if u.principal is not None and tenant is not None and u.principal.tenant == tenant]", "uis = list(self._uis)", 1),
     ("I5 notify: redirects are followed", "server/notify.py", "follow_redirects=False", "follow_redirects=True", 1),
+    # history-throttle (DECISIONS.md D-NEXT history-throttle; review findings B21, B22)
+    ("HT1 event log: a restart denial no longer carries the proposal's tenant (missing from that tenant's history)", "server/eventlog.py",
+     '                if isinstance(u["tenant"], str) and u["tenant"]:', '                if False:', 1),
+    ("HT2 event log: tenant history no longer requires the tenant's session prefix", "server/eventlog.py",
+     "AND substr(d.session_id, 1, ?) = ?\"", "AND ? IS NOT NULL AND ? IS NOT NULL\"", 1),
+    ("HT3 event log: a decision without a tenant is shown to every tenant", "server/eventlog.py",
+     "\" AND json_extract(d.payload, '$.tenant') = ? AND", "\" AND (json_extract(d.payload, '$.tenant') IS NULL OR json_extract(d.payload, '$.tenant') = ?) AND", 1),
+    ("HT4 hub: a proposal no longer records its tenant (a restart denial cannot name it)", "server/inbox_hub.py",
+     '**({"tenant": session.tenant} if session.identity_mode else {})})', '**({})})', 1),
+    ("HT5 identity: operators and agents share one throttle bucket per address", "server/identity.py",
+     'return f"{kind}|{remote_bucket(remote)}"', 'return f"-|{remote_bucket(remote)}"', 1),
+    ("HT6 identity: an IPv6 client is throttled per address, not per /64 (rotation evades the throttle)", "server/identity.py",
+     "return str(ipaddress.IPv6Network((ip, 64), strict=False))", "return str(ip)", 1),
+    ("HT7 identity: IPv4-mapped IPv6 falls into one ::/64 bucket (all of IPv4 shares one throttle)", "server/identity.py",
+     "        if ip.ipv4_mapped is not None:\n            return str(ip.ipv4_mapped)", "        if False:\n            return str(ip.ipv4_mapped)", 1),
+    ("HT8 identity: a bracketed IPv6 address is not recognised as one", "server/identity.py",
+     'text = key[1:-1] if key.startswith("[") and key.endswith("]") else key', "text = key", 1),
+    ("HT9 hub: failed sign-ins are audited per raw address (an IPv6 /64 floods the log)", "server/inbox_hub.py",
+     "            key = identity_mod.throttle_key(kind, remote)", "            key = str(remote)", 1),
+    ("HT10 identity: NAT64 and IPv4-compatible IPv6 are bucketed by /64 (many IPv4 clients share one throttle)", "server/identity.py",
+     "        if ip in _NAT64 or (int(ip) >> 32 == 0 and int(ip) > 1):", "        if False:", 1),
+    ("HT11 identity: :: and ::1 are read as IPv4-compatible addresses", "server/identity.py",
+     "(int(ip) >> 32 == 0 and int(ip) > 1)", "(int(ip) >> 32 == 0 and int(ip) >= 0)", 1),
+    ("HT12 hub: the auth_failed rate-limit key ignores the reason (a typo hides the later throttled record)", "server/inbox_hub.py",
+     'key = identity_mod.throttle_key(kind, remote) + "|" + str(reason)', "key = identity_mod.throttle_key(kind, remote)", 1),
     ("X6 proxy forwards a denied call", "sentinel_proxy/proxy.py", "if not decision.approved:", "if False:", 1),
     ("R4 denied-party match ignored when choosing the earlier denied proposal for the alert text", "server/proposal_monitor.py",
      'pool = [d for d in self._denied_props if party in d[2].reaches] or list(self._denied_props)',
@@ -144,6 +214,50 @@ MUTANTS = [
      '        if not isinstance(it, str):\n            continue\n        if len(it) > MAX_ICASE_STR:', 1),
     ("H22 the :// needle is removed from the path rule (a URL read is auto-allowed again)", "server/policies/starter.json", '".git-credentials", "://"]}]}},\n {"id": "ask-sensitive-paths"', '".git-credentials"]}]}},\n {"id": "ask-sensitive-paths"', 1),
     ("H23 the ask-url-flag rule is an allow (isUrl:true fetches unattended again)", "server/policies/starter.json", '{"id": "ask-url-flag", "verdict": "ask",', '{"id": "ask-url-flag", "verdict": "allow",', 1),
+    # D-NEXT path-confinement (review B8, B12, B15): path-valued arguments at any depth, the starter's secret needles, one-path folder allows
+    ("PC1 the hub's path walk stops at the top level (a nested opts.path is no path to the floor)", "server/policy.py",
+     "        if isinstance(v, (Mapping, list, tuple)) and v:", "        if False:", 1),
+    ("PC2 the floor allows a call whose arguments were too big or too deep to walk", "server/policy.py",
+     '    if not complete:\n        return Decision("ask", d.rule_id, d.matched, "unconfined", True)', "    if False:\n        return None", 1),
+    ("PC3 the floor counts only the six PATH_SLOTS again (file_path, Path, targetDir run unconfined)", "server/policy.py",
+     "    slots = {segs[0] for segs, _v in nodes}", "    slots = {segs[0] for segs, _v in nodes if segs[0] in PATH_SLOTS}", 1),
+    ("PC4 the hub's path walk has no depth bound (a deep call is judged complete)", "server/policy.py",
+     "            if len(segs) >= MAX_DEPTH or len(v) > MAX_PATH_WALK:", "            if len(v) > MAX_PATH_WALK:", 1),
+    ("PC5 the hub's path walk has no node budget", "server/policy.py",
+     "        if seen > MAX_PATH_WALK:\n            return out, False", "        if False:\n            return out, False", 1),
+    ("PC6 the proxy's belt sees only the six top-level PATH_SLOTS again", "sentinel_proxy/confine.py",
+     "    return not complete or bool(nodes)", "    return isinstance(args, dict) and bool(_values(args, sorted(PATH_SLOTS & set(args))))", 1),
+    ("PC7 the proxy's belt fails open on arguments too big to walk", "sentinel_proxy/confine.py",
+     "    return not complete or bool(nodes)", "    return bool(nodes)", 1),
+    ("PC8 the precheck calls a nested path value confinable (no grant can name it)", "sentinel_proxy/confine.py",
+     "        elif isinstance(v, (str, dict, list, tuple)):\n            return None", "        elif False:\n            return None", 1),
+    ("PC9 the precheck walks arguments it could not finish walking", "sentinel_proxy/confine.py",
+     "    if not complete:\n        return None\n    out = []", "    if False:\n        return None\n    out = []", 1),
+    ("PC10 the proxy's is_path_valued forgets the camelCase split (filePath is no path to the proxy)", "sentinel_proxy/confine.py",
+     '_CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower())', "k.lower())", 1),
+    ("PC11 a folder allow is written for a call with a second path argument (B15)", "server/policy_writer.py",
+     "    if not complete or len(keys) != 1:", "    if not complete or len(keys) < 1:", 1),
+    ("PC12 an allow is written with a path-valued argument outside its confine map", "server/policy_writer.py",
+     "        if not complete or any(segs[0] not in confine or not P.grantable(segs, v, args) for segs, v in nodes):", "        if False:", 1),
+    ("PC13 the starter's system-file needles are anchored again (etc/passwd, etc/shadow read unattended)", "server/policies/starter.json",
+     '"etc/shadow", "etc/passwd",', '"/etc/shadow", "/etc/passwd",', 6),
+    ("PC14 the starter's proc needle is anchored again (proc/self/environ read unattended)", "server/policies/starter.json",
+     '".pfx", "proc/",', '".pfx", "/proc/",', 6),
+    ("PC15 the starter forgets the package and vault credential files (.pypirc, gh/hosts.yml, .vault-token, identity.json)",
+     "server/policies/starter.json", '".pypirc", "gh/hosts.yml", ".vault-token", "identity.json", ', "", 6),
+    # review round of D-NEXT path-confinement
+    ("PC16 the proxy's is_path_valued keeps a trailing number (path1, src_1 are no path to the proxy)", "sentinel_proxy/confine.py",
+     '            k = _NUM_SUFFIX.sub("", ', "            k = (", 1),
+    ("PC17 the hub's is_path_valued keeps a trailing number (path1, sourcePath2 run unconfined)", "server/policy.py",
+     '            k = _NUM_SUFFIX.sub("", ', "            k = (", 1),
+    ("PC18 the floor allows a path value nested beneath a confined name (no grant can name it)", "server/policy.py",
+     "    if any(not grantable(segs, v, args) for segs, v in nodes):", "    if False:", 1),
+    ("PC19 a folder allow from a one-entry list does not pin the length (a second entry goes anywhere)", "server/policy_writer.py",
+     ', {"path": key, "op": "max_len", "value": 1}]', "]", 1),
+    ("PC20 the starter forgets SSH host keys and TLS private keys (ssh_host_, ssl/private)", "server/policies/starter.json",
+     '"ssh_host_", "ssl/private", ', "", 6),
+    ("PC21 the starter's secret needle is plural again (client_secret.json, secret.yaml, .secret read unattended)", "server/policies/starter.json",
+     '"credentials", "secret", ', '"credentials", "secrets", ', 6),
     # B3 / B4 (DECISIONS D29): allow rules bound to the real argument names; symlink-resolved paths evaluated too
     ("H24 engine: when.arg_keys is ignored (a read tool with an extra flag is auto-allowed again)", "server/policy.py",
      "    if rule.arg_keys is not None and not _keys_within(ctx.args, rule.arg_keys, rule.verdict):", "    if False:", 1),
@@ -565,6 +679,87 @@ MUTANTS = [
      "except Exception:                                  # noqa: B" "LE001", "except SyntaxError:                                # noqa: BLE001", 1),
     ("T54 the PR branch is pasted into the lookup URL (a name with & or # changes the query)", ".github/workflows/ci.yml",
      'ci.yml/runs" -f branch="$BRANCH" -f event=workflow_dispatch -f per_page=50', 'ci.yml/runs?branch=$BRANCH&event=workflow_dispatch&per_page=50"', 1),
+    # D-NEXT tooling: the frontend twin of the clean-tree guard, and a deleted target reported instead of crashing the run
+    ("T55 the frontend mutants run without first proving the UNMUTATED frontend copy passes vitest (a red copy makes every mutant look killed)", "scripts/mutation_check.py",
+     "    if mutants:\n        require_clean_" "frontend_tree()\n", "", 1),
+    ("T56 a frontend witness is attributed in a copy nobody proved green", "scripts/mutation_check.py",
+     "    if frontend:\n        require_clean_" "frontend_tree()\n", "", 1),
+    ("T57 a deleted or undecodable mutant target crashes the run (FileNotFoundError / UnicodeDecodeError from a worker thread) instead of being reported STALE by name",
+     "scripts/mutation_check.py", "    except (OSError, UnicodeDecodeError) as e:   # deleted, renamed or undecodable" " target: STALE, named",
+     "    except FileExistsError as e:   # deleted, renamed or undecodable target: STALE, named", 1),
+    ("T58 a red frontend tree is found only after the whole backend phase (hours later) instead of before it", "scripts/mutation_check.py",
+     "    if frontend:\n        require_clean_" "frontend_tree()          # fail early", "    if False:\n        require_clean_frontend_tree()          # fail early", 1),
+    ("T59 the clean-tree guards are an unlocked check-then-set (--jobs N: every thread runs its own clean suite)", "scripts/mutation_check.py",
+     "    with _CLEAN_" "LOCK:\n", "    with contextlib.nullcontext():\n", 1),
+    ("T60 the frontend clean-tree guard is an unlocked check-then-set (--jobs N: every thread runs its own clean vitest)", "scripts/mutation_check.py",
+     "    with _CLEAN_FRONTEND_" "LOCK:\n", "    with contextlib.nullcontext():\n", 1),
+    ("T61 the suites the mutation check starts inherit GATE_MUTATION_* (its tests append fake verdicts to the real gate log)", "scripts/mutation_check.py",
+     'if not k.startswith("GATE_MUTATION' '_")}', "if True}", 1),
+    # robustness round (DECISIONS.md D-NEXT robustness): B11 B16 B17 B18 B19 of the review
+    ("RB1 D8/D9 registry modes run with an EMPTY registry (only the v3 modes fall back)", "server/proposal_monitor.py",
+     "    if not registry.entries:        # EVERY registry mode", "    if requested in V3_MODES and not registry.entries:        # EVERY registry mode", 1),
+    ("RB2 the identity file treats a private-address channel the notifier refuses as usable (lint and hub stay silent)", "server/identity.py",
+     '{"format": "json", **c} if isinstance(c, dict) else c, where=cw)', '{"format": "json", **c, "allow_private": True} if isinstance(c, dict) else c, where=cw)', 1),
+    ("RB3 lint says a channel without its secret is sent unsigned (the notifier sends nothing)", "server/identity.py",
+     'f"on this channel until it is (the notifier refuses to send without its signing secret)")', 'f"(notifications unsigned)")', 1),
+    ("RB4 proxy: an approve with an unknown or deny reason still approves", "sentinel_proxy/backend.py",
+     "        if approved and reason not in _APPROVE_REASONS:", "        if False:", 1),
+    ("RB5 proxy: a non-string reason raises in the frame handler (the call waits for the safety net)", "sentinel_proxy/backend.py",
+     "reason if isinstance(reason, str) and reason in _KNOWN_REASONS", "reason if reason in _KNOWN_REASONS", 1),
+    ("RB6 hub: SENTINEL_GATE_TIMEOUT_S=nan/inf/<=0 is taken as is (calls held forever or denied at once)", "server/gate.py",
+     "    if not math.isfinite(v) or v <= 0:\n        logger.warning(\"SENTINEL_GATE_TIMEOUT_S", "    if False:\n        logger.warning(\"SENTINEL_GATE_TIMEOUT_S", 1),
+    ("RB7 proxy: a nan/inf/negative timeout from the environment is taken as is", "sentinel_proxy/config.py",
+     "    if not math.isfinite(v) or (v <= 0 if at_least is None else v < at_least):", "    if False:", 1),
+    ("RB8 proxy startup waits forever for a downstream that never answers initialize", "sentinel_proxy/proxy.py",
+     "with anyio.move_on_after(bound) as scope:", "with anyio.move_on_after(None) as scope:", 1),
+    ("RB9 a channel the notifier refuses fails the identity load again (a webhook typo locks every operator out)", "server/identity.py",
+     '            refused[cname] = tuple(getattr(exc, "messages", None) or [f"{cw}: {exc}"])',
+     '            errs.extend(getattr(exc, "messages", None) or [f"{cw}: {exc}"])', 1),
+    ("RB10 lint reports no error for a refused channel", "server/identity.py",
+     "                for tid, name, why in self.refused_channels()]", "                for tid, name, why in []]", 1),
+    ("RB11 identity_cli lint exits 0 although a channel is refused", "server/identity_cli.py",
+     "    if errors:\n        print(f\"FAILED: {len(errors)} error(s) in {path} (the file loads", "    if False:\n        print(f\"FAILED: {len(errors)} error(s) in {path} (the file loads", 1),
+    ("RB12 the hub never warns about a refused channel at load", "server/inbox_hub.py",
+     "        if store is not prev:                              # a new or changed file", "        if False:                              # a new or changed file", 1),
+    ("RB13 hub: a nan/inf/<=0 gate_timeout passed to InboxHub is taken as is", "server/gate.py",
+     "    if isinstance(value, bool) or not math.isfinite(v) or v <= 0:", "    if False:", 1),
+    ("RB14 hub: hello_ack omits the session's gate timeout (the proxy denies 'timeout' while the operator can still approve)", "server/inbox_hub.py",
+     ', "gate_timeout_s": self._timeout_for(session)}):', "}):", 1),
+    ("RB15 proxy: the safety net ignores the hub's gate timeout for the session", "sentinel_proxy/backend.py",
+     "        self._call_timeout = max(self._base_timeout, float(hub) + self._margin)", "        self._call_timeout = self._base_timeout", 1),
+    ("RB16 proxy: any hub gate timeout is trusted (nan / huge / negative)", "sentinel_proxy/backend.py",
+     "        if isinstance(hub, bool) or not isinstance(hub, (int, float)) or not math.isfinite(hub) or not 0 < hub <= MAX_HUB_GATE_TIMEOUT_S:",
+     "        if not isinstance(hub, (int, float)):", 1),
+    ("RB17 proxy: a gate margin under 1 s is accepted (the proxy's deadline races the hub's)", "sentinel_proxy/config.py",
+     '_env_seconds("SENTINEL_PROXY_GATE_MARGIN_S", 30.0, at_least=1.0)', '_env_seconds("SENTINEL_PROXY_GATE_MARGIN_S", 30.0, at_least=0.0)', 1),
+    ("RB18 proxy startup labels every TimeoutError as 'did not answer'", "sentinel_proxy/proxy.py",
+     "            if scope.cancelled_caught:", "            if True:", 1),
+    # the hub checks the per-call server label; one tenant's admin never writes another tenant's policy (DECISIONS.md hub-scope, review B7/B5)
+    ("SC1 hub: an empty server label is trusted when the hello declared it", "server/inbox_hub.py",
+     '        if not server:\n            return "that is empty"', '        if False:\n            return "that is empty"', 1),
+    ("SC2 hub: a server label the proxy never declared at hello is trusted", "server/inbox_hub.py",
+     '        if server not in session.servers:\n            return "that was not declared at hello"',
+     '        if False:\n            return "that was not declared at hello"', 1),
+    ("SC3 hub: a server label outside the agent's live allowlist is trusted", "server/inbox_hub.py",
+     '            if pr.servers is not None and not any(fnmatch.fnmatchcase(server, g) for g in pr.servers):\n                return "outside',
+     '            if False:\n                return "outside', 1),
+    ("SC4 hub: the label verdict is computed but a refused call still goes on (policy, Inbox)", "server/inbox_hub.py",
+     '        if why is not None:\n            logger.warning("inbox: session %s (agent %s) sent a call with server label',
+     '        if False:\n            logger.warning("inbox: session %s (agent %s) sent a call with server label', 1),
+    ("SC11 hub: a proxy_result for a call denied `invalid` (never run, never shown) is logged and broadcast", "server/inbox_hub.py",
+     '                or call_id in session.no_result or status not in ("ok", "error"):', '                or status not in ("ok", "error"):', 1),
+    ("SC5 hub: a policy file that another tenant also loads is not seen as shared", "server/inbox_hub.py",
+     '            if other and _same_file(other, path):\n                return True', '            if False:\n                return True', 1),
+    ("SC6 hub: policy files are compared as strings (a symlink or `..` spelling of one file is not shared)", "server/inbox_hub.py",
+     '        return os.path.samefile(a, b)\n    except (OSError, ValueError):', '        return False\n    except (OSError, ValueError):', 1),
+    ("SC7 hub: the Inbox is offered standing rules on a policy shared with another tenant", "server/inbox_hub.py",
+     '            if path and not self._policy_shared(principal, path):', '            if path:', 1),
+    ("SC8 hub: a standing rule is written into a policy shared with another tenant", "server/inbox_hub.py",
+     '        if self._policy_shared(principal, path):\n            return "policy_shared"', '        if False:\n            return "policy_shared"', 1),
+    ("SC9 identity lint: tenants falling back to one SENTINEL_POLICY are not reported", "server/identity.py",
+     '        if len(fallback) > 1:', '        if False:', 1),
+    ("SC10 identity lint: tenants naming one policy_file are not reported", "server/identity.py",
+     '            if len(tids) > 1:', '            if False:', 1),
     # /ws (the built-in demo agent) in identity mode: a signed-in approver/admin operator (review B6, DECISIONS.md D36)
     ("W1 /ws skips the operator sign-in in identity mode (any client runs the demo agent)", "server/main.py",
      '    if inbox_hub.identity_mode:\n        if not await _identity_accept(websocket, "/ws"):', '    if False:\n        if not await _identity_accept(websocket, "/ws"):', 1),
@@ -616,6 +811,8 @@ FRONTEND_MUTANTS = [
     ("F3 sanitiser removes nothing", "frontend/src/lib/safeText.ts", '.replace(UNSAFE, "")', '.replace(UNSAFE, "$&")', 1),
     ("F5 the standing-rule frame is built without confirm=true semantics (unknown verdicts are offered)", "frontend/src/lib/inboxView.ts", "confirm: true as const", "confirm: false as unknown as true", 1),
     ("F6 the UI offers standing rules although the hub says it is not writable", "frontend/src/lib/inboxRoute.ts", "policy_writable: isRec(event.capabilities) && event.capabilities.policy_writable === true,", "policy_writable: true,", 1),
+    ("FSC1 the policy_shared rule result is shown as an unknown failure", "frontend/src/lib/inboxRoute.ts",
+     '  "policy_shared",\n]);', ']);', 1),
     ("F4 result panel is raw text again", "frontend/src/components/NodeDetail.tsx", "<AgentText text={data.result} />", "<pre className=\"detail-code\">{String(data.result)}</pre>", 1),
     ("FW4 the Session tab never sends the operator credential (identity mode refuses every run)", "frontend/src/lib/sessionAuth.ts",
      "return [JSON.stringify(authFrame(cred))];", "return [];", 1),
@@ -680,8 +877,11 @@ def fails(rc: int) -> bool:
 
 
 def suite_env(extra: dict | None = None) -> dict:
-    """MUTATION_CHECK_RUN=1: the tests that read the COMMITTED killer map skip (a stale map must not make a surviving mutant read as killed)."""
-    return {**os.environ, "OMP_NUM_THREADS": "1", "MUTATION_CHECK_RUN": "1", **(extra or {})}
+    """MUTATION_CHECK_RUN=1: the tests that read the COMMITTED killer map skip (a stale map must not make a surviving mutant read as killed).
+    No GATE_MUTATION_* variable: the gate's verdict log, jobs, proof and cap are THIS run's, never the suites it starts (a test of this script
+    that saw GATE_MUTATION_LOG appended its fake mutants to the real log)."""
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GATE_MUTATION_")}
+    return {**base, "OMP_NUM_THREADS": "1", "MUTATION_CHECK_RUN": "1", **(extra or {})}
 
 
 def shard_of(name: str, n: int) -> int:
@@ -1253,22 +1453,35 @@ def backend_tree():
         yield tree
 
 
+def _target_text(tree: Path, m: tuple) -> str:
+    """The text of mutant `m`'s target file in `tree`. StaleMutant (reported, RED) when the file is gone or the target text does not occur
+    `count` times: a deleted or renamed target is SELECTED by --changed-since (its file changed) and used to raise FileNotFoundError out of a
+    worker thread instead of being reported with its name."""
+    name, rel, old, _new, count = m
+    try:
+        text = (tree / rel).read_text()
+    except (OSError, UnicodeDecodeError) as e:   # deleted, renamed or undecodable target: STALE, named
+        raise StaleMutant(f"{name}: cannot read its target {rel} ({type(e).__name__}): deleted or renamed? (--check-targets says the same)") from None
+    if text.count(old) != count:
+        raise StaleMutant(f"{name}: expected {count} occurrence(s) of target in {rel}, found {text.count(old)}")
+    return text
+
+
 @contextlib.contextmanager
 def mutated_backend_tree(m: tuple):
-    """A throwaway copy of the repo with mutant `m` applied (StaleMutant if its target text is gone)."""
+    """A throwaway copy of the repo with mutant `m` applied (StaleMutant if its target file or text is gone)."""
     name, rel, old, new, count = m
     with backend_tree() as tree:
         f = tree / rel
-        text = f.read_text()
-        if text.count(old) != count:
-            raise StaleMutant(f"{name}: expected {count} occurrence(s) of target in {rel}, found {text.count(old)}")
+        text = _target_text(tree, m)
         if name.startswith("B15"):
             text = text.replace("except Exception:\n        # Details", "except Exception as exc:\n        # Details")
         f.write_text(text.replace(old, new))
         yield tree
 
 
-_CLEAN: dict = {}
+_CLEAN: dict = {}                     # {"result": (rc, failing tests)} once proved; set only under _CLEAN_LOCK
+_CLEAN_LOCK = threading.Lock()        # --jobs N runs mutants in threads: one clean run, every thread waits for it and reads the same result
 
 
 def run_clean_suite(tree: Path, paths: list[str] | None = None) -> tuple[int, str]:
@@ -1282,31 +1495,67 @@ def run_clean_suite(tree: Path, paths: list[str] | None = None) -> tuple[int, st
 def require_clean_backend_tree() -> None:
     """Refuse (SystemExit) to run any backend mutant unless the UNMUTATED copy passes the suite: with a red clean copy every mutant looks
     KILLED, by a failure that has nothing to do with it. Runs once per process."""
-    if "rc" not in _CLEAN:
-        print("mutation check: running the suite on the UNMUTATED tree first (a red clean tree would make every mutant look killed) ...", flush=True)
-        with backend_tree() as tree:
-            _CLEAN["rc"], out = run_clean_suite(tree)
-        _CLEAN["failed"] = failed_nodes(out)[:10]
-    if _CLEAN["rc"] != 0:
+    with _CLEAN_LOCK:
+        if "result" not in _CLEAN:
+            print("mutation check: running the suite on the UNMUTATED tree first (a red clean tree would make every mutant look killed) ...", flush=True)
+            with backend_tree() as tree:
+                rc, out = run_clean_suite(tree)
+            _CLEAN["result"] = (rc, failed_nodes(out)[:10])
+        rc, failed = _CLEAN["result"]
+    if rc != 0:
         raise SystemExit("mutation check: the UNMUTATED backend tree is RED, so every mutant would read as killed and the check proves nothing. "
-                         f"Fix the copy or the tests first. Failing: {_CLEAN['failed']}")
+                         f"Fix the copy or the tests first. Failing: {failed}")
+
+
+_CLEAN_FRONTEND: dict = {}            # {"result": (rc, failing vitest files, output tail)}; set only under _CLEAN_FRONTEND_LOCK
+_CLEAN_FRONTEND_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
-def mutated_frontend_tree(m: tuple):
-    name, rel, old, new, count = m
+def frontend_tree():
+    """A throwaway, UNMUTATED copy of frontend/ (without node_modules, dist, e2e; node_modules is LINKED to the shared install, never copied)."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "repo"
         shutil.copytree(ROOT / "frontend", tree / "frontend", ignore=shutil.ignore_patterns("node_modules", "dist", "e2e", ".results"))
         (tree / "frontend" / "node_modules").symlink_to(ROOT / "frontend" / "node_modules", target_is_directory=True)
-        f = tree / rel
-        text = f.read_text()
-        if text.count(old) != count:
-            raise StaleMutant(f"{name}: expected {count} occurrence(s) of target in {rel}, found {text.count(old)}")
-        clean = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
-        if clean.returncode != 0:      # a scratch copy that fails BEFORE the mutation would make every mutant look killed
-            raise StaleMutant(f"{name}: the unmutated frontend copy does not pass vitest")
-        f.write_text(text.replace(old, new))
+        yield tree
+
+
+def run_clean_frontend(tree: Path) -> tuple[int, str]:
+    """`vitest run` (the frontend's `npm test`) on the UNMUTATED copy: (exit code, output)."""
+    try:
+        p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env())
+    except FileNotFoundError:
+        raise SystemExit("mutation check: `npx` not found, so the frontend mutants cannot run (install Node.js, or deselect them)") from None
+    out = (p.stdout or "") + (p.stderr or "")
+    return p.returncode, out
+
+
+def require_clean_frontend_tree() -> None:
+    """The twin of require_clean_backend_tree for the vitest mutants: refuse (SystemExit) to report any frontend mutant unless the UNMUTATED
+    copy passes vitest (a red copy makes every frontend mutant look KILLED). Runs once per process, threads included. Fail closed: one flaky
+    vitest run here aborts the whole run (rerun it), it never lets a mutant through."""
+    with _CLEAN_FRONTEND_LOCK:
+        if "result" not in _CLEAN_FRONTEND:
+            print("mutation check: running vitest on the UNMUTATED frontend copy first (a red clean tree would make every mutant look killed) ...", flush=True)
+            with frontend_tree() as tree:
+                rc, out = run_clean_frontend(tree)
+            _CLEAN_FRONTEND["result"] = (rc, failed_vitest_files(out)[:10], "\n".join(out.rstrip().splitlines()[-15:]))
+        rc, failed, tail = _CLEAN_FRONTEND["result"]
+    if rc != 0:
+        why = f"Failing: {failed}" if failed else f"vitest exited {rc} naming no test file; its last lines:\n{tail}"
+        raise SystemExit("mutation check: the UNMUTATED frontend tree is RED (vitest), so every frontend mutant would read as killed and the check "
+                         f"proves nothing. Fix the copy or the tests first. {why}")
+
+
+@contextlib.contextmanager
+def mutated_frontend_tree(m: tuple):
+    """A throwaway frontend copy with mutant `m` applied. The unmutated copy is proved green ONCE per run by require_clean_frontend_tree (the
+    callers run it first), not again here for every mutant."""
+    name, rel, old, new, count = m
+    with frontend_tree() as tree:
+        text = _target_text(tree, m)
+        (tree / rel).write_text(text.replace(old, new))
         yield tree
 
 
@@ -1323,18 +1572,20 @@ def _pytest_tiers() -> "callable":
 def _attribute_one(m: tuple, frontend: bool, tier_of) -> dict | None:
     """Run mutant `m` once; its entry, or None when it SURVIVED or is STALE (the caller reports it)."""
     env = suite_env()
+    if frontend:
+        require_clean_frontend_tree()
     if not frontend:
         require_clean_backend_tree()
     try:
         if frontend:
             with mutated_frontend_tree(m) as tree:
-                p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+                p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env())
                 if p.returncode == 0:
                     return None
                 files = failed_vitest_files(p.stdout + p.stderr)
 
                 def alone(f: str) -> bool:
-                    q = subprocess.run(["npx", "vitest", "run", f[len("frontend/"):]], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+                    q = subprocess.run(["npx", "vitest", "run", f[len("frontend/"):]], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env())
                     return q.returncode != 0
                 return classify_kill(m, files, alone, lambda n: "push", "vitest")
         with mutated_backend_tree(m) as tree:
@@ -1483,10 +1734,14 @@ def _as_completed(ex, mutants):
 
 
 def run_frontend(mutants: list, survivors: list, stale: list) -> None:
+    # as run_backend: no frontend verdict before the UNMUTATED copy is proved green (there is no frontend log; a red copy used to show up as
+    # one STALE line per mutant, after a second vitest run for each)
+    if mutants:
+        require_clean_frontend_tree()
     for m in mutants:
         try:
             with mutated_frontend_tree(m) as tree:
-                rc = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300).returncode
+                rc = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300, env=suite_env()).returncode
         except StaleMutant as e:
             stale.append(str(e))
             continue
@@ -1544,6 +1799,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"{f' (cap {limit})' if limit else ''}: within the cap, nothing was run")
             return 0
     survivors, stale = [], []
+    if frontend:
+        require_clean_frontend_tree()          # fail early: a red vitest copy stops the run BEFORE the backend phase, not hours after it
     run_backend(backend, survivors, stale)
     run_frontend(frontend, survivors, stale)
     for s in stale:

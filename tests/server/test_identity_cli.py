@@ -259,6 +259,18 @@ class TestLint:
         rc, out, _ = cli(capsys, "lint", "--file", idfile)
         assert rc == 1 and out.count("ERROR:") >= 4 and "FAILED:" in out
 
+    def test_a_channel_the_notifier_refuses_is_an_error_but_the_file_still_loads(self, capsys, idfile):
+        # D-NEXT robustness (B16): the hub keeps working (no lock-out), lint says the channel never notifies and why
+        seed(capsys, idfile)
+        data = json.load(open(idfile))
+        data["tenants"]["acme"]["channels"] = {"oncall": {"type": "webhook", "url": "https://10.1.2.3/hook"}}
+        open(idfile, "w").write(json.dumps(data))
+        ID.IdentityStore(data)                                       # loads
+        rc, out, _ = cli(capsys, "lint", "--file", idfile)
+        errs = [l for l in out.splitlines() if l.startswith("ERROR:")]
+        assert rc == 1 and len(errs) == 1 and "FAILED:" in out, out
+        assert "channel oncall: the notifier will not send to it" in errs[0] and "private" in errs[0], errs
+
     def test_unreadable_exit_two(self, capsys, tmp_path):
         assert cli(capsys, "lint", "--file", str(tmp_path / "nope.json"))[0] == 2
         bad = tmp_path / "junk.json"

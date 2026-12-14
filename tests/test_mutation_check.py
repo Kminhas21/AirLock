@@ -179,17 +179,23 @@ import json
 @pytest.fixture(autouse=True)
 def _clean_tree_is_green_unless_a_test_says_otherwise():
     """The real guard runs the whole suite (minutes); tests that exercise run_backend / build pretend the clean tree was already proven."""
-    mc._CLEAN.update(rc=0, failed=[])
+    mc._CLEAN["result"] = (0, [])
+    mc._CLEAN_FRONTEND["result"] = (0, [], "")
     yield
     mc._CLEAN.clear()
+    mc._CLEAN_FRONTEND.clear()
 
 
 @pytest.fixture(autouse=True)
 def _no_ambient_cap_proof(monkeypatch):
     """The PR job exports GATE_MUTATION_PROOF / GATE_HEAD_SHA once a full run of the commit is green; the cap tests must not inherit it (they
     passed locally and went red only in that job: the proof they were not meant to see lifted the cap)."""
-    for k in ("GATE_MUTATION_PROOF", "GATE_HEAD_SHA", "GATE_MUTATION_MAX"):
+    for k in ("GATE_MUTATION_PROOF", "GATE_HEAD_SHA", "GATE_MUTATION_MAX", "GATE_MUTATION_LOG", "GATE_MUTATION_JOBS", "GATE_MUTATION_SHARD",
+              "GATE_MUTATION_FULL"):
         monkeypatch.delenv(k, raising=False)
+    # main() turns GATE_MUTATION_LOG into the module-level _LOG, which outlived the test: the next run_backend test wrote to that log
+    monkeypatch.setattr(mc, "_LOG", None)
+    monkeypatch.setattr(mc, "_JOBS", 1)
 
 
 def _m(name, rel="server/a.py", old="o", new="n", count=1):
@@ -1214,3 +1220,241 @@ def test_a_proof_for_a_sha_that_is_not_this_checkout_is_ignored_in_the_real_stag
     assert mc.main(["--preflight", "--changed-since", "main", "--max-selected", "2"]) == 1
     out = capsys.readouterr().out
     assert "not this checkout" in out and "too many mutants selected" in out and prev
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# The UNMUTATED frontend copy must pass vitest before any frontend mutant is reported (the twin of require_clean_backend_tree). It used to be
+# re-proved inside mutated_frontend_tree for every mutant (one extra vitest run each) and a red copy read as N separate STALE lines; now it is
+# proved once per run, up front, and a red copy REFUSES the run naming the failing vitest files.
+# ---------------------------------------------------------------------------------------------------------------------------------------
+_RED_VITEST = " FAIL  src/lib/drift.test.ts > threshold > uses the event's threshold\n"
+
+
+def _red_frontend(monkeypatch, tmp_path):
+    mc._CLEAN_FRONTEND.clear()
+    monkeypatch.setattr(mc, "run_clean_frontend", lambda tree: (1, _RED_VITEST))
+    monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path))
+    monkeypatch.setattr(mc, "mutated_frontend_tree", lambda m_: pytest.fail("no frontend mutant may be applied on a red clean tree"))
+
+
+def test_a_red_unmutated_frontend_tree_is_refused_before_any_frontend_mutant_runs(monkeypatch, tmp_path):
+    f = _m("F", "frontend/src/a.tsx")
+    _red_frontend(monkeypatch, tmp_path)
+    surv = []
+    with pytest.raises(SystemExit) as e:
+        mc.run_frontend([f], surv, [])
+    assert "UNMUTATED" in str(e.value) and "frontend/src/lib/drift.test.ts" in str(e.value) and surv == []
+
+
+def test_attributing_a_frontend_witness_needs_a_green_unmutated_frontend_tree(monkeypatch, tmp_path):
+    _red_frontend(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as e:
+        mc._attribute_one(_m("F", "frontend/src/a.tsx"), True, lambda n: "push")
+    assert "UNMUTATED" in str(e.value)
+
+
+def test_a_full_run_with_every_backend_verdict_logged_still_refuses_a_red_frontend_tree(monkeypatch, tmp_path):
+    """The backend verdicts may all come from the log; the frontend mutants have no log, and a red vitest copy still stops the run."""
+    log = tmp_path / "v.jsonl"
+    b = _m("B")
+    log.write_text(json.dumps({"name": "B", "hash": mc.mutant_hash(b), "status": "killed", "line": "KILLED  B"}) + "\n")
+    monkeypatch.setattr(mc, "MUTANTS", [b]); monkeypatch.setattr(mc, "FRONTEND_MUTANTS", [_m("F", "frontend/src/a.tsx")])
+    monkeypatch.setattr(mc, "_run_one_backend", lambda m: pytest.fail("logged: not re-run"))
+    _red_frontend(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as e:
+        mc.main(["--log", str(log)])
+    assert "UNMUTATED" in str(e.value) and "frontend" in str(e.value)
+
+
+def test_the_frontend_clean_check_runs_once_per_run_and_not_at_all_without_frontend_mutants(monkeypatch, tmp_path):
+    mc._CLEAN_FRONTEND.clear()
+    monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path))
+    monkeypatch.setattr(mc, "run_clean_frontend", lambda tree: pytest.fail("no frontend mutant: no clean vitest run"))
+    mc.run_frontend([], [], [])
+    calls = []
+    monkeypatch.setattr(mc, "run_clean_frontend", lambda tree: calls.append(1) or (0, ""))
+    mc.require_clean_frontend_tree(); mc.require_clean_frontend_tree()
+    assert calls == [1]
+
+
+def test_a_mutant_runs_vitest_once_on_the_mutated_copy_after_the_single_clean_proof(monkeypatch, tmp_path):
+    """The per-mutant clean re-run is gone (it doubled the frontend stage); the copy a mutant runs in is the mutated one."""
+    (tmp_path / "frontend" / "src").mkdir(parents=True)
+    (tmp_path / "frontend" / "src" / "a.tsx").write_text("keep o here\n")
+    monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path))
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append((tmp_path / "frontend" / "src" / "a.tsx").read_text())
+        return subprocess.CompletedProcess(cmd, 1, stdout=_RED_VITEST, stderr="")
+    monkeypatch.setattr(mc.subprocess, "run", fake_run)
+    surv, stale = [], []
+    mc.run_frontend([_m("F", "frontend/src/a.tsx")], surv, stale)
+    assert seen == ["keep n here\n"] and surv == [] and stale == []
+
+
+def test_run_clean_frontend_returns_vitest_s_real_exit_code_and_output(monkeypatch, tmp_path):
+    monkeypatch.setattr(mc.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout=_RED_VITEST, stderr="x"))
+    rc, out = mc.run_clean_frontend(tmp_path)
+    assert rc == 1 and "drift.test.ts" in out
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# Deleted files in the selection. A deleted killer test still selects the mutants it witnessed (test_a_deleted_or_renamed_killer_selects_the_mutants_it_killed):
+# it kills nothing any more, which is exactly why those mutants must re-run, to show that something else still kills them. What a deletion must NOT do
+# is crash the run: a deleted TARGET is selected (its file changed) and used to raise FileNotFoundError out of a worker thread; it is now STALE (RED)
+# with its name, like --check-targets says it, and a deleted killer is named by --check-killer-map.
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def test_a_deleted_target_is_reported_stale_by_the_backend_run_not_a_traceback(monkeypatch, tmp_path):
+    monkeypatch.setattr(mc, "_JOBS", 1); monkeypatch.setattr(mc, "_LOG", None)
+    monkeypatch.setattr(mc, "backend_tree", lambda: contextlib.nullcontext(tmp_path))
+    surv, stale = [], []
+    mc.run_backend([_m("GONE", "server/deleted_module.py")], surv, stale)
+    assert surv == [] and len(stale) == 1 and "GONE" in stale[0] and "server/deleted_module.py" in stale[0] and "cannot read" in stale[0]
+
+
+def test_a_deleted_target_is_reported_stale_by_the_frontend_run_not_a_traceback(monkeypatch, tmp_path):
+    monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path))
+    surv, stale = [], []
+    mc.run_frontend([_m("FGONE", "frontend/src/gone.tsx")], surv, stale)
+    assert surv == [] and len(stale) == 1 and "FGONE" in stale[0] and "cannot read" in stale[0]
+
+
+def test_check_targets_names_a_deleted_target(monkeypatch, capsys):
+    monkeypatch.setattr(mc, "MUTANTS", [_m("GONE", "server/deleted_module.py")]); monkeypatch.setattr(mc, "FRONTEND_MUTANTS", [])
+    assert mc.check_targets() == 1
+    assert "GONE: cannot read server/deleted_module.py" in capsys.readouterr().out
+
+
+def test_a_deleted_killer_still_selects_its_mutants_and_the_map_check_names_it(repo):
+    """Both halves of how a deleted witness is handled: the PR selection re-runs its mutants, and --check-killer-map (a push-tier stage) is RED
+    naming the file until the map is rebuilt (which re-attributes exactly those mutants)."""
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_w.py").write_text("def test_w(): pass\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "witness")
+    git(repo, "checkout", "-q", "-b", "deleting")
+    git(repo, "rm", "-q", "tests/test_w.py"); git(repo, "commit", "-q", "-m", "delete the witness")
+    ch = mc.changed_files("feature", repo)
+    ms = [_m("A"), _m("B")]
+    km = _map(ms, {"A": ["tests/test_w.py"], "B": ["tests/test_other.py"]})
+    (repo / "tests").mkdir(exist_ok=True)                                   # git rm removed the emptied directory
+    (repo / "tests" / "test_other.py").write_text("")
+    assert _names(mc.select_changed(ms, ch, km)) == ["A"]
+    probs = mc.killer_map_problems(ms, km, repo)
+    assert len(probs) == 1 and "A" in probs[0] and "tests/test_w.py" in probs[0] and "no longer exists" in probs[0]
+
+
+
+# Review follow-ups: the clean-tree guards under --jobs N (threads), the frontend check before the backend phase, a readable red message.
+import threading
+import time
+
+
+@pytest.mark.parametrize("which", ["backend", "frontend"])
+@pytest.mark.parametrize("rc", [0, 1])
+def test_concurrent_callers_run_the_clean_check_once_and_all_see_the_same_answer(monkeypatch, tmp_path, which, rc):
+    """Unlocked check-then-set: with --jobs 4 every thread ran its own clean suite, and a thread that saw `rc` before `failed` was set hit KeyError."""
+    calls = []
+
+    def slow(tree):
+        calls.append(1)
+        time.sleep(0.2)
+        return rc, " FAIL  src/a.test.ts > x\nFAILED tests/a.py::t - boom\n"
+    if which == "backend":
+        mc._CLEAN.clear()
+        monkeypatch.setattr(mc, "backend_tree", lambda: contextlib.nullcontext(tmp_path)); monkeypatch.setattr(mc, "run_clean_suite", slow)
+        guard = mc.require_clean_backend_tree
+    else:
+        mc._CLEAN_FRONTEND.clear()
+        monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path)); monkeypatch.setattr(mc, "run_clean_frontend", slow)
+        guard = mc.require_clean_frontend_tree
+    out = []
+
+    def worker():
+        try:
+            guard()
+            out.append("ok")
+        except SystemExit:
+            out.append("refused")
+        except BaseException as e:                     # noqa: BLE001  KeyError & co: the race this test is about
+            out.append(repr(e))
+    ts = [threading.Thread(target=worker) for _ in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert calls == [1] and out == ["ok" if rc == 0 else "refused"] * 8, out
+
+
+def test_a_red_frontend_tree_stops_the_run_before_the_backend_phase(monkeypatch, tmp_path):
+    """Fail early: a full run with frontend mutants proves the vitest copy green BEFORE the (hours of) backend mutants, not after them."""
+    monkeypatch.setattr(mc, "MUTANTS", [_m("B")]); monkeypatch.setattr(mc, "FRONTEND_MUTANTS", [_m("F", "frontend/src/a.tsx")])
+    monkeypatch.setattr(mc, "run_backend", lambda *a: pytest.fail("the backend phase must not start on a red frontend tree"))
+    _red_frontend(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as e:
+        mc.main([])
+    assert "UNMUTATED frontend" in str(e.value)
+
+
+def test_no_selected_frontend_mutant_costs_no_vitest_run_in_main(monkeypatch):
+    monkeypatch.setattr(mc, "MUTANTS", [_m("B")]); monkeypatch.setattr(mc, "FRONTEND_MUTANTS", [])
+    monkeypatch.setattr(mc, "run_backend", lambda *a: None)
+    monkeypatch.setattr(mc, "require_clean_frontend_tree", lambda: pytest.fail("no frontend mutant: no vitest run"))
+    assert mc.main([]) == 0
+
+
+def test_a_red_frontend_tree_that_names_no_test_file_shows_the_end_of_the_vitest_output(monkeypatch, tmp_path):
+    mc._CLEAN_FRONTEND.clear()
+    out = "\n".join(f"line {i}" for i in range(40)) + "\nError: failed to load config vite.config.ts\n"
+    monkeypatch.setattr(mc, "run_clean_frontend", lambda tree: (1, out))
+    monkeypatch.setattr(mc, "frontend_tree", lambda: contextlib.nullcontext(tmp_path))
+    with pytest.raises(SystemExit) as e:
+        mc.require_clean_frontend_tree()
+    assert "failed to load config vite.config.ts" in str(e.value) and "line 30" in str(e.value) and "line 3\n" not in str(e.value)
+
+
+def test_a_missing_npx_is_a_clean_refusal_not_a_traceback(monkeypatch, tmp_path):
+    def no_npx(cmd, **kw):
+        raise FileNotFoundError(2, "No such file or directory", "npx")
+    monkeypatch.setattr(mc.subprocess, "run", no_npx)
+    with pytest.raises(SystemExit) as e:
+        mc.run_clean_frontend(tmp_path)
+    assert "npx" in str(e.value)
+
+
+def test_an_undecodable_target_is_reported_stale_not_a_traceback(monkeypatch, tmp_path):
+    (tmp_path / "server").mkdir()
+    (tmp_path / "server" / "binary.py").write_bytes(b"\xff\xfe\x00 not utf-8 \x80")
+    monkeypatch.setattr(mc, "_JOBS", 1); monkeypatch.setattr(mc, "_LOG", None)
+    monkeypatch.setattr(mc, "backend_tree", lambda: contextlib.nullcontext(tmp_path))
+    surv, stale = [], []
+    mc.run_backend([_m("BIN", "server/binary.py")], surv, stale)
+    assert surv == [] and len(stale) == 1 and "BIN" in stale[0] and "cannot read" in stale[0]
+
+
+# The gate exports GATE_MUTATION_LOG (and _JOBS, _PROOF ...) for the mutation stage; the backend suite inherited it, main() turned it into the
+# module-level _LOG, and the fake mutants "K"/"S" of the tests below were appended to the REAL verdict log (a later resumed run would then report
+# "SURVIVED  S" from it). Neither these tests nor any suite the mutation check starts may see a GATE_MUTATION_* variable.
+_LOG_TOUCHERS = "run_backend or log or main or changed_since or proof or frontend or deleted"
+
+
+def test_the_tests_never_touch_a_real_gate_log(tmp_path):
+    if os.environ.get("_MC_NESTED") == "1":
+        pytest.skip("nested run of this file")
+    real = tmp_path / "gate-verdicts.jsonl"
+    real.write_text('{"name": "REAL", "hash": "h", "status": "killed", "line": "KILLED  REAL"}\n')
+    before = real.read_text()
+    env = {**os.environ, "GATE_MUTATION_LOG": str(real), "GATE_MUTATION_JOBS": "3", "_MC_NESTED": "1"}
+    p = subprocess.run([os.sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "tests/test_mutation_check.py", "-k", _LOG_TOUCHERS],
+                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=900)
+    assert p.returncode == 0, p.stdout[-3000:]
+    assert real.read_text() == before
+
+
+def test_every_suite_the_mutation_check_starts_has_no_gate_mutation_variable(monkeypatch, tmp_path):
+    monkeypatch.setenv("GATE_MUTATION_LOG", str(tmp_path / "v.jsonl")); monkeypatch.setenv("GATE_MUTATION_PROOF", "1:" + "a" * 40)
+    assert not [k for k in mc.suite_env() if k.startswith("GATE_MUTATION_")]
+    seen = []
+    monkeypatch.setattr(mc.subprocess, "run", lambda cmd, **kw: seen.append(kw.get("env")) or subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""))
+    mc.run_clean_frontend(tmp_path)
+    assert seen and all(e is not None and not [k for k in e if k.startswith("GATE_MUTATION_")] for e in seen)

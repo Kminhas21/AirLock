@@ -616,7 +616,254 @@ counts as a sign-in (it re-opened the socket and swallowed "not accepted"); a cl
 stored (a server 1008 racing a sign-in reconnects with it); a replaced or disposed socket's late events are ignored.
 Mutants W1-W3, FW4-FW8.
 
-## D-NEXT ws-revocation: an OPEN `/ws` demo session follows the identity file like an Inbox socket (extends D34, D36)
+## D37: hub-scope: the per-call server label is checked; a policy shared by two tenants is never written (review findings B7, B5)
+Problem (B7): the `server` a proxy names on each `proxy_call` was never compared with anything: not with the servers its hello declared,
+not with the agent's allowlist; even `""` passed. Policy rules (`when.server`) and operator `servers` scopes trust that label, so an agent
+that declared only `shell` could label a call `docs` and get a `docs`-only allow rule, or have it shown to (and approved by) an operator
+scoped to `docs`. Problem (B5): a tenant without its own `policy_file` uses the global `SENTINEL_POLICY`; with `SENTINEL_POLICY_WRITABLE=1`
+its admin could write "always allow" rules into that file, which every other tenant on it then loads (cross-tenant standing rules).
+Design (B7): `InboxHub._label_problem` runs in `_run_call_inner` right after the frame's shape check, before the monitor, the policy, the
+event log and any UI: the label must be non-empty, an EXACT member of the hello's `servers` (no glob, no case folding) and, in identity
+mode, inside the live principal's allowlist (`fnmatchcase`, as at hello; an identity-mode session without a principal is refused). A
+failure is denied `invalid` (a reason every proxy already knows; no new wire vocabulary) with one WARNING naming session, agent and the
+(truncated, repr'd) label. It is not written to the event log, like the other malformed calls denied `invalid`. An agent without an
+allowlist is still bound to its hello. The allowlist half is defence in depth: no real flow reaches it (a hello outside the allowlist is
+refused with `forbidden_server`; an identity re-read that narrows the allowlist below the hello closes the session (D34), and until that
+re-read the session's principal is the old one as well), so its test (and the killer of mutant SC3) narrows the principal by hand.
+A call denied `invalid` (bad shape, bad label, too many in flight, an unexpected error) has its id reserved first (duplicate check), so
+its id stays used, but it is marked `no_result`: a later `proxy_result` for it is ignored (no `call_result` record, no `inbox_result`
+broadcast for a call no UI saw). Review follow-up; mutant SC11. The legitimate path is unchanged: the shipped proxy labels each call with a key of its own
+`servers` config, which it declares at hello in full.
+Design (B5): standing rules are refused for a tenant whose effective policy file (its `policy_file`, else `SENTINEL_POLICY`) is also the
+effective policy of ANY other tenant in the current identity store, compared as files (`os.path.samefile`, else `realpath`: a symlink,
+`..` or a hard link is the same file). `_writable_policy` returns `"policy_shared"` and the request answers `inbox_rule_result {ok: false,
+reason: "policy_shared"}` BEFORE the write-ahead record (nothing is logged or written); `_capabilities` reports `policy_writable: false`
+so the Inbox does not offer the buttons. `not_writable` (switch off, builtin, no file) still wins. Identity mode without a usable store
+counts as shared (fail closed; unreachable in practice, decisions are refused first). Legacy mode (one implicit tenant) is unchanged.
+The frontend closed set gains `policy_shared` ("this policy file is shared with another tenant, so a rule written here would apply to them
+too (give your tenant its own policy file)"); anything outside the set is still the generic "Rule not added". `identity_cli lint` warns
+when two or more tenants have no `policy_file` (they share `SENTINEL_POLICY`) or name the same `policy_file` (after normpath; lint does
+not resolve symlinks, the hub does).
+Why not "refuse whenever more than one tenant exists and this one has no policy_file": it misses two tenants naming one file, and it
+needlessly refuses the one tenant left on `SENTINEL_POLICY` when every other tenant has its own file (nobody else loads it then). One
+rule, "the file is nobody else's", covers both.
+Limits: (1) the label is only as honest as the proxy: an agent running its own proxy can still name any server it is ALLOWED to use for a
+call that really goes elsewhere (the hub cannot see where a call goes); this fix stops it from borrowing a server outside its hello and
+allowlist. Keep agent allowlists tight. (2) The B5 check runs once per request, under the rule lock and after the identity re-read; an
+identity edit that makes the file shared in the milliseconds before the write is not re-checked. (3) Rules written while a tenant was the
+only one on a file stay there and apply to any tenant that later starts sharing it (docs/identity.md says to review the file). (4) Two
+tenants on one READ-ONLY policy (`SENTINEL_POLICY_WRITABLE` unset) still share its rules; that is configuration, not a write by a tenant.
+Mutants SC1-SC11 (hub label checks, results of refused calls, shared-file detection, capabilities, rule write, lint) and FSC1 (frontend closed set).
+Tests: tests/server/test_server_label_scope.py, tests/server/test_tenant_rule_isolation.py, frontend/src/lib/inboxRoute.test.ts and
+inboxView.test.ts (policy_shared). Existing tests that sent undeclared hostile labels now declare them at hello (they test that names are
+data, not that undeclared names pass); two D34 rule tests now give acme its own `policy_file` (a shared `SENTINEL_POLICY` is refused first).
+
+## D38: path-confinement: every path-valued argument is confined, at any depth; secret names the starter missed; one-path folder allows (review B8, B12, B15)
+Number assigned at merge.
+B8 (medium). Problem: the confinement floor (hub `confinement_floor`) and the proxy's belt and precheck (`confine.has_path_values` / `precheck`) knew only
+six top-level names (PATH_SLOTS). `file_path`, `Path`, `targetDir` or a nested `opts.path` were not paths to them: a `default: allow`, or an allow rule
+with `confine: {}`, auto-allowed such a call, and the proxy ran it UNCONFINED in the session process. Fix: `policy.path_values(args)` walks the
+arguments (iteratively; at most MAX_DEPTH = 12 levels and MAX_PATH_WALK = 10000 nodes) and returns every node whose argument path is path-valued by
+D33's `is_path_valued` (last non-index segment, camelCase split), plus whether the walk was complete. The floor's slots are the TOP-LEVEL names that
+hold such a node (any value type, as before for the six names); an incomplete walk asks (`unconfined`). `sentinel_proxy/confine.py` carries a copy of
+`is_path_valued`/`path_values` (the proxy does not import the hub); tests/proxy/test_confine_path_names.py compares the sets, the regex, the bounds,
+55 names in 5 positions and 12 argument shapes. The belt refuses a policy approval with no or an empty `confine` map when the walk finds a path value or
+is incomplete. The precheck walks every path-valued top-level string and top-level list entry (labels as before: `file_path`, `filePaths.1`); a path
+value anywhere a grant cannot name (nested, an object where a path is expected, a list in a list) or an incomplete walk makes `confinable: false`
+(changed on purpose: `{"path": {"x": 1}}` was confinable, now it is not; `has_path_values({"paths": [1, 2]})` is now true, as the hub always counted
+the key). Grants are unchanged: a `confine` key is granted only as a string or a list of strings, so a nested value under a confined name gets no grant
+(EACCES) and the precheck makes the hub ask first. `lint` says "a call with X is asked" for any path-valued `arg_keys` entry missing from the map; the
+"would run UNCONFINED" warning for `confine: {}` remains only for names that look like paths but are not path-valued (`url`, `uri`, `name`, `outfile`).
+B15 (low-medium). Problem: "Always allow, this tool under the same folder" wrote `under` for the FIRST path argument (PATH_KEYS order) and `read` for
+every path argument, so `{path: /project/a/x, target: /etc/shadow}` was later auto-allowed. Chosen fix, the simplest safe one: an allow is built only
+when every path-valued node of the call is a top-level string its `confine` map names, and a FOLDER allow only when there is exactly one such value;
+otherwise `cannot_build` (approve once, or make an exact rule, which pins every argument). Rejected: one `under` per path argument (each with its own
+parent folder) widens what "the same folder" means on the confirm screen. Deny and ask folder rules are unchanged (first path argument; a narrower deny
+is less coverage, not an allow). Rules already written by the old writer are not rewritten: an operator should review `ui-allow-*` rules whose
+`arg_keys` hold two path names.
+B12 (medium). Problem: the starter's read allows match any path; its ask needles were anchored (`/etc/passwd`, `/etc/shadow`, `/proc/`), and D33's
+normal form leaves a relative value relative, so `etc/passwd` and `proc/1/environ` (the real files for a server whose base is `/`) were auto-allowed;
+`.pypirc`, `gh/hosts.yml`, `.vault-token`, the hub's own `identity.json` and other credential files had no needle. Fix (all six `ask-sensitive-*`
+rules): `etc/shadow`, `etc/passwd`, `proc/` unanchored; `_history` replaces `.bash_history`; added `etc/gshadow .pypirc gh/hosts.yml .vault-token
+identity.json initial-tokens .s3cfg .boto gcloud .azure kubeconfig .yarnrc auth.json .terraformrc .tfstate .my.cnf .mylogin.cnf .htpasswd
+service-account .key .jks .keystore keyring` (inserted before `.git-credentials`, `://`, so mutant H22 keeps its anchor). Size cap of the starter
+test raised from 9 KiB to 10 KiB (9.2 KiB then; see the review round). v3 replay unchanged: 115 of 376 benign allowed, 0 of 127 violating.
+Limits (not fixed): needles are names, not locations: a relative name read against a base the hub cannot see (`passwd` with cwd `/etc`), an
+operator-chosen identity file name, a custom key file name, hard links and bind mounts (D31) still pass; more ordinary files now get a card (`*.key`
+fixtures, `docs/gcloud.md`, a project directory ending in `proc`). Path-valued names are a heuristic: a tool that takes a path under a name like
+`location` or `spec` is not seen by the floor (an operator `confine` entry still confines it; `confine: {}` asserts it is no path). A non-string value
+under a path-valued name (`{"path": 5}`) makes a call with `confine: {}` ask. Rungs run: unit (hub floor, writer, starter table) and in-process proxy
+(real Proxy, real downstream process, `slow`).
+Tests: tests/server/test_policy_path_confinement.py, tests/server/test_policy_writer_paths.py, tests/server/test_policy_starter_secrets.py (table of
+secret paths x spellings x read/list tools, plus ordinary paths that stay allowed), tests/proxy/test_confine_path_names.py; adjusted:
+test_policy_confine.py (lint wording for path-valued names), test_confine_precheck.py, test_confine_precheck_names.py (the two rows above),
+test_policy_starter.py (size cap). Mutants PC1-PC15.
+Review round (no blockers; fixed test-first): (1) needles for standard secrets that were still auto-allowed: `ssh_host_ ssl/private _netrc master.passwd
+opasswd rclone.conf private_key privkey api_key token.json .bundle/config wp-config logins.json wallet.dat`, and `secrets` became `secret` (client_secret.json,
+secret.yaml, .secret, secret_key); starter now 10.3 KiB, test cap 11 KiB; v3 replay unchanged (115 / 0). More cards for ordinary names such as
+`docs/secret-santa.md` or `src/api_key_parser.py`. (2) `is_path_valued` (both copies) also counts `dst`, `folders`, `dirname(s)` and drops a trailing
+number (`_NUM_SUFFIX`, only after a letter: `path1`, `src_1`, `sourcePath2` count; `md5` becomes `md`, still no path name). (3) A folder allow from
+`{"paths": ["/p/a/x"]}` (exactly one path argument, a one-entry list of strings) is built: `paths.0 under /p/a` + `paths max_len 1`; two entries,
+an empty list or a non-string entry stay `cannot_build`. (This call was refused before the B15 change too: the old writer took only PATH_KEYS strings.)
+(4) The floor itself asks when a path value sits beneath a confined name where no grant can name it (`policy.grantable`, = the proxy's
+`_precheck_values`), not only through the proxy's precheck. Mutants PC10-PC12 re-anchored, PC16-PC21 added.
+
+## D39: robustness: five small fail-loud / fail-closed fixes (review findings B11, B16, B17, B18, B19)
+Number assigned at merge. Each fix was written test-first and has mutants (RB1 to RB18, scripts/mutant_killers.json).
+* **B11, empty registry.** `SENTINEL_MONITOR=registry` / `registry_learned` ran their D8/D9 detectors with a valid registry that has no
+  entries; only the v3 modes fell back. Now EVERY registry mode treats "no entries" as "no registry": the same loud fallback to
+  `action_sim` (reason "has no entries", `/health` shows `monitor != requested_monitor`), never a registry-trained detector without a
+  registry (D9 was 16.7% on time without one). `server/proposal_monitor.py`; tests/server/test_proposal_monitor_registry.py `no_entries`; RB1.
+  The research parity test (tests/e2e/test_registry_parity.py, weekly tier) ran its 16 default-registry traces through D8/D9 live;
+  they now assert the loud fallback instead (mode `action_sim`, reason "has no entries", no registry alert), and "the registry makes the
+  difference" compares against that fallback. The live-vs-offline parity cases are the 44 traces with registry entries, unchanged.
+* **B16, channel validation.** The identity file had its own webhook checks, looser than the notifier's (private / loopback IP literals,
+  fragments, URLs of 2000-2048 characters, channel names with `@` or over 40 characters loaded and linted clean, then the hub refused the
+  channel at escalation time), and lint said a channel whose `secret_env` is unset sends "unsigned" while the notifier sends nothing
+  (`secret_unavailable`). Now `identity._check_tenant` calls `notify.validate_channel` (the ONE validator; a `where=` prefix keeps the
+  `tenants.<t>.channels.<c>` paths). A channel it refuses does NOT fail the load (an upgrade or a webhook typo must not lock every operator
+  out): it is kept in `TenantConfig.refused_channels` with the notifier's reasons and never used; `identity_cli lint` prints one `ERROR:`
+  per refused channel ("the notifier will not send to it: <why>") and exits 1 although the file loads (`IdentityStore.lint_errors`); the
+  hub logs a WARNING for each refused channel every time it loads a new or changed identity file (each identity change repeats them;
+  an unchanged re-read does not), and escalation skips it
+  without an "unknown channel" error. This applies to every per-channel refusal, so the structural ones that used to be load errors
+  (http to a non-loopback host, unknown format or key, a non-object channel) are now refused channels too; tenant-level problems
+  (`channels` not an object, more than 20 channels, an escalation naming a channel that does not exist) still fail the load. The
+  unset-secret lint now says "nothing is sent on this channel until it is". tests/server/test_identity.py, test_identity_cli.py,
+  test_inbox_identity.py; RB2, RB3, RB9 to RB12.
+* **B17, malformed approve.** `sentinel_proxy/backend.py` approved `{"decision": "approve"}` with ANY reason (an unknown one was rewritten to
+  `invalid` but still approved), and a non-string reason (a list) raised in the frame handler so the call waited for the 330 s safety
+  net. Now only `human` / `auto` / `policy` (the reasons the hub approves with) approve; any other reason, a deny reason included, is
+  malformed and denied `invalid` (PROPOSAL-1: malformed = deny). tests/proxy/test_backend_decision_frame.py (in-process); RB4, RB5.
+* **B18, gate timeout.** `SENTINEL_GATE_TIMEOUT_S=nan` or `inf` held every call forever (and the proxy safety net, timeout + margin, too);
+  `0` or negative denied every call at once; a typo crashed the hub at import. `gate.gate_timeout_from_env` now accepts only a finite number
+  > 0 and otherwise falls back to 300 with a WARNING, the same rule as `SENTINEL_IDENTITY_RELOAD_S` (fall back loudly, never refuse to start:
+  the fallback is the safe default); a `gate_timeout` passed to `InboxHub` in code follows the same rule (`gate.checked_gate_timeout`). The
+  proxy validates `SENTINEL_GATE_TIMEOUT_S`, `SENTINEL_PROXY_CONNECT_WAIT_S` and `SENTINEL_SEND_TIMEOUT_S` (> 0) and
+  `SENTINEL_PROXY_GATE_MARGIN_S` (>= 1 s, so the hub always decides "timeout" first) the same way (`config._env_seconds`; the proxy
+  cannot import `server/`). Review follow-up: a tenant `gate_timeout_s` above the proxy's own `SENTINEL_GATE_TIMEOUT_S` made the proxy
+  deny "timeout" at 330 s while the operator could still approve. The hub now sends the session's effective timeout in `hello_ack`
+  (`gate_timeout_s`: the tenant's, else the hub's); the proxy's safety net is max(own, hub) + margin for that connection. A hub value that is
+  not a finite number in (0, 86400] (the tenant maximum) is ignored with a log line, and an old hub that sends nothing keeps today's
+  behaviour. tests/server/test_gate.py, test_inbox_hub.py, test_inbox_identity.py, tests/proxy/test_backend_decision_frame.py (unit + over
+  a real websocket); RB6, RB7, RB13 to RB17.
+* **B19, silent downstream.** A downstream server that never answered `initialize` (or `tools/list`) hung proxy startup forever. Each step
+  is now bounded by `SENTINEL_PROXY_INIT_TIMEOUT_S` (default 30 s, validated like the others) and fails with `DownstreamStartError`
+  ("downstream server 'x' did not answer initialize within 30 s (raise SENTINEL_PROXY_INIT_TIMEOUT_S ...)", exit code 1, the child is
+  killed). The bound covers `initialize` and `tools/list` only (not later calls: those have `call_timeout_s`), and only the bound itself
+  expiring is reported as "did not answer" (`move_on_after` + `cancelled_caught`); a TimeoutError the session raises on its own is an
+  ordinary startup failure. tests/proxy/test_downstream_startup_timeout.py (in-process: a child that never writes, one that never lists,
+  fake sessions); RB8, RB18.
+
+## D40: eventlog-keyed: a keyed event log authenticates every record (review finding B9)
+Finding (adversarial review, Medium): in a keyed log only checkpoints carried an HMAC. An attacker who could write the files but did NOT hold the key could flip
+denials to approvals, delete every checkpoint and the anchor file, recompute the public SHA-256 chain, and keyed `verify` said OK and the hub reopened the log; the
+docs (D19, docs/eventlog.md) claimed a rebuilt chain was detected when keyed. Same root: records after the last checkpoint (a crash tail) were authenticated by
+nothing, and a forged record appended at the end verified (`test_forged_valid_event_at_the_tail_is_not_detectable` pinned that, keyed included).
+Reproduced first (tests/server/test_eventlog_keyed.py, raw sqlite3 + an independent hash rule: verify was OK on the rebuilt log).
+Decision: schema v2 adds `events.mac = HMAC(key, "sentinel-event-v2\n<seq>\n<hash>")` (domain-separated from the checkpoint/anchor MAC), written in the same
+transaction as the record. The hash chains the prefix, so a valid MAC on a record vouches for everything before it. Keyed verification (and so `open()`, i.e. the
+hub's start-up) requires a valid MAC on EVERY record; missing / invalid MACs are reported in runs (`seq a..b: record MAC is missing (unkeyed segment ...)`) with the
+first bad seq. A store opened WITHOUT a key on a log whose records carry MACs refuses (it would append an unkeyed segment). Checkpoints and anchor lines are kept:
+they are what detects truncation back past an anchored checkpoint. Considered: one MAC on the head record (smaller, but no first bad seq and no per-record proof),
+a keyed chain hash (unkeyed verify of a keyed log could then check nothing): rejected.
+Migration (explicit, not silent): v1 logs are refused by `open()` with an error naming `eventlog_cli migrate` (the hub reports it like any unusable log: every proxy
+session gets `log_unavailable`), fail keyed `verify`, and stay readable unkeyed (verify notes it; show/export/policy-test/replay work). `eventlog_cli migrate`
+(`eventlog.migrate_file`, hub stopped, exclusive lock) verifies under the v1 rules and, keyed, adopts the log only if its LAST record is a checkpoint with a valid
+MAC (the one thing in a v1 log the attacker cannot forge; a clean shutdown leaves it), then adds the column, stamps every record and sets user_version 2 in one
+transaction, re-verifying before commit. Hashes and head are unchanged, so rotated archives (migrated the same way) still match `log_continues`. A keyed v1 log
+with records after the last checkpoint is refused unless `--accept-unsealed-tail` (the count is printed and logged: taken on the operator's word). Unkeyed v1
+logs migrate without MACs. Refused: a v1 log that does not verify, a keyed one without / with the wrong key, a key on an unkeyed one.
+Follow-up (coordinator: an upgrade must not take a running deployment down when nothing is wrong): `open()` now migrates a v1 log AUTOMATICALLY when `migrate_file`'s own
+rules say it is safe (verifies under v1; keyed with the matching key and the last record a checkpoint with a valid MAC, i.e. a clean shutdown; or unkeyed), with one WARNING
+line; every unsafe case is still refused, unchanged on disk, with the `eventlog_cli migrate` / `--accept-unsealed-tail` hint. The hub already sealed the log at clean
+shutdown (`lifespan` -> `close_log` -> final checkpoint); now pinned by a unit test and the end-to-end graceful-stop test. The writer's v1 schema refusal stays as defence in
+depth behind it (EK7 re-described, pinned by a direct test). Mutants EK12 (auto-migrate accepts an unsealed tail), EK13 (auto-migrate never runs).
+Review follow-up (no blockers): a non-ASCII (or non-str) `mac`, checkpoint `mac` or `hash` in the file made `hmac.compare_digest` raise TypeError, crashing
+verify / open() / the CLI; every digest comparison now goes through `_mac_equal` (ASCII bytes, False for anything else), so the CLI exits 1 naming the first bad
+seq. Docs now name the undetected substitution of a whole other valid log made with the same key (another hub or tenant: use one key per hub), and warn that
+`migrate` needs EVERY hub using the file stopped (an old hub would keep adding records without MACs).
+Limits (stated in docs/eventlog.md): truncation of whole records from the end (head fixed) or a rollback of both files to an older copy still verifies, since every
+remaining record has a valid MAC; the anchor file catches a cut past an anchored checkpoint only while its own lines are intact. Detecting that needs an anchor
+copy off this host: not built. Unkeyed logs prove internal consistency only (a forged tail record, a rebuilt chain + anchor are undetectable). Key + disk = full control.
+Tests: tests/server/test_eventlog_keyed.py (the attack and variants: old MACs kept, an edited crash tail, a forged appended record, a wrong MAC at one seq, wrong key,
+an unkeyed segment, the hub refusing; v1 refusal, migrate accept / refuse / idempotent / unsealed tail / key mismatches / CLI / archive link). Existing tests updated:
+inserts name their columns, the forged-tail test now expects keyed detection. Mutants (all killed by test_eventlog_keyed.py alone): EK1 record MACs never checked,
+EK2 missing MAC accepted, EK3 wrong MAC accepted, EK4 a bad-MAC run at the end never reported, EK5 records written without a MAC, EK6 keyed verify passes a v1
+log, EK7 the writer's schema check accepts v1 (defence in depth behind the automatic migration), EK8 an unkeyed hub appends to a keyed log, EK9 migrate adopts an
+unsealed tail, EK10 migrate adopts a v1 log that does not verify, EK11 migrate adopts a keyed log without the key, EK12 open() auto-migrates an unsealed tail,
+EK13 open() never auto-migrates, EK14 a non-ASCII MAC crashes verify.
+
+## D41: history-throttle: restart denials reach their tenant's history; per-kind, per-/64 sign-in throttle (review findings B21, B22)
+B21 problem: when the event log is reopened, every `call_proposed` without a decision is denied (reason `restart`, actor `system`) by
+`EventStore.open`, which knows nothing about tenants; that record had no `tenant`, and identity-mode history (`recent_resolved(n, tenant)`,
+filtered on the decision's `tenant`) dropped it, so a tenant never saw its calls denied by a restart.
+Design: in identity mode the hub writes the session's `tenant` into `call_proposed`; the restart denial copies it (a non-empty string only)
+with `operator: null`, the same shape as a hub-written decision. The tenant filter now also requires the session id to be `<tenant>/...` (the
+hub's `log_sid`), so a record whose tenant and session disagree is shown to nobody. Records without a tenant (legacy mode, and restart
+denials written before this fix, whose proposals carry no tenant either) are shown to NO tenant: they cannot be attributed safely (a legacy
+session id may itself contain `/`), so they stay visible only to a legacy hub and to `eventlog_cli`, never across tenants. Not back-filled.
+B22 problem: the sign-in throttle used one bucket per remote address string, shared by operators and agents (5 bad agent tokens behind one
+NAT locked the operators out, and the reverse), and an IPv6 client that rotates addresses inside its /64 got a fresh bucket per address.
+Design: the throttle key is `identity.throttle_key(kind, remote)` = `<kind>|<bucket>`; `identity.remote_bucket` is the IPv4 address, the
+IPv6 /64 (zone id and brackets ignored), an IPv4-mapped IPv6 address as its IPv4 address (as a /64 it would be ONE bucket for all of IPv4),
+anything else its text (100 chars). Same LRU (10k keys in total, both kinds), so memory stays bounded. The failed-sign-in audit
+(`auth_failed`) is rate-limited per the same key and its `remote_hash` hashes the bucket. The legacy single-token mode gets the same split.
+Limits: an attacker holding many /64s (a /48 = 65,536) or many IPv4 addresses still gets 5 guesses per minute per bucket, and can flush
+older buckets from the 10k LRU; tokens are long random secrets, so the throttle limits noise and slows guessing, it is not the barrier.
+Tests: tests/server/test_eventlog.py `TestRecovery::test_restart_decision_carries_the_proposals_tenant`, `..._without_a_tenant_is_hidden_from_every_tenant`,
+`test_tenant_history_requires_the_tenants_session_prefix`; tests/server/test_inbox_identity.py
+`test_calls_denied_at_restart_reach_their_own_tenants_history_only` (real store, close and reopen), `test_auth_failure_audit_is_rate_limited_per_kind_and_ipv6_64`;
+tests/server/test_identity.py `TestThrottle` (separate kinds, /64, zone and brackets, IPv4 and mapped IPv4, `remote_bucket`, bounded memory).
+Review follow-up: NAT64 (`64:ff9b::/96`) and IPv4-compatible (`::a.b.c.d`, not `::` / `::1`) addresses are bucketed as their IPv4
+address, like the mapped form; the `auth_failed` rate-limit key also includes the reason, so an early typo no longer hides the burst's
+`throttled` record for the rest of the window. A shared /64 or IPv4 address (an office, an ISP customer) shares a bucket: one user's
+failures lock out neighbours of the same kind for 60 s (accepted; documented in docs/identity.md).
+Mutants HT1 to HT12.
+
+## D42: tooling: the frontend clean-tree guard, deleted files in the mutant selection, hub shutdown vs. a proxy close in flight
+(Number assigned at merge.) Three findings, each fixed test-first with a mutant.
+(1) **Frontend mutants now have the backend's clean-tree guard.** They were not unguarded: `mutated_frontend_tree` re-ran `vitest run` on the
+unmutated copy for EVERY mutant and turned a red copy into one STALE line per mutant (RED, so never a false green), but that cost one extra vitest run
+per mutant, it was untested and no mutant protected it. Now `require_clean_frontend_tree()` (twin of `require_clean_backend_tree`) runs vitest once per
+process on an unmutated `frontend_tree()` copy and REFUSES the run naming the failing vitest files, before any frontend verdict: in `run_frontend`
+(whenever a frontend mutant is selected, also when every backend verdict came from `--log`; there is no frontend log) and in attribution
+(`_attribute_one`, `--build-killer-map`). The per-mutant re-run is gone. Mutants T55 (guard removed from `run_frontend`), T56 (from attribution).
+(2) **Deleted files in `--changed-since`: the reported problem is not one, a neighbouring one was.** A deleted killer test still selects the mutants
+it witnessed, ON PURPOSE (`test_a_deleted_or_renamed_killer_selects_the_mutants_it_killed`, `select_changed`'s docstring): "it can't kill anything"
+is exactly why: the evidence that those mutants are killed is gone, so they must re-run to show something else still kills them. Not counting it would
+skip them; the same holds for a deleted file in a `*` (combination) kill, and for a deleted support file (a deleted conftest changes every run). The
+map check already names a deleted killer (`killer file ... no longer exists`) and `--check-targets` a deleted target (`cannot read`); both run first at
+every tier (verify.sh). The real gap: a deleted TARGET is selected (its file changed) and `mutated_backend_tree` / `mutated_frontend_tree` raised
+FileNotFoundError out of a worker thread (a traceback, not a report) when the mutant ran outside the gate's order (`--changed-since` or `--shard`
+alone). `_target_text` now reports it STALE by name ("cannot read its target ...: deleted or renamed?"). Mutant T57.
+(3) **Hub shutdown raced the proxy close in flight.** On shutdown a proxy handler is cancelled and its cleanup (`proxy_closed`: deny/disconnected
+for every pending call, then `proxy_close`) continues in the background, while the lifespan went straight on to `close_log()`: those records were
+dropped (the hub's store was already None, so `_append` was a silent no-op) or hit "event log is closed". `test_real_store_chain_is_valid_after_shutdown`
+had only worked around it by waiting by hand. A second `proxy_closed` call (shutdown, a revocation cut-off) also returned AT ONCE for a session already
+marked closed, while the first was still writing. Fix: one close TASK per session (`ProxySession.close_task`, `_start_close`): `closed` is still set
+synchronously, every caller awaits the same shielded task; `InboxHub.shutdown_sessions()` (lifespan, after `stop_identity_watch`, before `close_log`)
+closes every session still open and waits, bounded at 5 s like the cut-offs, for every close in flight. Reproduced deterministically: the fake store
+holds the cleanup inside its decision append (a threading.Event) while the lifespan shuts down. Mutants Q1 (lifespan skips `shutdown_sessions`) and
+Q2 (a second `proxy_closed` returns at once). Limit: a close that takes longer than 5 s (a hung disk) is still cut off by the log closing.
+Review follow-ups (test-first): both clean-tree guards hold a lock and store one result tuple (with `--jobs N` every thread ran its own clean
+suite, and a thread could read `rc` before `failed` was set: KeyError); `main()` proves the vitest copy green BEFORE the backend phase, not hours
+after it; a red vitest copy that names no test file shows the last 15 lines of its output; a missing `npx` is a clean refusal; an undecodable
+target is STALE like a deleted one. Deliberate fail-closed: one flaky vitest run on the clean copy now aborts the whole run (rerun it), where it
+used to show up as STALE for the mutants it hit. Hub: `shutdown_sessions` logs an ERROR with the number of closes still pending after its bounded
+wait (their records are dropped); a close task that raises is logged (its exception retrieved); after `close_log` an append returns `fail`, not the
+legacy no-op `ok`, so every write-ahead caller fails closed (call_proposed / decision: deny `log_unavailable`; hello and standing rule: refused);
+legacy mode (no log ever configured) is unchanged. A hello whose session shutdown closed during its awaits is rejected and never logged; one closed
+while its hello record was being written gets exactly one `proxy_close` (`close_logged`, set with no await before the append). Mutants T57
+(re-anchored), T58-T60, Q3, Q4.
+Gate-log leak: with `GATE_MUTATION_LOG` exported (the gate's mutation stage), the backend suite inherited it, `main()` turned it into the
+module-level `_LOG`, which outlived the test, and the fake mutants of tests/test_mutation_check.py ("K" killed, "S" survived) were appended to the
+REAL verdict log, where a resumed run would read them back. Now the file's autouse fixture removes every `GATE_MUTATION_*` variable and resets
+`_LOG` / `_JOBS`, and every suite the mutation check starts (pytest and vitest, `suite_env`) gets no `GATE_MUTATION_*` variable. Test: a nested
+run of the log-touching tests with `GATE_MUTATION_LOG` pointing at a file leaves it byte-identical. Mutant T61.
+Tests: tests/test_mutation_check.py (frontend clean tree, deleted target/killer), tests/server/test_inbox_eventlog.py (shutdown).
+
+## D43: ws-revocation: an OPEN `/ws` demo session follows the identity file like an Inbox socket (extends D34, D36)
 Problem: D36 made `/ws` (the built-in demo agent, Session tab) require a signed-in approver/admin in identity mode, and D34 re-checks every
 open Inbox and proxy socket on every identity reload. But an already-open `/ws` session was not tracked by the hub: revoking its operator,
 downgrading them to viewer, or an identity file that stayed unusable past the outage confirmation left the demo agent running (live

@@ -124,6 +124,15 @@ def joined(data):
     return "\n".join(errors_of(data))
 
 
+def refused(data, name="c", tenant="acme"):
+    """D-NEXT robustness (B16): a channel the notifier refuses never fails the load (a webhook typo must not lock every operator out);
+    the store loads, the channel is NOT usable, and the notifier's reasons are recorded (lint reports them as errors)."""
+    store = IdentityStore(data)
+    t = store.tenant(tenant)
+    assert name not in t.channels and name in t.refused_channels, (t.channels, t.refused_channels)
+    return "\n".join(t.refused_channels[name])
+
+
 # ---------------------------------------------------------------------------
 # schema
 # ---------------------------------------------------------------------------
@@ -165,10 +174,12 @@ class TestSchema:
         d["agents"][0]["jwt_sub"] = "x"                       # agents authenticate with static tokens only
         d["jwt"]["hmac_secret"] = "x"
         d["tenants"]["acme"]["escalation"] = {"levels": [], "x": 1}
-        d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "https://h.example/x", "oops": 1}}
         msg = joined(d)
-        for k in ("'extra'", "'zzz'", "'bogus'", "'role'", "'jwt_sub'", "'hmac_secret'", "'x'", "'oops'"):
+        for k in ("'extra'", "'zzz'", "'bogus'", "'role'", "'jwt_sub'", "'hmac_secret'", "'x'"):
             assert k in msg, k
+        d = base_data()                     # an unknown CHANNEL key: the notifier refuses the channel, the file still loads (B16)
+        d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "https://h.example/x", "oops": 1}}
+        assert "'oops'" in refused(d)
 
     def test_all_errors_reported_at_once(self):
         d = {"version": 3, "tenants": {}, "operators": [{"id": "a b"}, {"id": "x", "tenant": "nope", "role": "king"}], "agents": [{"id": "x"}]}
@@ -213,7 +224,7 @@ class TestSchema:
     def test_bad_channels(self, ch):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": ch}
-        assert "channels.c" in joined(d)
+        assert "channels.c" in refused(d)
 
     def test_good_https_url(self):
         d = base_data()
@@ -224,19 +235,19 @@ class TestSchema:
     def test_plain_http_loopback_needs_the_explicit_flag(self, url):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": url}}
-        assert "allow_http_loopback" in joined(d)                                   # not accepted by default: the notifier would refuse it anyway
+        assert "allow_http_loopback" in refused(d)                                   # not accepted by default: the notifier would refuse it anyway
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": url, "allow_http_loopback": True}}
         IdentityStore(d)
 
     def test_the_loopback_flag_never_makes_a_non_loopback_http_url_valid(self):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "http://hooks.example.com/x", "allow_http_loopback": True}}
-        assert "must be https" in joined(d)
+        assert "use https" in refused(d)
 
     def test_the_loopback_flag_must_be_a_boolean(self):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "http://127.0.0.1/x", "allow_http_loopback": "yes"}}
-        assert "allow_http_loopback" in joined(d)
+        assert "allow_http_loopback" in refused(d)
 
     def test_an_escalation_level_may_only_mark_the_call_and_notify_nobody(self):
         d = base_data()
@@ -244,10 +255,60 @@ class TestSchema:
         t = IdentityStore(d).tenant("acme")
         assert [(l.after_s, l.notify) for l in t.levels] == [(30.0, ())]
 
+    # D-NEXT robustness (B16): the identity file accepts a channel exactly when the notifier would send on it (one validator,
+    # notify.validate_channel). Each of these used to load (and lint clean) while the notifier refused it at escalation time.
+    NOTIFIER_REFUSES = [
+        ("c", {"type": "webhook", "url": "https://10.0.0.5/hook"}, "private"),
+        ("c", {"type": "webhook", "url": "https://127.0.0.1/hook"}, "private"),
+        ("c", {"type": "webhook", "url": "https://[fe80::1]/hook"}, "private"),
+        ("c", {"type": "webhook", "url": "https://h.example/x#frag"}, "fragment"),
+        ("c", {"type": "webhook", "url": "https://h.example/" + "a" * 2010}, "longer than"),
+        ("on@call", {"type": "webhook", "url": "https://h.example/x"}, "channel name"),
+        ("c" * 41, {"type": "webhook", "url": "https://h.example/x"}, "channel name"),
+        ("c", {"type": "webhook", "url": "https://h.example/x", "secret_env": "S" * 65}, "secret_env"),
+    ]
+
+    @pytest.mark.parametrize("name,ch,needle", NOTIFIER_REFUSES)
+    def test_a_channel_the_notifier_refuses_loads_as_refused_and_lint_reports_it_as_an_error(self, name, ch, needle):
+        import notify
+        with pytest.raises(ValueError):
+            notify.validate_channel(name, dict(ch, format="json"))      # the notifier refuses it ...
+        d = base_data()
+        d["tenants"]["acme"]["channels"] = {name: ch}
+        d["tenants"]["acme"]["escalation"] = {"levels": [{"after_s": 30, "notify": [name]}]}   # naming it is not an unknown channel
+        why = refused(d, name)                                              # ... the file still loads, the channel is refused
+        assert f"tenants.acme.channels.{name}" in why and needle in why, why
+        store = IdentityStore(d)
+        errs = store.lint_errors()
+        assert len(errs) == 1 and f"tenant acme: channel {name}: the notifier will not send to it" in errs[0] and needle in errs[0], errs
+        assert not any(name in w and "will not send" in w for w in store.lint())     # error-level, not a warning
+
+    def test_allow_private_is_honoured_the_same_way_by_both(self):
+        import notify
+        ch = {"type": "webhook", "url": "https://10.0.0.5/hook", "allow_private": True}
+        notify.validate_channel("c", dict(ch, format="json"))
+        d = base_data()
+        d["tenants"]["acme"]["channels"] = {"c": ch}
+        assert IdentityStore(d).tenant("acme").channels["c"].allow_private is True
+
+    def test_identity_channel_validation_is_the_notifier_one(self, monkeypatch):
+        import notify
+        seen = []
+
+        def spy(name, obj, where=None):
+            seen.append(name)
+            return real(name, obj, where=where)
+        real = notify.validate_channel
+        monkeypatch.setattr(notify, "validate_channel", spy)
+        d = base_data()
+        d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "https://h.example/x"}}
+        IdentityStore(d)
+        assert seen == ["c"]
+
     def test_channel_name_and_count(self):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"bad name": {"type": "webhook", "url": "https://h.example/x"}}
-        assert "channel names" in joined(d)
+        assert "channel name must match" in refused(d, "bad name")
         ch = {"type": "webhook", "url": "https://h.example/x"}
         d["tenants"]["acme"]["channels"] = {f"c{i}": ch for i in range(21)}
         assert "channels" in joined(d)
@@ -904,7 +965,6 @@ class TestThrottle:
         for i in range(5):
             assert s.authenticate_ex("operator", "bad", remote="1.1.1.1")[1] == "unauthorized", i
         assert s.authenticate_ex("operator", ALICE, remote="1.1.1.1") == (None, "throttled")
-        assert s.authenticate_ex("agent", BOT, remote="1.1.1.1") == (None, "throttled")
         assert s.authenticate("operator", ALICE, remote="2.2.2.2") is not None                 # other remotes are unaffected
 
     def test_four_failures_do_not_block(self):
@@ -957,6 +1017,69 @@ class TestThrottle:
             s.authenticate("operator", ALICE, remote="r")                      # successes in between
         s.authenticate("operator", "bad", remote="r")
         assert s.authenticate_ex("operator", ALICE, remote="r")[1] == "throttled"
+
+    # B22: operators and agents have separate buckets; IPv6 is bucketed by /64, IPv4 by full address (IPv4-mapped IPv6 = IPv4)
+    def test_operator_and_agent_sign_ins_have_separate_buckets(self):
+        s, _ = self.make()
+        for _ in range(5):
+            s.authenticate("operator", "bad", remote="1.1.1.1")
+        assert s.authenticate_ex("operator", ALICE, remote="1.1.1.1") == (None, "throttled")
+        assert s.authenticate_ex("agent", BOT, remote="1.1.1.1")[1] == "ok"                   # an agent behind the same NAT is not locked out
+        for _ in range(5):
+            s.authenticate("agent", "bad", remote="3.3.3.3")
+        assert s.authenticate_ex("agent", BOT, remote="3.3.3.3") == (None, "throttled")
+        assert s.authenticate_ex("operator", ALICE, remote="3.3.3.3")[1] == "ok"
+
+    def test_ipv6_is_bucketed_by_64_prefix(self):
+        s, _ = self.make()
+        for i in range(1, 6):
+            s.authenticate("operator", "bad", remote=f"2001:db8:1:2::{i:x}")                   # a rotating client inside one /64
+        assert s.authenticate_ex("operator", ALICE, remote="2001:db8:1:2:ffff:ffff:ffff:ffff")[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="2001:0db8:0001:0002::abcd")[1] == "throttled"   # another spelling
+        assert s.authenticate_ex("operator", ALICE, remote=("2001:db8:1:2::9", 443))[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="2001:db8:1:3::1")[1] == "ok"         # the next /64 is another client
+
+    def test_ipv6_zone_id_and_brackets_are_ignored(self):
+        s, _ = self.make()
+        for i in range(5):
+            s.authenticate("operator", "bad", remote=f"fe80::{i + 1}%eth{i}")
+        assert s.authenticate_ex("operator", ALICE, remote="[fe80::99]")[1] == "throttled"
+
+    def test_ipv4_is_bucketed_by_full_address_and_mapped_ipv6_is_ipv4(self):
+        s, _ = self.make()
+        for _ in range(5):
+            s.authenticate("operator", "bad", remote="::ffff:192.0.2.7")
+        assert s.authenticate_ex("operator", ALICE, remote="192.0.2.7")[1] == "throttled"         # same client, other spelling
+        assert s.authenticate_ex("operator", ALICE, remote="::ffff:c000:207")[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="::ffff:192.0.2.8")[1] == "ok"         # NOT one ::/64 bucket for all of IPv4
+        assert s.authenticate_ex("operator", ALICE, remote="192.0.2.8")[1] == "ok"
+
+    def test_nat64_and_ipv4_compatible_addresses_are_ipv4(self):
+        b = ID.remote_bucket
+        assert b("64:ff9b::192.0.2.7") == b("64:ff9b::c000:207") == "192.0.2.7"         # NAT64 well-known prefix: one IPv4 host each
+        assert b("64:ff9b::192.0.2.8") == "192.0.2.8"
+        assert b("::192.0.2.7") == "192.0.2.7" and b("::192.0.2.8") == "192.0.2.8"      # IPv4-compatible (deprecated form)
+        assert b("::") == "::/64" and b("::1") == "::/64"                                # unspecified / loopback are not IPv4
+        assert b("64:ff9b:0:0:1::1") == "64:ff9b::/64"                                   # outside the /96: an ordinary /64
+        s, _ = self.make()
+        for _ in range(5):
+            s.authenticate("operator", "bad", remote="64:ff9b::192.0.2.7")
+        assert s.authenticate_ex("operator", ALICE, remote="192.0.2.7")[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="64:ff9b::192.0.2.9")[1] == "ok"   # NOT one bucket for every NAT64 client
+
+    def test_remote_bucket(self):
+        b = ID.remote_bucket
+        assert b("203.0.113.7") == "203.0.113.7" and b(("203.0.113.7", 5)) == "203.0.113.7"
+        assert b("2001:db8:1:2:3:4:5:6") == b("2001:db8:1:2::") == "2001:db8:1:2::/64"
+        assert b("::ffff:203.0.113.7") == "203.0.113.7"
+        assert b(None) == "-" and b("not-an-ip") == "not-an-ip" and b("x" * 500) == "x" * 100
+
+    def test_bounded_memory_across_kinds_and_prefixes(self):
+        s, _ = self.make()
+        for i in range(ID.THROTTLE_MAX_REMOTES // 2 + 1000):
+            s.authenticate("operator", "x", remote=f"2001:db8:{i // 65536:x}:{i % 65536:x}::1")
+            s.authenticate("agent", "x", remote=f"10.{i // 65536}.{(i // 256) % 256}.{i % 256}")
+        assert s._throttle.size() <= ID.THROTTLE_MAX_REMOTES
 
     def test_unknown_remote_shares_one_bucket(self):
         s = ID.IdentityStore(base_data(), clock=Clock(1000))              # the real class, not the test subclass
@@ -1116,6 +1239,9 @@ class TestTenantsAndLint:
         for needle in ("tenant gamma: has no operators", "has no agents", "policy_file /nonexistent/p.json does not exist",
                        "SOME_SECRET_ENV is not set", "not before gate_timeout_s", "key file", "tenant beta: has no agents"):
             assert needle in w, needle
+        # D-NEXT robustness (B16): the notifier REFUSES to send without the secret (secret_unavailable); lint must say so, not "unsigned"
+        assert "unsigned" not in w
+        assert "channel c: environment variable SOME_SECRET_ENV is not set: nothing is sent on this channel" in w, w
 
     def test_lint_no_decider(self):
         d = base_data()
