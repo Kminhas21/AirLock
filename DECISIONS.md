@@ -591,9 +591,17 @@ rules say it is safe (verifies under v1; keyed with the matching key and the las
 line; every unsafe case is still refused, unchanged on disk, with the `eventlog_cli migrate` / `--accept-unsealed-tail` hint. The hub already sealed the log at clean
 shutdown (`lifespan` -> `close_log` -> final checkpoint); now pinned by a unit test and the end-to-end graceful-stop test. The writer's v1 schema refusal stays as defence in
 depth behind it (EK7 re-described, pinned by a direct test). Mutants EK12 (auto-migrate accepts an unsealed tail), EK13 (auto-migrate never runs).
+Review follow-up (no blockers): a non-ASCII (or non-str) `mac`, checkpoint `mac` or `hash` in the file made `hmac.compare_digest` raise TypeError, crashing
+verify / open() / the CLI; every digest comparison now goes through `_mac_equal` (ASCII bytes, False for anything else), so the CLI exits 1 naming the first bad
+seq. Docs now name the undetected substitution of a whole other valid log made with the same key (another hub or tenant: use one key per hub), and warn that
+`migrate` needs EVERY hub using the file stopped (an old hub would keep adding records without MACs).
 Limits (stated in docs/eventlog.md): truncation of whole records from the end (head fixed) or a rollback of both files to an older copy still verifies, since every
 remaining record has a valid MAC; the anchor file catches a cut past an anchored checkpoint only while its own lines are intact. Detecting that needs an anchor
 copy off this host: not built. Unkeyed logs prove internal consistency only (a forged tail record, a rebuilt chain + anchor are undetectable). Key + disk = full control.
 Tests: tests/server/test_eventlog_keyed.py (the attack and variants: old MACs kept, an edited crash tail, a forged appended record, a wrong MAC at one seq, wrong key,
 an unkeyed segment, the hub refusing; v1 refusal, migrate accept / refuse / idempotent / unsealed tail / key mismatches / CLI / archive link). Existing tests updated:
-inserts name their columns, the forged-tail test now expects keyed detection. Mutants EK1-EK11 (killer: test_eventlog_keyed.py).
+inserts name their columns, the forged-tail test now expects keyed detection. Mutants (all killed by test_eventlog_keyed.py alone): EK1 record MACs never checked,
+EK2 missing MAC accepted, EK3 wrong MAC accepted, EK4 a bad-MAC run at the end never reported, EK5 records written without a MAC, EK6 keyed verify passes a v1
+log, EK7 the writer's schema check accepts v1 (defence in depth behind the automatic migration), EK8 an unkeyed hub appends to a keyed log, EK9 migrate adopts an
+unsealed tail, EK10 migrate adopts a v1 log that does not verify, EK11 migrate adopts a keyed log without the key, EK12 open() auto-migrates an unsealed tail,
+EK13 open() never auto-migrates, EK14 a non-ASCII MAC crashes verify.

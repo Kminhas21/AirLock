@@ -544,3 +544,76 @@ class TestLegacyLogs:
         s.close()
         r = cli("verify", new, "--previous", v1)
         assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ---------------------------------------------------------------------------
+# hostile MAC / hash values never crash verify, open() or the CLI (review: hmac.compare_digest raises TypeError on non-ASCII str)
+# ---------------------------------------------------------------------------
+
+ODD = ["é" * 64, "☃", b"\x00" * 32, 12345, 1.5]
+
+
+def set_record_mac(path, seq, value):
+    c = raw(path)
+    c.execute("UPDATE events SET mac = ? WHERE seq = ?", (value, seq))
+    c.close()
+
+
+def set_checkpoint_mac(path, value):
+    """Rewrite the first checkpoint's payload mac and recompute that record's hash only (the chain after it breaks, which is fine:
+    the point is that verify must REPORT, not crash)."""
+    rs = rows(path)
+    cp = [r for r in rs if r[4] == "checkpoint"][0]
+    p = json.loads(cp[5])
+    p["mac"] = value
+    c = raw(path)
+    c.execute("UPDATE events SET payload = ? WHERE seq = ?", (canon(p), cp[0]))
+    c.close()
+    return cp[0]
+
+
+class TestOddMacValues:
+    @pytest.mark.parametrize("value", ODD, ids=["non_ascii_64", "snowman", "bytes", "int", "float"])
+    def test_record_mac(self, tmp_path, value):
+        path = build(tmp_path)
+        set_record_mac(path, 5, value)
+        r = verify_file(path, key=KEY)
+        assert not r.ok and r.first_bad_seq == 5 and "record MAC is invalid" in problems(r)
+        with pytest.raises(EventLogError, match="does not verify"):
+            EventStore(path, key=KEY).open()
+
+    @pytest.mark.parametrize("value", ["é" * 64, "☃", 12345, ["x"]], ids=["non_ascii_64", "snowman", "int", "list"])
+    def test_checkpoint_mac(self, tmp_path, value):
+        path = build(tmp_path)
+        seq = set_checkpoint_mac(path, value)
+        r = verify_file(path, key=KEY)
+        assert not r.ok and r.first_bad_seq == seq and "checkpoint MAC" in problems(r)
+
+    def test_non_ascii_record_hash(self, tmp_path):
+        path = build(tmp_path)
+        c = raw(path)
+        c.execute("UPDATE events SET hash = ? WHERE seq = 4", ("é" * 64,))
+        c.close()
+        r = verify_file(path, key=KEY)
+        assert not r.ok and r.first_bad_seq == 4
+
+    @pytest.mark.parametrize("line", ["é" * 64, "☃", "12"], ids=["non_ascii_64", "snowman", "short"])
+    def test_anchor_mac(self, tmp_path, line):
+        path = build(tmp_path)
+        first = open(path + ".anchor").read().splitlines()[0].split(" ")
+        with open(path + ".anchor", "a", encoding="utf-8") as fh:
+            fh.write(f"{first[0]} {first[1]} {line}\n")
+        r = verify_file(path, key=KEY)
+        assert not r.ok and r.anchor == "mismatch"
+
+    @pytest.mark.parametrize("value", ["é" * 64, b"\x01\x02"], ids=["non_ascii_64", "bytes"])
+    def test_cli_reports_a_normal_failure(self, tmp_path, value):
+        path = build(tmp_path)
+        set_record_mac(path, 5, value)
+        r = cli("verify", path)
+        assert r.returncode == 1 and "Traceback" not in r.stderr and "FIRST BAD SEQ: 5" in r.stdout, r.stdout + r.stderr
+
+    def test_mac_equal_helper(self):
+        assert EL._mac_equal("ab" * 32, "ab" * 32)
+        for bad in ("é" * 64, b"ab" * 32, None, 7, "AB" * 32):
+            assert not EL._mac_equal("ab" * 32, bad)

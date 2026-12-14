@@ -423,6 +423,15 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "EK14 event log: a non-ASCII MAC in the file crashes verify / open() / the CLI (TypeError) instead of failing it": {
+   "hash": "77c6667de8b50b51c5a248465a458421ff103bbbb564f3237b7cc725cb626785",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "EK2 event log: a record without a MAC is accepted in a keyed log (unkeyed segment / forged tail)": {
    "hash": "5556674427c5b5d87e940d6b5e6f3fb7c94f7287c19ea35f1f4ec3c2f3ffb5c3",
    "killers": [
@@ -433,7 +442,7 @@
    "tier": "push"
   },
   "EK3 event log: a wrong record MAC is accepted": {
-   "hash": "cd7d57a48a637e155ae4cb1404932d84bacd9f4f8c7f4eb0c2cd0d2b2dd1a896",
+   "hash": "8e0ad688e1efa157ab54909700c576aed0c18cdd417b8175286aec9a913c0b0e",
    "killers": [
     "tests/server/test_eventlog_keyed.py"
    ],
@@ -2840,6 +2849,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "2dd719c3d68d6c9888f51ade006847c7a904fca10b589ee8639fe06a9b96053b",
+ "mutants_hash": "46ef37119cf242ed6172a16bc12713622e78cab663390c7256e8a8dc09ef8b6a",
  "schema": 1
 }

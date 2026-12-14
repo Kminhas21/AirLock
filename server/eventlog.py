@@ -20,9 +20,11 @@ What it detects (honest threat model; see also VerifyReport.notes):
     matching anchor lines), or a rollback of both files to an older copy - every remaining record still carries a valid MAC,
     so only an anchor copy kept OFF this host would show it; and, WITHOUT a key, a chain (and anchor file) rebuilt
     consistently - the hashes are public, so an unkeyed log only proves internal consistency plus agreement with the anchor.
-  * logs written before per-record MACs (schema v1) are refused by open() and fail keyed verify; `migrate_file` (CLI
-    `migrate`) adopts one explicitly, and only a keyed v1 log whose LAST record is a checkpoint with a valid MAC (a clean
-    shutdown), because a v1 checkpoint MAC is the only thing in it that an attacker without the key cannot forge.
+  * logs written before per-record MACs (schema v1) fail keyed verify.  open() migrates one AUTOMATICALLY (one WARNING line)
+    only when `migrate_file`'s rules say it is safe: it verifies under the v1 rules, and either it is unkeyed, or it is keyed,
+    the key matches and its LAST record is a checkpoint with a valid MAC (a clean shutdown; a v1 checkpoint MAC is the only
+    thing in it that an attacker without the key cannot forge).  Every other v1 log is refused, unchanged, with the hint to
+    run `eventlog_cli migrate` (where `--accept-unsealed-tail` adopts records after the last checkpoint on the operator's word).
 Anchor lines are `seq head_hash mac` (`-` when unkeyed); `seq`/`head_hash` are the checkpoint's `upto_seq`/`head_hash`.
 """
 from __future__ import annotations
@@ -128,6 +130,14 @@ def compute_hash(prev_hash: str, seq: int, ts: float, session_id, call_id, kind:
 
 def _mac(key: bytes, seq: int, head_hash: str) -> str:
     return hmac.new(key, f"{seq}\n{head_hash}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _mac_equal(expected: str, got: Any) -> bool:
+    """Constant-time comparison of two hex digests that never raises: hmac.compare_digest raises TypeError on a non-ASCII str,
+    so a hostile value in the file (non-ASCII text, bytes, a number) would otherwise crash verify / open() / the CLI."""
+    if not isinstance(got, str) or not isinstance(expected, str) or not got.isascii() or not expected.isascii():
+        return False
+    return hmac.compare_digest(expected.encode("ascii"), got.encode("ascii"))
 
 
 def record_mac(key: bytes, seq: int, h: str) -> str:
@@ -443,7 +453,7 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
             if has_mac and keyed:
                 if rmac is None:
                     rec_mac_bad(seq, "missing (unkeyed segment in a keyed log, or a record forged without the key)")
-                elif not isinstance(rmac, str) or not isinstance(h, str) or not hmac.compare_digest(record_mac(key, seq, h), rmac):
+                elif not isinstance(h, str) or not _mac_equal(record_mac(key, seq, h), rmac):
                     rec_mac_bad(seq, "invalid (forged, rebuilt without the key, or key mismatch)")
                 else:
                     rec_mac_bad(seq, None)
@@ -487,7 +497,7 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
                     exp = compute_hash(prev, seq, float(ts), sid, cid, kind, payload)
                 except (ValueError, TypeError, RecursionError):
                     exp = None
-                if exp is None or not hmac.compare_digest(exp, h):
+                if exp is None or not _mac_equal(exp, h):
                     prob(f"{where}: hash mismatch (event content was modified)", seq)
             elif payload is None or not ts_ok:
                 pass
@@ -507,7 +517,7 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
                         cp_bad = True
                     mac = payload["mac"]
                     if keyed:
-                        if not isinstance(mac, str) or not hmac.compare_digest(_mac(key, seq - 1, prev_seen_hash), mac):
+                        if not _mac_equal(_mac(key, seq - 1, prev_seen_hash), mac):
                             prob(f"{where}: checkpoint MAC is {'missing' if mac is None else 'invalid'} (forged or key mismatch)", seq)
                             cp_bad = True
                     elif mac is not None:
@@ -573,7 +583,7 @@ def _verify_conn(conn: sqlite3.Connection, key: "bytes | None", anchor_path: str
                     anchor = "mismatch"
                     continue
                 if keyed:
-                    if amac == "-" or not hmac.compare_digest(_mac(key, aseq, ahash), amac):
+                    if amac == "-" or not _mac_equal(_mac(key, aseq, ahash), amac):
                         prob(f"anchor line {lineno}: MAC is {'missing' if amac == '-' else 'invalid'}", aseq)
                         anchor = "mismatch"
     if not keyed:

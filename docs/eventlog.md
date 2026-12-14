@@ -46,7 +46,8 @@ checkpoints and the anchor file and recompute the public hashes), append a forge
 (exit 1, the first bad seq is named) and the hub refuses the log (every proxy session gets `log_unavailable`, as for any unusable log). A hub started without the key on
 a keyed log refuses it too, instead of appending unkeyed records; a key cannot be added to an existing unkeyed log (its records have no MACs).
 
-It does **not** protect against: someone holding the key and the disk; and **truncation**: whole records removed from the END of the log (with the head fixed), or both
+It does **not** protect against: someone holding the key and the disk; **a whole other valid log made with the same key** (another hub or tenant that shares
+it: its records all carry valid MACs, so a swapped-in file, with its own anchor, verifies; use **one key per hub**, never a shared one); and **truncation**: whole records removed from the END of the log (with the head fixed), or both
 files rolled back to an older copy, leave a log whose every remaining record still has a valid MAC. The anchor file catches a cut back past an anchored checkpoint
 (checkpoints every 100 events / 60 s and at clean shutdown) only while its own lines are intact; an attacker who can also cut the anchor file's tail, or who cuts only
 records after the last checkpoint, leaves no trace. Only a copy of the anchor lines kept OFF this host (shipped elsewhere, append-only) would show that; that is not built.
@@ -60,7 +61,9 @@ on such a log; an unkeyed `verify`, `show`, `export`, `policy-test` and `replay`
 hub has the same key and its last record is a checkpoint with a valid MAC (what a normal stop leaves: the hub writes a final checkpoint when it shuts down cleanly), or it is
 unkeyed. One WARNING line in the hub's log says it was migrated. In every other case (a crash left records after the last checkpoint, the log does not verify, the key is
 missing or wrong) the hub **refuses** the log (an error naming `eventlog_cli migrate` and `--accept-unsealed-tail`; every proxy session gets `log_unavailable`) and changes nothing.
-To migrate by hand, with the hub stopped, run `python -m eventlog_cli migrate events.db` (same key as the hub).
+To migrate by hand, run `python -m eventlog_cli migrate events.db` (same key as the hub) with **every hub that uses this file stopped**, old and new: a hub of
+the previous version still running on it would keep appending records without MACs, and the migrated log would then fail keyed verification (and the new hub
+would refuse it). The exclusive lock only catches a hub that is mid-write, not an idle one.
 It verifies the log under the old rules and then, for a keyed log, also requires its **last record to be a checkpoint with a valid MAC** (what a clean shutdown leaves):
 that MAC is the only thing in a v1 log an attacker without the key cannot forge, and it vouches for every earlier record. Then it adds the `mac` column and stamps every
 record (hashes, seqs and the head are unchanged, so an archive still matches its `log_continues` link). It refuses, changing nothing, a log that does not verify, a
