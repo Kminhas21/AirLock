@@ -212,14 +212,14 @@ async def test_throttle_after_five_failures_and_audit_once_per_remote_window():
     await run_ui(w, ws)
     assert ws.sent == [{"event": "auth_error", "reason": "throttled"}]
     ev = logged(st, "auth_failed")
-    assert len(ev) == 1                                                     # once per (remote, 60 s)
+    assert [e[3]["reason"] for e in ev] == ["unauthorized", "throttled"]   # once per (kind, remote, reason, 60 s)
     p = ev[0][3]
     assert set(p) == {"kind", "reason", "remote_hash"} and len(p["remote_hash"]) == 12 and p["kind"] == "operator"
     assert "1.2.3.4" not in json.dumps(p) and "bad-0" not in json.dumps(ev)
     w.ft.advance(61)                                                        # window over: audited again (other remote too)
     await w.hub.audit_auth_failure("operator", "unauthorized", "1.2.3.4")
     await w.hub.audit_auth_failure("agent", "unauthorized", "5.6.7.8")
-    assert len(logged(st, "auth_failed")) == 3
+    assert len(logged(st, "auth_failed")) == 4
 
 
 async def test_auth_failure_audit_is_rate_limited_per_kind_and_ipv6_64():
@@ -236,6 +236,17 @@ async def test_auth_failure_audit_is_rate_limited_per_kind_and_ipv6_64():
     assert [e[3]["kind"] for e in ev] == ["operator", "agent", "operator"]
     assert ev[0][3]["remote_hash"] == ev[1][3]["remote_hash"] != ev[2][3]["remote_hash"]
     assert "2001" not in json.dumps([e[3] for e in ev])
+
+
+async def test_auth_failure_audit_key_includes_the_reason():
+    """A typo (unauthorized) must not hide, for the rest of the window, the burst's later `throttled` record from the same bucket."""
+    st = FakeStore(Timeline())
+    w = World(store=st)
+    await w.hub.audit_auth_failure("operator", "unauthorized", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "unauthorized", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "throttled", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "throttled", "198.51.100.4")
+    assert [e[3]["reason"] for e in logged(st, "auth_failed")] == ["unauthorized", "throttled"]
 
 
 async def run_proxy(w, ws):

@@ -859,6 +859,33 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "HT10 identity: NAT64 and IPv4-compatible IPv6 are bucketed by /64 (many IPv4 clients share one throttle)": {
+   "hash": "433198a3728d20a55e4d6f1529a23daec2b200a9736252f255c4b643236eb05d",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT11 identity: :: and ::1 are read as IPv4-compatible addresses": {
+   "hash": "bfb5d769fc5d2086328447497029c07780966acbb90debb14dd1d4bba3edfca2",
+   "killers": [
+    "tests/server/test_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HT12 hub: the auth_failed rate-limit key ignores the reason (a typo hides the later throttled record)": {
+   "hash": "33f12fd5c6318eee433eb48ee03a8b4f13b446afbf435d4c11744e74887471a3",
+   "killers": [
+    "tests/server/test_inbox_identity.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "HT2 event log: tenant history no longer requires the tenant's session prefix": {
    "hash": "d73ca649336b2d023d0d911117ab17a83aa80e8733799fb2363de075a73f8281",
    "killers": [
@@ -2804,6 +2831,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "0e15611335f8ef9882b3b549788be66185ea396d653b92d39e8347bad921711c",
+ "mutants_hash": "e6b03a1e992ea09827e564b1c640c58a93eb9fefeb2dec94be75c44259d4ca4a",
  "schema": 1
 }

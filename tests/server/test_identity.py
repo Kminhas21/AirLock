@@ -993,6 +993,19 @@ class TestThrottle:
         assert s.authenticate_ex("operator", ALICE, remote="::ffff:192.0.2.8")[1] == "ok"         # NOT one ::/64 bucket for all of IPv4
         assert s.authenticate_ex("operator", ALICE, remote="192.0.2.8")[1] == "ok"
 
+    def test_nat64_and_ipv4_compatible_addresses_are_ipv4(self):
+        b = ID.remote_bucket
+        assert b("64:ff9b::192.0.2.7") == b("64:ff9b::c000:207") == "192.0.2.7"         # NAT64 well-known prefix: one IPv4 host each
+        assert b("64:ff9b::192.0.2.8") == "192.0.2.8"
+        assert b("::192.0.2.7") == "192.0.2.7" and b("::192.0.2.8") == "192.0.2.8"      # IPv4-compatible (deprecated form)
+        assert b("::") == "::/64" and b("::1") == "::/64"                                # unspecified / loopback are not IPv4
+        assert b("64:ff9b:0:0:1::1") == "64:ff9b::/64"                                   # outside the /96: an ordinary /64
+        s, _ = self.make()
+        for _ in range(5):
+            s.authenticate("operator", "bad", remote="64:ff9b::192.0.2.7")
+        assert s.authenticate_ex("operator", ALICE, remote="192.0.2.7")[1] == "throttled"
+        assert s.authenticate_ex("operator", ALICE, remote="64:ff9b::192.0.2.9")[1] == "ok"   # NOT one bucket for every NAT64 client
+
     def test_remote_bucket(self):
         b = ID.remote_bucket
         assert b("203.0.113.7") == "203.0.113.7" and b(("203.0.113.7", 5)) == "203.0.113.7"

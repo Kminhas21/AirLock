@@ -1300,11 +1300,11 @@ class InboxHub:
                               session.tenant)
 
     async def audit_auth_failure(self, kind: str, reason: str, remote: Any) -> None:
-        """Log a failed authentication (no credential material), at most once per (kind, address bucket, 60 s). The buckets are the
+        """Log a failed authentication (no credential material), at most once per (kind, address bucket, reason, 60 s). The buckets are the
         throttle's (identity.remote_bucket: IPv6 by /64), so a client rotating inside its /64 cannot flood the log; remote_hash hashes the bucket."""
         try:
             bucket = identity_mod.remote_bucket(remote)
-            key = identity_mod.throttle_key(kind, remote)
+            key = identity_mod.throttle_key(kind, remote) + "|" + str(reason)     # a typo must not hide a later burst or `throttled`
             now = self._clock()
             last = self._auth_audit.get(key)
             if last is not None and now - last < AUTH_AUDIT_WINDOW_S:

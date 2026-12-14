@@ -588,4 +588,8 @@ Tests: tests/server/test_eventlog.py `TestRecovery::test_restart_decision_carrie
 `test_tenant_history_requires_the_tenants_session_prefix`; tests/server/test_inbox_identity.py
 `test_calls_denied_at_restart_reach_their_own_tenants_history_only` (real store, close and reopen), `test_auth_failure_audit_is_rate_limited_per_kind_and_ipv6_64`;
 tests/server/test_identity.py `TestThrottle` (separate kinds, /64, zone and brackets, IPv4 and mapped IPv4, `remote_bucket`, bounded memory).
-Mutants HT1 to HT9.
+Review follow-up: NAT64 (`64:ff9b::/96`) and IPv4-compatible (`::a.b.c.d`, not `::` / `::1`) addresses are bucketed as their IPv4
+address, like the mapped form; the `auth_failed` rate-limit key also includes the reason, so an early typo no longer hides the burst's
+`throttled` record for the rest of the window. A shared /64 or IPv4 address (an office, an ISP customer) shares a bucket: one user's
+failures lock out neighbours of the same kind for 60 s (accepted; documented in docs/identity.md).
+Mutants HT1 to HT12.
