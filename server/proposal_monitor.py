@@ -15,7 +15,7 @@ SENTINEL_MONITOR selects what watches tool proposals:
   (docs/registry.md) at SENTINEL_REGISTRY and the frozen models at SENTINEL_REGISTRY_MODEL (default
   eval/results_registry/frozen_registry_models.json). The registry is loaded and linted at every session start (cached by the
   sha256 of its CONTENT, not its mtime), so edits apply to the NEXT session without a restart. Without a usable registry
-  (unset / missing / unparseable / lint errors) or a missing frozen file they fall back LOUDLY to ``action_sim`` (with the stub
+  (unset / missing / unparseable / lint errors / no entries) or a missing frozen file they fall back LOUDLY to ``action_sim`` (with the stub
   embedder ``action_sim`` cannot run either: the chain ends at ``rules``) and never to a
   registry-trained detector without a registry (evaluation: D9 without a registry 16.7% on-time vs 37.5% for D7).
   Alerts: severity ``critical``, trigger ``registry_denied_party_match``, with a message that names the destination, the
@@ -25,7 +25,8 @@ SENTINEL_MONITOR selects what watches tool proposals:
   SENTINEL_REGISTRY_MODEL_V3 (default eval/results_registry_v3/frozen_registry_models_v3.json, loaded with
   ``eval.detectors_registry_v3.load_frozen_registry_v3``; a missing / corrupt / wrong-``schema_version`` file falls back
   too). In v3 these detectors were USELESS without a registry (on-time 0% vs 36.7% for action_sim), so the fallback to
-  ``action_sim`` is mandatory: it also applies to a valid registry with no entries (equivalent to no registry). Their
+  ``action_sim`` is mandatory. In EVERY registry mode (D8 and D9 too) a valid registry with no entries counts as no registry
+  and falls back the same way (DECISIONS.md D-NEXT robustness). Their
   alerts end with the line ``Monitor: <mode> (frozen, provisional: see DECISIONS D10)``.
   SENTINEL_MONITOR_THRESHOLD (float in [0, 1]) overrides the alert threshold of EVERY registry mode (D8's two thresholds, D9,
   D9b, D9c): UNCALIBRATED, for operators who accept that the frozen values are the only pre-registered ones.
@@ -673,9 +674,9 @@ def _resolve_registry(requested: str, env: Mapping[str, str]) -> MonitorFactory:
     registry, why = load_registry(raw_reg)
     if registry is None:
         return _fallback_registry(requested, why, env)
-    if requested in V3_MODES and not registry.entries:
-        return _fallback_registry(requested, f"registry {raw_reg} has no entries (the v3 detectors are useless without "
-                                             f"registry entries: 0% on-time in the evaluation)", env)
+    if not registry.entries:        # EVERY registry mode (D-NEXT robustness, B11): an empty registry is no registry
+        return _fallback_registry(requested, f"registry {raw_reg} has no entries (a registry detector without registry "
+                                             f"entries is worse than none: D9 16.7% on-time, the v3 detectors 0%)", env)
     path = _model_path(requested, env)
     from eval.detectors_registry_v3 import FrozenRegistryError     # (a ValueError; listed for the reader)
     copy = None

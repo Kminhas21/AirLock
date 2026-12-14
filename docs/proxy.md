@@ -21,7 +21,7 @@ alert always holds the call, even an allow-listed one.
 
 ## What you will see
 - A card per held call: server, tool, the exact arguments (numbered lines; huge arguments disable Approve), any monitor alert, a countdown.
-- **Approve** forwards the call; **Deny** (or the 300 s timeout, a dropped proxy, a dead backend) returns "Denied by SENTINEL: <reason>" to the agent.
+- **Approve** forwards the call; **Deny** (or the 300 s timeout, a dropped proxy, a dead backend) returns "Denied by SENTINEL: <reason>" to the agent. A decision frame the proxy cannot trust is a deny: only the exact `approve` with reason `human`, `auto` or `policy` approves; any other reason is denied `invalid`.
 - Auto-approved calls need no click, but are shown as resolved ("auto").
 
 ## Rules to remember

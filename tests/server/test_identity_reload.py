@@ -236,7 +236,7 @@ async def test_new_operator_and_agent_can_sign_in_without_a_restart(rig):
     ws = await rig.ui(NEW_TOK)
     assert ws.sent[0] == {"event": "auth_ok", "principal": {"id": "erin", "tenant": "acme", "role": "approver"}}
     px = await rig.proxy("tok-new-bot-agent-0008", "n1")
-    assert px.sent == [{"event": "hello_ack", "session_id": "n1"}]
+    assert px.sent == [{"event": "hello_ack", "session_id": "n1", "gate_timeout_s": 30.0}]
     assert rig.hub.sessions[("acme", "n1")].agent_id == "new-bot"
 
 

@@ -137,3 +137,34 @@ def test_ledger_claim_once_only():
     assert led.claim("a") is False
     assert led.claim("b") is True
     assert DecisionLedger().claim("a") is True  # no shared module state
+
+
+# ---------------------------------------------------------------- SENTINEL_GATE_TIMEOUT_S validation (DECISIONS.md D-NEXT robustness, B18)
+# nan / inf held every call forever (asyncio never fires a nan or inf deadline); <= 0 denied every call at once. Anything that is
+# not a finite number of seconds > 0 now falls back LOUDLY to the default (300 s), like SENTINEL_IDENTITY_RELOAD_S.
+@pytest.mark.parametrize("raw", ["nan", "NaN", "inf", "-inf", "Infinity", "0", "-5", "-0.0", "abc", "1e999"])
+def test_gate_timeout_env_rejects_non_finite_or_non_positive(raw, caplog):
+    import gate
+    with caplog.at_level(logging.WARNING, logger="gate"):
+        assert gate.gate_timeout_from_env({"SENTINEL_GATE_TIMEOUT_S": raw}) == gate.DEFAULT_GATE_TIMEOUT_S == 300.0
+    assert any("SENTINEL_GATE_TIMEOUT_S" in r.getMessage() for r in caplog.records), "the fallback must be loud"
+
+
+@pytest.mark.parametrize("raw,want", [("", 300.0), ("  ", 300.0), ("12.5", 12.5), (" 60 ", 60.0), ("0.001", 0.001)])
+def test_gate_timeout_env_accepts_positive_finite(raw, want, caplog):
+    import gate
+    with caplog.at_level(logging.WARNING, logger="gate"):
+        assert gate.gate_timeout_from_env({"SENTINEL_GATE_TIMEOUT_S": raw}) == want
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-1"])
+def test_the_module_default_is_validated(raw):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    server = Path(__file__).resolve().parents[2] / "server"
+    p = subprocess.run([sys.executable, "-c", "import gate; print(gate.GATE_TIMEOUT_S)"], cwd=server, capture_output=True, text=True,
+                       timeout=60, env={**os.environ, "SENTINEL_GATE_TIMEOUT_S": raw})
+    assert p.returncode == 0 and p.stdout.strip() == "300.0", (p.stdout, p.stderr)

@@ -1,13 +1,48 @@
 """Airlock approval gate: fail-closed wait for a human tool decision."""
 import asyncio
 import logging
+import math
 import os
 from dataclasses import dataclass
 from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-GATE_TIMEOUT_S = float(os.getenv("SENTINEL_GATE_TIMEOUT_S", "300"))
+DEFAULT_GATE_TIMEOUT_S = 300.0
+
+
+def gate_timeout_from_env(env=None) -> float:
+    """SENTINEL_GATE_TIMEOUT_S: seconds a held call waits for a human before it is DENIED (timeout). Must be a finite number > 0;
+    anything else (nan / inf held every call forever, <= 0 denied every call at once, a typo crashed the import) falls back LOUDLY
+    to the default, like SENTINEL_IDENTITY_RELOAD_S (DECISIONS.md D-NEXT robustness, B18)."""
+    env = os.environ if env is None else env
+    raw = (env.get("SENTINEL_GATE_TIMEOUT_S") or "").strip()
+    if not raw:
+        return DEFAULT_GATE_TIMEOUT_S
+    try:
+        v = float(raw)
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v) or v <= 0:
+        logger.warning("SENTINEL_GATE_TIMEOUT_S=%r is not a finite number of seconds > 0; using %g", raw[:40], DEFAULT_GATE_TIMEOUT_S)
+        return DEFAULT_GATE_TIMEOUT_S
+    return v
+
+
+def checked_gate_timeout(value) -> float:
+    """A gate timeout handed over in code (InboxHub(gate_timeout=...)): the same rule as the environment variable, a finite number
+    of seconds > 0, else the default with a WARNING (D-NEXT robustness)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = math.nan
+    if isinstance(value, bool) or not math.isfinite(v) or v <= 0:
+        logger.warning("gate timeout %r is not a finite number of seconds > 0; using %g", str(value)[:40], DEFAULT_GATE_TIMEOUT_S)
+        return DEFAULT_GATE_TIMEOUT_S
+    return v
+
+
+GATE_TIMEOUT_S = gate_timeout_from_env()
 
 
 @dataclass(frozen=True)
