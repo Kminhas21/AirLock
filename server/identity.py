@@ -680,6 +680,7 @@ class IdentityStore:
                     w.append(f"tenant {tid}: channel {ch.name}: environment variable {ch.secret_env} is not set (notifications unsigned)")
             if cfg.levels and cfg.gate_timeout_s is not None and cfg.levels[-1].after_s >= cfg.gate_timeout_s:
                 w.append(f"tenant {tid}: the last escalation level ({cfg.levels[-1].after_s:g}s) is not before gate_timeout_s")
+        w += self._lint_shared_policies()
         for a in self._agents:
             if a.servers is None:
                 w.append(f"agent {a.id}: no servers allowlist (may declare any server)")
@@ -691,6 +692,26 @@ class IdentityStore:
                 w.append("jwt section configured but no operator has a jwt_sub")
             if not os.path.exists(self._jwt_cfg.key_file):
                 w.append(f"jwt key file {self._jwt_cfg.key_file} does not exist (JWT login unavailable)")
+        return w
+
+    def _lint_shared_policies(self) -> list:
+        """Tenants whose policy is one file: a standing rule one of them writes would apply to the others, so the hub refuses standing
+        rules for them (`policy_shared`, DECISIONS hub-scope). Compared as written after normpath (lint does not resolve symlinks)."""
+        if len(self._tenants) < 2:
+            return []
+        w: list = []
+        fallback = sorted(tid for tid, cfg in self._tenants.items() if not cfg.policy_file)
+        if len(fallback) > 1:
+            w.append(f"tenants {', '.join(fallback)}: no policy_file, so they share SENTINEL_POLICY "
+                     "(standing rules are refused for them; give each tenant its own policy_file)")
+        by_file: dict = {}
+        for tid, cfg in self._tenants.items():
+            if cfg.policy_file and not cfg.policy_file.startswith("builtin:"):
+                by_file.setdefault(os.path.normpath(cfg.policy_file), []).append(tid)
+        for path, tids in sorted(by_file.items()):
+            if len(tids) > 1:
+                w.append(f"tenants {', '.join(sorted(tids))}: share the policy_file {path} "
+                         "(standing rules are refused for them; give each tenant its own policy_file)")
         return w
 
     # ---- authentication -----------------------------------------------------------
