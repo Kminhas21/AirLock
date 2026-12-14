@@ -35,6 +35,8 @@ Access control for both sockets = the existing `check_ws_access` (Origin allow-l
 ### Proxy -> backend (`/proxy/ws`)
 - `{"event":"proxy_hello","session_id":S,"servers":["fs","git"],"auto_approve":["fs:read_file","git:*"]}` must be the first frame.
 - `{"event":"proxy_call","call_id":C,"server":"fs","tool":"write_file","args":{...},"auto":false}`; `auto:true` = the operator allow-listed it.
+  `server` must be one of the hello's `servers` (exact, non-empty) and, in identity mode, inside the agent's allowlist; otherwise the
+  call is denied `invalid` at once (DECISIONS hub-scope).
 - `{"event":"proxy_result","call_id":C,"status":"ok"|"error","summary":"<=300 chars"}` after forwarding (display only).
 ### Backend -> proxy
 - `{"event":"hello_ack","session_id":S}` or `{"event":"hello_reject","reason":"duplicate_session_id"|"bad_session_id"|"bad_hello"}` then close.

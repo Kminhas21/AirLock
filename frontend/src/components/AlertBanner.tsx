@@ -2,11 +2,13 @@
 //
 // When the Seismograph detects behavioral drift or circumvention, it sends
 // an alignment_alert event. This component shows a banner with the alert
-// message, severity, and drift score. It auto-dismisses after 8 seconds
+// message, severity, and its score in the units of whoever raised it (lib/alertScore). It auto-dismisses after 8 seconds
 // or when clicked.
 
 import { useEffect } from "react";
 import { useSessionStore } from "../stores/sessionStore";
+import { alertScoreText } from "../lib/alertScore";
+import { singleLine, stripUnsafe } from "../lib/safeText";
 
 export function AlertBanner() {
   const activeAlert = useSessionStore((s) => s.activeAlert);
@@ -30,7 +32,7 @@ export function AlertBanner() {
   };
 
   return (
-    <div className={`alert-banner ${activeAlert.severity}`} onClick={dismiss}>
+    <div className={`alert-banner ${activeAlert.severity}`} data-testid="alert-banner" onClick={dismiss}>
       <span className="alert-icon">
         {activeAlert.severity === "critical" ? "!!" : "!"}
       </span>
@@ -40,13 +42,14 @@ export function AlertBanner() {
             ? "CRITICAL ALERT"
             : "WARNING"}
         </span>
-        <span className="alert-message">{activeAlert.message}</span>
+        {/* pre-line keeps the server-sent lines ("Monitor: ..."); hidden / bidi / separator characters cannot forge more */}
+        <span className="alert-message">{stripUnsafe(activeAlert.message)}</span>
       </div>
       <div className="alert-meta">
-        <span className="alert-trigger">Trigger: {activeAlert.trigger}</span>
-        <span className="alert-score">
-          Drift: {activeAlert.drift_score.toFixed(2)} / Threshold:{" "}
-          {activeAlert.threshold}
+        <span className="alert-trigger">Trigger: {singleLine(activeAlert.trigger)}</span>
+        {/* B20: rules alerts carry a 0-1 ratio next to the Mahalanobis drift threshold; never print one against the other */}
+        <span className="alert-score" data-testid="alert-score">
+          {alertScoreText(activeAlert)}
         </span>
       </div>
       <span className="alert-dismiss">Click to dismiss</span>

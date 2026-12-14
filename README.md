@@ -16,7 +16,7 @@ Proposal monitor (alerts when a tool is *proposed*, before `tool_pending` / the 
 - `SENTINEL_EMBEDDER=minilm|stub` (default **`minilm`**; the monitors need real embeddings). The model is loaded in a
   background thread at startup. If MiniLM is not in the local cache, or the frozen file is missing/corrupt, the server logs
   a WARNING and falls back (embedder -> `stub`, monitor -> `rules`); it never refuses to start.
-  `GET /health` reports what is ACTIVE: `{"status", "monitor", "requested_monitor", "registry", "embedder", "monitor_errors",
+  `GET /health` reports what is ACTIVE: `{"status" ("ok" | "degraded" | "unavailable" = HTTP 503, docs/RUNNING.md section 8), "reasons", "monitor", "requested_monitor", "registry", "embedder", "monitor_errors",
   "session_fallbacks", "last_session_fallback"}` (`monitor_errors` counts monitor exceptions, each of which was logged and let
   the proposal through to the human without an alert; `session_fallbacks` counts sessions that degraded PER SESSION, e.g. a
   registry monitor that could not be built for that session ran `action_sim`, and `last_session_fallback` says why, `null` if none).

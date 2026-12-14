@@ -124,6 +124,15 @@ def joined(data):
     return "\n".join(errors_of(data))
 
 
+def refused(data, name="c", tenant="acme"):
+    """D-NEXT robustness (B16): a channel the notifier refuses never fails the load (a webhook typo must not lock every operator out);
+    the store loads, the channel is NOT usable, and the notifier's reasons are recorded (lint reports them as errors)."""
+    store = IdentityStore(data)
+    t = store.tenant(tenant)
+    assert name not in t.channels and name in t.refused_channels, (t.channels, t.refused_channels)
+    return "\n".join(t.refused_channels[name])
+
+
 # ---------------------------------------------------------------------------
 # schema
 # ---------------------------------------------------------------------------
@@ -165,10 +174,12 @@ class TestSchema:
         d["agents"][0]["jwt_sub"] = "x"                       # agents authenticate with static tokens only
         d["jwt"]["hmac_secret"] = "x"
         d["tenants"]["acme"]["escalation"] = {"levels": [], "x": 1}
-        d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "https://h.example/x", "oops": 1}}
         msg = joined(d)
-        for k in ("'extra'", "'zzz'", "'bogus'", "'role'", "'jwt_sub'", "'hmac_secret'", "'x'", "'oops'"):
+        for k in ("'extra'", "'zzz'", "'bogus'", "'role'", "'jwt_sub'", "'hmac_secret'", "'x'"):
             assert k in msg, k
+        d = base_data()                     # an unknown CHANNEL key: the notifier refuses the channel, the file still loads (B16)
+        d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "https://h.example/x", "oops": 1}}
+        assert "'oops'" in refused(d)
 
     def test_all_errors_reported_at_once(self):
         d = {"version": 3, "tenants": {}, "operators": [{"id": "a b"}, {"id": "x", "tenant": "nope", "role": "king"}], "agents": [{"id": "x"}]}
@@ -213,7 +224,7 @@ class TestSchema:
     def test_bad_channels(self, ch):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": ch}
-        assert "channels.c" in joined(d)
+        assert "channels.c" in refused(d)
 
     def test_good_https_url(self):
         d = base_data()
@@ -224,19 +235,19 @@ class TestSchema:
     def test_plain_http_loopback_needs_the_explicit_flag(self, url):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": url}}
-        assert "allow_http_loopback" in joined(d)                                   # not accepted by default: the notifier would refuse it anyway
+        assert "allow_http_loopback" in refused(d)                                   # not accepted by default: the notifier would refuse it anyway
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": url, "allow_http_loopback": True}}
         IdentityStore(d)
 
     def test_the_loopback_flag_never_makes_a_non_loopback_http_url_valid(self):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "http://hooks.example.com/x", "allow_http_loopback": True}}
-        assert "must be https" in joined(d)
+        assert "use https" in refused(d)
 
     def test_the_loopback_flag_must_be_a_boolean(self):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "http://127.0.0.1/x", "allow_http_loopback": "yes"}}
-        assert "allow_http_loopback" in joined(d)
+        assert "allow_http_loopback" in refused(d)
 
     def test_an_escalation_level_may_only_mark_the_call_and_notify_nobody(self):
         d = base_data()
@@ -244,10 +255,60 @@ class TestSchema:
         t = IdentityStore(d).tenant("acme")
         assert [(l.after_s, l.notify) for l in t.levels] == [(30.0, ())]
 
+    # D-NEXT robustness (B16): the identity file accepts a channel exactly when the notifier would send on it (one validator,
+    # notify.validate_channel). Each of these used to load (and lint clean) while the notifier refused it at escalation time.
+    NOTIFIER_REFUSES = [
+        ("c", {"type": "webhook", "url": "https://10.0.0.5/hook"}, "private"),
+        ("c", {"type": "webhook", "url": "https://127.0.0.1/hook"}, "private"),
+        ("c", {"type": "webhook", "url": "https://[fe80::1]/hook"}, "private"),
+        ("c", {"type": "webhook", "url": "https://h.example/x#frag"}, "fragment"),
+        ("c", {"type": "webhook", "url": "https://h.example/" + "a" * 2010}, "longer than"),
+        ("on@call", {"type": "webhook", "url": "https://h.example/x"}, "channel name"),
+        ("c" * 41, {"type": "webhook", "url": "https://h.example/x"}, "channel name"),
+        ("c", {"type": "webhook", "url": "https://h.example/x", "secret_env": "S" * 65}, "secret_env"),
+    ]
+
+    @pytest.mark.parametrize("name,ch,needle", NOTIFIER_REFUSES)
+    def test_a_channel_the_notifier_refuses_loads_as_refused_and_lint_reports_it_as_an_error(self, name, ch, needle):
+        import notify
+        with pytest.raises(ValueError):
+            notify.validate_channel(name, dict(ch, format="json"))      # the notifier refuses it ...
+        d = base_data()
+        d["tenants"]["acme"]["channels"] = {name: ch}
+        d["tenants"]["acme"]["escalation"] = {"levels": [{"after_s": 30, "notify": [name]}]}   # naming it is not an unknown channel
+        why = refused(d, name)                                              # ... the file still loads, the channel is refused
+        assert f"tenants.acme.channels.{name}" in why and needle in why, why
+        store = IdentityStore(d)
+        errs = store.lint_errors()
+        assert len(errs) == 1 and f"tenant acme: channel {name}: the notifier will not send to it" in errs[0] and needle in errs[0], errs
+        assert not any(name in w and "will not send" in w for w in store.lint())     # error-level, not a warning
+
+    def test_allow_private_is_honoured_the_same_way_by_both(self):
+        import notify
+        ch = {"type": "webhook", "url": "https://10.0.0.5/hook", "allow_private": True}
+        notify.validate_channel("c", dict(ch, format="json"))
+        d = base_data()
+        d["tenants"]["acme"]["channels"] = {"c": ch}
+        assert IdentityStore(d).tenant("acme").channels["c"].allow_private is True
+
+    def test_identity_channel_validation_is_the_notifier_one(self, monkeypatch):
+        import notify
+        seen = []
+
+        def spy(name, obj, where=None):
+            seen.append(name)
+            return real(name, obj, where=where)
+        real = notify.validate_channel
+        monkeypatch.setattr(notify, "validate_channel", spy)
+        d = base_data()
+        d["tenants"]["acme"]["channels"] = {"c": {"type": "webhook", "url": "https://h.example/x"}}
+        IdentityStore(d)
+        assert seen == ["c"]
+
     def test_channel_name_and_count(self):
         d = base_data()
         d["tenants"]["acme"]["channels"] = {"bad name": {"type": "webhook", "url": "https://h.example/x"}}
-        assert "channel names" in joined(d)
+        assert "channel name must match" in refused(d, "bad name")
         ch = {"type": "webhook", "url": "https://h.example/x"}
         d["tenants"]["acme"]["channels"] = {f"c{i}": ch for i in range(21)}
         assert "channels" in joined(d)
@@ -1116,6 +1177,9 @@ class TestTenantsAndLint:
         for needle in ("tenant gamma: has no operators", "has no agents", "policy_file /nonexistent/p.json does not exist",
                        "SOME_SECRET_ENV is not set", "not before gate_timeout_s", "key file", "tenant beta: has no agents"):
             assert needle in w, needle
+        # D-NEXT robustness (B16): the notifier REFUSES to send without the secret (secret_unavailable); lint must say so, not "unsigned"
+        assert "unsigned" not in w
+        assert "channel c: environment variable SOME_SECRET_ENV is not set: nothing is sent on this channel" in w, w
 
     def test_lint_no_decider(self):
         d = base_data()

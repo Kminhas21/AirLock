@@ -273,9 +273,10 @@ def test_process_wide_embedder_is_shared_between_sessions():
 # ---------------------------------------------------------------- /health
 async def test_health_reports_active_monitor_embedder_and_error_count(monkeypatch):
     _real_minilm_or_skip()
+    monkeypatch.setenv("SENTINEL_WS_TOKEN", "tk")            # credentials configured (else: degraded, no_credentials)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.get("/health")
-    assert r.json() == {"status": "ok", "monitor": "action_sim", "requested_monitor": "action_sim", "registry": None, "embedder": "minilm", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None}
+    assert r.json() == {"status": "ok", "reasons": [], "monitor": "action_sim", "requested_monitor": "action_sim", "registry": None, "embedder": "minilm", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None}
     pm._count_error()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.get("/health")).json()["monitor_errors"] == 1
@@ -283,10 +284,11 @@ async def test_health_reports_active_monitor_embedder_and_error_count(monkeypatc
 
 async def test_health_shows_the_fallback_not_the_request(monkeypatch):
     monkeypatch.setenv("SENTINEL_EMBEDDER", "stub")
+    monkeypatch.setenv("SENTINEL_WS_TOKEN", "tk")            # credentials configured (else: degraded, no_credentials)
     live_drift._reset_embedder_cache()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.get("/health")
-    assert r.json() == {"status": "ok", "monitor": "rules", "requested_monitor": "action_sim", "registry": None, "embedder": "stub", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None}
+    assert r.json() == {"status": "degraded", "reasons": ["monitor_fallback"], "monitor": "rules", "requested_monitor": "action_sim", "registry": None, "embedder": "stub", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None}
 
 
 # ---------------------------------------------------------------- embedder default

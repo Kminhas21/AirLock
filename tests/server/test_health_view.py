@@ -50,7 +50,7 @@ async def _health(monkeypatch, env, params=None, headers=None):
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    monkeypatch.setenv("SENTINEL_EMBEDDER", "stub")
+    monkeypatch.setenv("SENTINEL_EMBEDDER", "minilm")        # matches INFO (monitor_info is faked: nothing is loaded)
     monkeypatch.setattr(live_drift, "monitor_info", lambda: INFO)
     import main
     monkeypatch.setattr(main, "monitor_info", lambda: INFO)
@@ -60,7 +60,10 @@ async def _health(monkeypatch, env, params=None, headers=None):
 
 async def test_endpoint_is_public_view_by_default(monkeypatch):
     body = await _health(monkeypatch, {})
-    assert body["registry"]["path"] == "registry.json" and body["status"] == "ok"
+    assert body["registry"]["path"] == "registry.json"
+    # no SENTINEL_WS_TOKEN, no identity file: the inbox/proxy sockets refuse everyone -> degraded, 200, that one reason
+    assert body["status"] == "degraded" and body["reasons"] == ["no_credentials"]
+    assert (await _health(monkeypatch, {"SENTINEL_WS_TOKEN": "s3"}))["status"] == "ok"
     assert body["last_session_fallback"].endswith("ValueError")
 
 
