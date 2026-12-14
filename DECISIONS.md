@@ -565,7 +565,6 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
-
 ## D35: /health tells the truth: `ok` / `degraded` / `unavailable` (HTTP 503) (review B10, "health-truth")
 Problem: `/health` always answered 200 `"status":"ok"`, also while the hub refused EVERY proxy session (an event log that does not open or
 verify under the current `SENTINEL_LOG_KEY`: every hello gets `log_unavailable`; an unusable `SENTINEL_IDENTITY_FILE`: every connection is
@@ -591,3 +590,28 @@ HEALTHCHECK (urlopen fails on 503, unchanged command), setup_ec2.sh (prints `/he
 `degraded` (`monitor_fallback`, `embedder_fallback`) but still healthy.
 Tests: tests/server/test_health_status.py (pure table + app level, each condition, 503, public/detail), tests/docker/test_deploy_aws.py,
 tests/e2e/test_eventlog_end_to_end.py (a real backend on a tampered log answers 503).
+
+## D36: the demo-agent socket `/ws` requires a signed-in approver/admin in identity mode (review B6)
+Problem: `/ws` (the built-in demo agent, Session tab) checked only `SENTINEL_WS_TOKEN`. In identity mode (`SENTINEL_IDENTITY_FILE`, no
+legacy token: the Docker and AWS default) it was open, and a client that sends no Origin header (any non-browser) could run full agent
+sessions, live ones on the operator's OpenRouter/Ollama bill. Legacy `?token=` URLs also landed in uvicorn's log lines.
+Decision: identity mode = the SAME credential mechanism as `/inbox/ws` (`inbox_hub._authenticate`: `Authorization: Bearer` header or an
+`{"event":"auth","token"}` first frame within 5 s; `?token=` ignored; same per-address throttle; failures audited as `auth_failed`), then the
+role must be **approver or admin** (`auth.DEMO_ROLES`): running the agent spends the model budget and drives the human gate, which is a
+decide-level act. A viewer is refused (`auth_error` `forbidden`, audited with reason `forbidden`, credential not throttled). The operator
+`servers` allowlist does NOT apply: the demo agent touches only the in-process mock environment, no MCP server. Success sends `auth_ok`
+(as the Inbox does) before the session; refusals send `auth_error` (nothing on a first-frame timeout) and close 1008, always before the
+agent or replay runs. An unusable identity file refuses `/ws` too. Legacy token mode is unchanged (`?token=`, checked before the handshake).
+Neither set: `/ws` stays OPEN (unlike the inbox sockets, which refuse) because the documented local flows depend on it (RUNNING section 4,
+journeys j1/j10, e2e live.spec run with neither); it is local development only (the Docker entrypoint refuses to start without
+credentials) and the server logs a loud `UNAUTHENTICATED` warning at startup and on the first connection. One leading `auth` frame is
+skipped in every mode so the UI can always send the stored credential. `auth.install_log_redaction` redacts `token=` in `uvicorn.access` /
+`uvicorn.error` records, whatever the key's spelling (`%74oken=`, `tok%65n=`, `token%3D...`: Starlette percent-decodes the key). UI: one shared operator credential (`lib/credential.operatorCredentials`) for both sockets; the Session tab sends it
+as the first frame (`lib/sessionAuth`, driven by the `auth` option of B14's `lib/sessionSocket`, where its socket paths are unit-tested), a refusal stops reconnecting and shows `session-signin-required` with a link to the Inbox sign-in;
+the Session socket is re-opened whenever the stored credential is not the one it opened with (found by a real-browser check: a
+socket opened during a sign-out carried the next Run with NO credential, got `unauthorized`, and that wiped the approver signed in
+meanwhile). The stored credential is dropped ONLY on an explicit `auth_error` "unauthorized" for the credential that connection sent; a
+1008 without `auth_error` (first-frame timeout on a slow link) keeps it and reconnects. Merge review (B6 into B14's sessionSocket): the socket's own clear() of a rejected credential no longer
+counts as a sign-in (it re-opened the socket and swallowed "not accepted"); a close is a refusal only while no OTHER credential is
+stored (a server 1008 racing a sign-in reconnects with it); a replaced or disposed socket's late events are ignored.
+Mutants W1-W3, FW4-FW8.

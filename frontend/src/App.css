@@ -733,6 +733,9 @@
 .inbox-signin { display: flex; flex-direction: column; gap: 8px; max-width: 420px; margin-top: 16px; }
 .inbox-signin-error { font-size: 13px; color: #fca5a5; }
 
+/* Session tab refused state (identity mode: /ws needs a signed-in approver/admin) */
+.session-signin { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 16px; padding: 10px 14px; border: 1px solid #f59e0b; border-radius: 6px; background: rgba(245, 158, 11, 0.08); font-size: 14px; }
+.session-signin button { padding: 6px 12px; cursor: pointer; }
 /* B14: Session-tab errors (role=alert) and the stale pending node after a dropped connection */
 .session-error { display: flex; align-items: center; gap: 12px; margin: 8px 16px 0; padding: 8px 12px; border: 2px solid #ef4444; border-radius: 6px; background: rgba(239, 68, 68, 0.15); color: #fecaca; font-size: 13px; overflow-wrap: anywhere; }
 .session-error-text { flex: 1; min-width: 0; }

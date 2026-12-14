@@ -21,6 +21,8 @@ The file stores only SHA-256 digests of tokens (0600, atomic writes, `.bak`). Lo
 ## Roles and tenants
 `viewer` sees; `approver` approves/denies; `admin` also creates standing rules. A tenant's operators see ONLY their tenant's sessions, calls, alerts, history and rule results; a decision on another tenant's call is silently ignored. Operator `servers` globs limit which downstream servers they may decide for; agent `servers` globs limit what a proxy may declare (`forbidden_server`). Session ids are scoped per tenant. Per tenant you can set `policy_file` and `gate_timeout_s`.
 
+The built-in demo agent socket (`/ws`, the Session tab) is covered too: in identity mode it runs only for a signed-in operator with role `approver` or `admin` (viewer: refused with `auth_error` `forbidden`; agents: refused), credential in the `Authorization: Bearer` header or an `{"event":"auth"}` first frame, never `?token=`; the operator `servers` globs do not apply (it calls no MCP server). Same lockout and `auth_failed` audit as the Inbox (a viewer refusal is audited with reason `forbidden`). DECISIONS D36.
+
 ## Escalation and notifications
 `escalation.levels: [{"after_s": 60, "notify": ["oncall"]}, ...]`: when a held call is still unanswered at each level its card is marked Escalated and the named channels are notified (an empty `notify` only marks the card). The gate timeout (deny) still applies at the end.
 Channels are webhooks (`json` or `slack` body), https only (plain http to loopback only with `allow_http_loopback: true`), optional `secret_env` for an HMAC signature header (an unavailable secret means the channel does not send, never unsigned), redirects off, private addresses refused unless `allow_private`, 5 s timeout, 2 retries, circuit breaker.
@@ -54,7 +56,7 @@ so a revocation that lands while a client is still connecting is never let in.
 - The brute-force lockout survives a reload.
 
 ## Fail closed
-An unusable identity file refuses EVERY inbox and proxy connection (with an ERROR in the log) instead of falling back to open access. This holds
+An unusable identity file refuses EVERY inbox, proxy and demo-agent (`/ws`) connection (with an ERROR in the log) instead of falling back to open access. This holds
 for a reload too: if the file becomes unusable (bad JSON, schema errors, unreadable, missing) every NEW connection and every decision is refused at
 once (one ERROR per outage); open sockets are closed only if the file is still unusable on a re-read about 1 s later, so a half-written file from a
 non-atomic editor or `cp` does not log everyone out. During that window a decision is refused with `inbox_forbidden {reason: identity_unavailable}` (the

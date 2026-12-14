@@ -1,8 +1,11 @@
-"""WebSocket access control (A1 / bug B3). Pure: no FastAPI/Starlette imports."""
+"""WebSocket access control (A1 / bug B3, B6). Pure: no FastAPI/Starlette imports."""
 from __future__ import annotations
 
 import hmac
+import logging
 import os
+import re
+from urllib.parse import unquote_plus
 from dataclasses import dataclass
 from typing import Mapping
 
@@ -36,3 +39,54 @@ def check_ws_access(
     if not hmac.compare_digest((token or "").encode(), expected.encode()):
         return AccessResult(False, "bad_token")
     return AccessResult(True, "ok")
+
+
+# ---------------------------------------------------------------------------- /ws (demo agent) roles (review B6)
+# In identity mode the built-in demo agent runs only for an authenticated OPERATOR whose role may decide calls: it spends the
+# operator's model budget (OpenRouter / Ollama) and drives the human gate. A viewer cannot run it. The per-operator `servers`
+# allowlist does not apply: the demo agent calls no MCP server, only the in-process mock environment.
+DEMO_ROLES = ("approver", "admin")
+
+
+def demo_role_allowed(principal) -> bool:
+    return getattr(principal, "kind", None) == "operator" and getattr(principal, "role", None) in DEMO_ROLES
+
+
+# ---------------------------------------------------------------------------- ?token= never reaches a log line
+_QUERY = re.compile(r"\?([^\s\"'#]*)")
+_REDACTED = "token=[redacted]"
+
+
+def _redact_segment(seg: str) -> str:
+    # Starlette (parse_qsl) splits on '&', then on the first RAW '=', then percent-decodes the key: '%74oken=' and 'tok%65n=' are the
+    # token too. A segment without a raw '=' ('token%3Dabc') is not, but it still carries the secret, so it is judged decoded.
+    key = seg.split("=", 1)[0] if "=" in seg else unquote_plus(seg).split("=", 1)[0]
+    return _REDACTED if unquote_plus(key) == "token" else seg
+
+
+def redact_query_token(text: str) -> str:
+    """'/ws?token=s3cret&x=1' -> '/ws?token=[redacted]&x=1' (legacy mode URLs carry the shared token), whatever the key's spelling."""
+    if "?" not in text:
+        return text
+    return _QUERY.sub(lambda m: "?" + "&".join(_redact_segment(g) for g in m.group(1).split("&")), text)
+
+
+class QueryTokenRedactor(logging.Filter):
+    """Redacts ?token= in a record's message and string args (uvicorn's access line and its websocket accept/reject lines)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if isinstance(record.msg, str) and "?" in record.msg:
+                record.msg = redact_query_token(record.msg)
+            if isinstance(record.args, tuple):
+                record.args = tuple(redact_query_token(a) if isinstance(a, str) and "?" in a else a for a in record.args)
+        except Exception:  # noqa: BLE001 - a log filter must never drop or break a log line
+            pass
+        return True
+
+
+def install_log_redaction(names=("uvicorn.access", "uvicorn.error")) -> None:
+    for name in names:
+        lg = logging.getLogger(name)
+        if not any(isinstance(f, QueryTokenRedactor) for f in lg.filters):
+            lg.addFilter(QueryTokenRedactor())
