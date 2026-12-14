@@ -54,6 +54,9 @@ export function createSessionSocket(deps: SessionSocketDeps) {
   // True once a terminal event arrived: the server closing the socket is then expected.
   let sessionEnded = false;
   let disposed = false;
+  // True while auth.onMessage runs: its own creds.clear() (a rejected credential) notifies the store's subscribers synchronously,
+  // and that is not a sign-in by the user (re-opening here would swallow the "unauthorized" refusal and reconnect with nothing).
+  let inAuthMessage = false;
 
   const handlers: EventHandlers = {
     ...deps.handlers,
@@ -67,6 +70,10 @@ export function createSessionSocket(deps: SessionSocketDeps) {
     if (disposed) return;
     if (ws && (ws.readyState === OPEN || ws.readyState === CONNECTING)) return;
     deps.auth?.connecting(); // a socket that closes before it opens must not inherit the last connection's auth_error
+    if (ws) {
+      // a replaced (closing / closed) socket must never report again
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+    }
     const sock = deps.makeSocket(deps.url);
     ws = sock;
 
@@ -85,11 +92,19 @@ export function createSessionSocket(deps: SessionSocketDeps) {
         console.warn("[WS] Ignoring non-JSON message");
         return;
       }
-      if (deps.auth?.onMessage(data)) return; // auth_ok / auth_error: not session events
+      if (deps.auth) {
+        inAuthMessage = true;
+        try {
+          if (deps.auth.onMessage(data)) return; // auth_ok / auth_error: not session events
+        } finally {
+          inAuthMessage = false;
+        }
+      }
       routeEvent(data, handlers);
     };
 
     sock.onclose = (ev) => {
+      if (sock !== ws || disposed) return; // a stale socket (replaced or disposed)
       const refused = deps.auth ? deps.auth.onClose(ev?.code ?? 1006) : null;
       if (refused !== null) {
         // no reconnect loop against a server that wants a (different) credential; credentialChanged() re-opens.
@@ -109,6 +124,7 @@ export function createSessionSocket(deps: SessionSocketDeps) {
     };
 
     sock.onerror = () => {
+      if (sock !== ws || disposed) return;
       sock.close();
     };
   }
@@ -129,7 +145,7 @@ export function createSessionSocket(deps: SessionSocketDeps) {
    *  (a socket opened during a sign-out would otherwise carry the next Run with NO credential and be refused), or it was refused. */
   function credentialChanged(): void {
     const auth = deps.auth;
-    if (disposed || !auth) return;
+    if (disposed || !auth || inAuthMessage) return;
     if (auth.refusal() === null && !auth.credentialChanged()) return;
     auth.clearRefusal();
     deps.onAuthRefused?.(null);

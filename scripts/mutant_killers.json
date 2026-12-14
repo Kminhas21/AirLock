@@ -508,6 +508,25 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FW7 the Session socket's own clear() of a rejected credential re-opens it: 'not accepted' is never shown, it reconnects with nothing": {
+   "hash": "0168261cf24095e776b0d13fbe31ae9194498ce463154526d37df5bb127f997a",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FW8 a server 1008 racing a sign-in is read as a refusal: the Session socket stays down with a credential stored": {
+   "hash": "da2d62b780258f09107354529b995362000192d8b227f41ffdd41fc3404c2e35",
+   "killers": [
+    "frontend/src/lib/sessionAuth.test.ts",
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "G1 preflight: an HTTPS proxy without the Docker build CA passes (the build then fails hours later)": {
    "hash": "facae3eb90897c500bd6cafd6ae60052aa57ce666f6a52b549d84c5f42be1e45",
    "killers": [
@@ -2777,6 +2796,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "a6a6490750ae4b48b161139c4764c3762c42be3443bc302eca419d7486ff03cb",
+ "mutants_hash": "eaa61f760e083cfe667420b0662e181958b27c1bd9ac2f45fa78756fbe951f78",
  "schema": 1
 }

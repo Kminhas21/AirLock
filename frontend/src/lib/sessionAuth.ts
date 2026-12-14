@@ -80,6 +80,10 @@ export function createSessionAuth(legacyMode: boolean, creds: CredentialStore): 
     },
     onClose(code) {
       if (legacyMode) return null;
+      const stored = creds.get();
+      // signed in / switched while this socket was closing (the server's 1008 raced our own close): not a refusal of the
+      // credential now stored; reconnect with it. (Our own clear() after "unauthorized" leaves null: that refusal stands.)
+      if (stored !== null && stored !== usedCredential) return null;
       if (errorReason) {
         // "unauthorized" for a connection that sent no credential means "nobody signed in", not "credential rejected"
         refused = errorReason === "unauthorized" && !sentCredential ? "signin_required" : errorReason;

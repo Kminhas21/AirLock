@@ -586,4 +586,7 @@ as the first frame (`lib/sessionAuth`, driven by the `auth` option of B14's `lib
 the Session socket is re-opened whenever the stored credential is not the one it opened with (found by a real-browser check: a
 socket opened during a sign-out carried the next Run with NO credential, got `unauthorized`, and that wiped the approver signed in
 meanwhile). The stored credential is dropped ONLY on an explicit `auth_error` "unauthorized" for the credential that connection sent; a
-1008 without `auth_error` (first-frame timeout on a slow link) keeps it and reconnects. Mutants W1-W3, FW4-FW6.
+1008 without `auth_error` (first-frame timeout on a slow link) keeps it and reconnects. Merge review (B6 into B14's sessionSocket): the socket's own clear() of a rejected credential no longer
+counts as a sign-in (it re-opened the socket and swallowed "not accepted"); a close is a refusal only while no OTHER credential is
+stored (a server 1008 racing a sign-in reconnects with it); a replaced or disposed socket's late events are ignored.
+Mutants W1-W3, FW4-FW8.

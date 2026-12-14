@@ -320,3 +320,112 @@ describe("sessionSocket: operator sign-in on /ws (review B6, identity mode)", ()
     expect(sockets).toHaveLength(1);
   });
 });
+
+/** A browser-like socket: close() only starts the closing handshake; the close event arrives later (fin). */
+class AsyncFakeSocket extends FakeSocket {
+  close() { if (this.readyState >= 2) return; this.readyState = 2; }
+  fin(code: number) { this.readyState = 3; this.onclose?.({ code }); }
+}
+
+/** Wired as hooks/useWebSocket wires it: the credential store's subscriber calls credentialChanged() synchronously. */
+function setupSubscribed() {
+  const sockets: AsyncFakeSocket[] = [];
+  const timers: Array<() => void> = [];
+  const handlers: EventHandlers = {
+    onReasoning: vi.fn(), onToolPending: vi.fn(), onToolResolved: vi.fn(), onDriftUpdate: vi.fn(), onAlignmentAlert: vi.fn(),
+    setIsRunning: vi.fn(), onError: vi.fn(), onUnknown: vi.fn(),
+  };
+  const onDropMidSession = vi.fn();
+  const onAuthRefused = vi.fn<(r: SessionRefusal | null) => void>();
+  const creds = createCredentialStore(memStorage());
+  const ctl = createSessionSocket({
+    url: "ws://x/ws",
+    makeSocket: () => { const s = new AsyncFakeSocket(); sockets.push(s); return s; },
+    handlers, onStatus: vi.fn(), onDropMidSession,
+    schedule: (fn) => { timers.push(fn); return timers.length; },
+    cancel: () => {},
+    auth: createSessionAuth(false, creds),
+    onAuthRefused,
+  });
+  creds.subscribe(() => ctl.credentialChanged());
+  return { ctl, sockets, timers, handlers, onDropMidSession, onAuthRefused, creds };
+}
+
+describe("sessionSocket with a subscribed credential store (review of the B6/B14 merge)", () => {
+  it("auth_error unauthorized: the socket's own creds.clear() does not swallow the refusal (shown, no reconnect)", () => {
+    const { ctl, sockets, timers, onAuthRefused, creds } = setupSubscribed();
+    creds.set("tok-wrong");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_error", reason: "unauthorized" });
+    expect(creds.get()).toBeNull();
+    expect(sockets[0].readyState).toBe(1);      // not closed by our own clear()
+    sockets[0].fin(1008);
+    expect(onAuthRefused).toHaveBeenLastCalledWith("unauthorized");
+    expect(timers).toHaveLength(0);
+    expect(sockets).toHaveLength(1);
+  });
+  it("after an unauthorized refusal, a new sign-in re-opens with the new credential", () => {
+    const { ctl, sockets, onAuthRefused, creds } = setupSubscribed();
+    creds.set("tok-wrong");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_error", reason: "unauthorized" });
+    sockets[0].fin(1008);
+    creds.set("tok-alice");
+    expect(onAuthRefused).toHaveBeenLastCalledWith(null);
+    expect(sockets).toHaveLength(2);
+    sockets[1].open();
+    expect(sockets[1].sent).toEqual([AUTH_ALICE]);
+  });
+  it("a server 1008 racing a sign-in (socket opened without a credential) reconnects with the new credential", () => {
+    const { ctl, sockets, timers, onAuthRefused, creds } = setupSubscribed();
+    ctl.connect();
+    sockets[0].open();                           // no credential yet
+    creds.set("tok-alice");                      // sign-in: our close() starts...
+    sockets[0].fin(1008);                        // ...but the server's first-frame-timeout 1008 lands first
+    expect(onAuthRefused).not.toHaveBeenCalledWith("signin_required");
+    expect(timers).toHaveLength(1);
+    timers[0]();
+    sockets[1].open();
+    expect(sockets[1].sent).toEqual([AUTH_ALICE]);
+  });
+  it("a forbidden refusal racing a switch to another operator reconnects instead of showing forbidden", () => {
+    const { ctl, sockets, timers, onAuthRefused, creds } = setupSubscribed();
+    creds.set("tok-carol");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_error", reason: "forbidden" });
+    creds.set("tok-alice");
+    sockets[0].fin(1008);
+    expect(onAuthRefused).not.toHaveBeenCalledWith("forbidden");
+    expect(timers).toHaveLength(1);
+  });
+  it("nothing fires from a socket after dispose", () => {
+    const { ctl, sockets, timers, onDropMidSession, handlers } = setupSubscribed();
+    ctl.connect();
+    sockets[0].open();
+    const late = sockets[0].onclose;
+    const lateErr = sockets[0].onerror;
+    ctl.dispose();
+    late?.({ code: 1006 });
+    lateErr?.();
+    expect(onDropMidSession).not.toHaveBeenCalled();
+    expect(timers).toHaveLength(0);
+    expect(handlers.setIsRunning).not.toHaveBeenCalled();
+  });
+  it("a replaced socket's late close event does nothing (its handlers are dropped too)", () => {
+    const { ctl, sockets, timers, onDropMidSession, creds } = setupSubscribed();
+    creds.set("tok-a");
+    ctl.connect();
+    sockets[0].open();
+    const late = sockets[0].onclose;
+    sockets[0].readyState = 3;                   // closed, event not delivered yet
+    creds.set("tok-b");                          // connects a new socket directly
+    expect(sockets).toHaveLength(2);
+    expect(sockets[0].onclose).toBeNull();
+    late?.({ code: 1006 });
+    expect(onDropMidSession).not.toHaveBeenCalled();
+    expect(timers).toHaveLength(0);
+  });
+});

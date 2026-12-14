@@ -109,7 +109,9 @@ describe("B6 browser race: sign-out then sign-in while a credential-less socket 
     creds.set("tok-alice");                 // the approver signs in on the Inbox tab
     a.onMessage({ event: "auth_error", reason: "unauthorized" });   // Run sent start_task as the first frame
     expect(creds.get()).toBe("tok-alice");
-    expect(a.onClose(1008)).toBe("signin_required");
+    // the credential stored now was never judged: not a refusal, reconnect with it (merge review, item 2)
+    expect(a.onClose(1008)).toBeNull();
+    expect(a.refusal()).toBeNull();
   });
   it("the socket must be re-opened when the stored credential is not the one this connection authenticated with", () => {
     const creds = createCredentialStore(fake());
@@ -147,6 +149,33 @@ describe("a stale refusal never outlives a new connection attempt", () => {
     a.onClose(1008);
     a.clearRefusal();
     expect(a.onClose(1006)).toBeNull();
+  });
+});
+
+describe("a refusal is about the credential this socket used", () => {
+  it("1008 with no credential sent, but a sign-in landed meanwhile: reconnect, not signin_required", () => {
+    const creds = createCredentialStore(fake());
+    const a = createSessionAuth(false, creds);
+    a.openFrames();
+    creds.set("tok-alice");
+    expect(a.onClose(1008)).toBeNull();
+  });
+  it("our own clear() after unauthorized leaves nothing stored: the refusal stands", () => {
+    const creds = createCredentialStore(fake());
+    creds.set("tok-wrong");
+    const a = createSessionAuth(false, creds);
+    a.openFrames();
+    a.onMessage({ event: "auth_error", reason: "unauthorized" });
+    expect(a.onClose(1008)).toBe("unauthorized");
+  });
+  it("a sign-out while closing keeps the refusal (nothing new to try)", () => {
+    const creds = createCredentialStore(fake());
+    creds.set("tok-carol");
+    const a = createSessionAuth(false, creds);
+    a.openFrames();
+    a.onMessage({ event: "auth_error", reason: "forbidden" });
+    creds.clear();
+    expect(a.onClose(1008)).toBe("forbidden");
   });
 });
 

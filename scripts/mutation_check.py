@@ -597,6 +597,10 @@ FRONTEND_MUTANTS = [
      "} else if (code === 1008 && authOk === null && !sawSessionEvent && !sentCredential) {", "} else if (false) {", 1),
     ("FW6 the Session socket keeps a connection opened with an older (or no) credential after a sign-in (Run is refused, B6 browser race)",
      "frontend/src/lib/sessionAuth.ts", "credentialChanged: () => !legacyMode && creds.get() !== usedCredential,", "credentialChanged: () => false,", 1),
+    ("FW7 the Session socket's own clear() of a rejected credential re-opens it: 'not accepted' is never shown, it reconnects with nothing",
+     "frontend/src/lib/sessionSocket.ts", "if (disposed || !auth || inAuthMessage) return;", "if (disposed || !auth) return;", 1),
+    ("FW8 a server 1008 racing a sign-in is read as a refusal: the Session socket stays down with a credential stored",
+     "frontend/src/lib/sessionAuth.ts", "if (stored !== null && stored !== usedCredential) return null;", "if (false) return null;", 1),
 ]
 
 
