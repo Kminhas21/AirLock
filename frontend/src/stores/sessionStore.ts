@@ -71,6 +71,10 @@ interface SessionState {
   // Session
   isRunning: boolean;
   selectedNodeId: string | null;
+  /** B14: why the last run failed or stopped (server error, failed ending, lost connection); shown in a role=alert region. */
+  sessionError: string | null;
+  /** B14: the socket dropped mid-session; the server-side session is gone, so pending nodes can no longer be decided. */
+  connectionLost: boolean;
 
   // Actions — these are functions that update the state
   handleReasoningEvent: (e: ReasoningEvent) => void;
@@ -80,6 +84,11 @@ interface SessionState {
   handleAlignmentAlertEvent: (e: AlignmentAlertEvent) => void;
   setSelectedNode: (id: string | null) => void;
   setIsRunning: (running: boolean) => void;
+  setSessionError: (message: string | null) => void;
+  /** An `error` event or a failed ending: show it, stop running, and close a pending decision (the server-side gate is gone). */
+  endSessionWithError: (message: string) => void;
+  /** The socket closed with no terminal event. A no-op unless a session was running or waiting on a decision. */
+  markConnectionLost: () => void;
   reset: () => void;
 }
 
@@ -102,6 +111,8 @@ export const useSessionStore = create<SessionState>((set) => ({
   activeAlert: null,
   isRunning: false,
   selectedNodeId: null,
+  sessionError: null,
+  connectionLost: false,
 
   // --- Action: handle a "reasoning" event from the server ---
   // Adds a blue reasoning node to the kill chain graph.
@@ -245,6 +256,26 @@ export const useSessionStore = create<SessionState>((set) => ({
   // --- Action: set running state ---
   setIsRunning: (running) => set({ isRunning: running }),
 
+  setSessionError: (message) => set({ sessionError: message }),
+
+  endSessionWithError: (message) =>
+    set((state) => ({
+      isRunning: false,
+      sessionError: message,
+      connectionLost: state.connectionLost || state.pendingNodeId !== null,
+    })),
+
+  markConnectionLost: () =>
+    set((state) =>
+      state.isRunning || state.pendingNodeId !== null
+        ? {
+            isRunning: false,
+            connectionLost: true,
+            sessionError: "Connection to the server was lost: this session has ended and its pending decision can no longer be sent. Run again.",
+          }
+        : {}
+    ),
+
   // --- Action: reset everything for a new session ---
   reset: () => {
     nodeYCounter = 0;
@@ -258,6 +289,8 @@ export const useSessionStore = create<SessionState>((set) => ({
       activeAlert: null,
       isRunning: false,
       selectedNodeId: null,
+      sessionError: null,
+      connectionLost: false,
     });
   },
 }));
