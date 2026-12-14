@@ -217,8 +217,8 @@ SENTINEL_MONITOR_THRESHOLD=0.7          # UNCALIBRATED override, see below
 The v3 detectors are selected the same way (`SENTINEL_MONITOR=registry_learned_e` or `registry_learned_dropout`, frozen D9b / D9c)
 and read their frozen parameters from `SENTINEL_REGISTRY_MODEL_V3` (default `eval/results_registry_v3/frozen_registry_models_v3.json`).
 They share every rule below (registry file, lint, content-hash cache, fallback to `action_sim`; with the stub embedder the chain
-ends at `rules`, because `action_sim` needs real embeddings too), plus: a registry with no entries counts as
-no registry, `GET /health` adds `frozen_model` (`{"path", "sha256", "schema_version"}`), and the alert text ends with
+ends at `rules`, because `action_sim` needs real embeddings too; in every registry mode, D8 and D9 included, a registry with no
+entries counts as no registry), plus: `GET /health` adds `frozen_model` (`{"path", "sha256", "schema_version"}`), and the alert text ends with
 `Monitor: <mode> (frozen, provisional: see DECISIONS D10)`. Read the section "What the v3 evaluation showed" before relying on them.
 
 ### Writing a registry

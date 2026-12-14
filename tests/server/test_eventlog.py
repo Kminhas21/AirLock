@@ -46,6 +46,10 @@ def ref_mac(key, seq, h):
     return hmac.new(key, f"{seq}\n{h}".encode(), hashlib.sha256).hexdigest()
 
 
+def ref_record_mac(key, seq, h):
+    return hmac.new(key, f"sentinel-event-v2\n{seq}\n{h}".encode(), hashlib.sha256).hexdigest()
+
+
 def proposed(i, **extra):
     p = {"server": "fs", "tool": "write_file", "args": {"path": f"/project/{i}"}, "auto": False, "alerts": [], "policy": None}
     p.update(extra)
@@ -121,7 +125,8 @@ def rebuild(path, mutate=None, *, key=None, anchor=False):
                 anchor_lines.append(f"{i - 1} {prev} {payload.get('mac') or '-'}\n")
             text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
             h = ref_hash(prev, i, r[1], r[2], r[3], r[4], payload)
-            c.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)", (i, r[1], r[2], r[3], r[4], text, prev, h))
+            c.execute("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash, mac) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (i, r[1], r[2], r[3], r[4], text, prev, h, ref_record_mac(key, i, h) if key is not None else None))
             prev = h
         c.execute("UPDATE head SET seq = ?, hash = ?", (len(rs), prev))
     finally:
@@ -176,9 +181,9 @@ class TestBasics:
         c = raw(path)
         cols = [(r[1], r[2]) for r in c.execute("PRAGMA table_info(events)")]
         assert cols == [("seq", "INTEGER"), ("ts", "REAL"), ("session_id", "TEXT"), ("call_id", "TEXT"), ("kind", "TEXT"),
-                        ("payload", "TEXT"), ("prev_hash", "TEXT"), ("hash", "TEXT")]
+                        ("payload", "TEXT"), ("prev_hash", "TEXT"), ("hash", "TEXT"), ("mac", "TEXT")]
         assert "AUTOINCREMENT" in c.execute("SELECT sql FROM sqlite_master WHERE name='events'").fetchone()[0]
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 2
         c.close()
 
     def test_wal_and_sync_full(self, tmp_path):
@@ -707,6 +712,51 @@ class TestRecovery:
         assert s.verify().ok
         s.close()
 
+    # B21: a call denied at restart must reach its OWN tenant's history (and nobody else's)
+    def _pending_in_tenants(self, tmp_path, proposals):
+        path = str(tmp_path / "e.db")
+        s = EventStore(path, clock=Clock())
+        s.open()
+        for sid, cid, extra in proposals:
+            s.append("call_proposed", session_id=sid, call_id=cid, payload=proposed(0, **extra))
+        s.close()
+        s = EventStore(path, clock=Clock(5000))
+        s.open()
+        return s
+
+    def test_restart_decision_carries_the_proposals_tenant(self, tmp_path):
+        s = self._pending_in_tenants(tmp_path, [("acme/s", "a1", {"tenant": "acme"}), ("globex/s", "g1", {"tenant": "globex"})])
+        decs = {e.call_id: e.payload for e in s.events() if e.kind == "decision"}
+        assert decs["a1"] == {"decision": "deny", "reason": "restart", "actor": "system", "rule_id": None, "policy_digest": None,
+                              "operator": None, "tenant": "acme"}
+        assert decs["g1"]["tenant"] == "globex"
+        acme = s.recent_resolved(50, "acme")
+        assert [(r["session_id"], r["call_id"], r["reason"]) for r in acme] == [("acme/s", "a1", "restart")]
+        assert [r["call_id"] for r in s.recent_resolved(50, "globex")] == ["g1"]
+        assert s.recent_resolved(50, "other") == []
+        assert s.verify().ok
+        s.close()
+
+    def test_restart_record_without_a_tenant_is_hidden_from_every_tenant(self, tmp_path):
+        # written before the fix (or in legacy mode): no tenant anywhere => never shown to a tenant, whatever the session id says
+        s = self._pending_in_tenants(tmp_path, [("acme/s", "a1", {}), ("acme/t", "a2", {"tenant": 5}), ("acme/u", "a3", {"tenant": ""})])
+        decs = {e.call_id: e.payload for e in s.events() if e.kind == "decision"}
+        assert all("tenant" not in decs[c] for c in ("a1", "a2", "a3"))
+        assert s.recent_resolved(50, "acme") == [] and s.recent_resolved(50, "") == []
+        assert {r["call_id"] for r in s.recent_resolved(50)} == {"a1", "a2", "a3"}           # unfiltered (legacy / CLI) still sees them
+        s.close()
+
+    def test_tenant_history_requires_the_tenants_session_prefix(self, tmp_path):
+        s = EventStore(str(tmp_path / "e.db"), clock=Clock())
+        s.open()
+        for sid, cid, tenant in (("globex/s", "x1", "acme"), ("acme/s", "x2", "globex"), ("acmeX/s", "x3", "acme"),
+                                 ("acme", "x4", "acme"), ("acme/s", "ok", "acme")):
+            s.append("call_proposed", session_id=sid, call_id=cid, payload=proposed(0))
+            s.append("decision", session_id=sid, call_id=cid, payload=decision() | {"tenant": tenant})
+        assert [r["call_id"] for r in s.recent_resolved(50, "acme")] == ["ok"]
+        assert s.recent_resolved(50, "globex") == []
+        s.close()
+
     def test_every_call_has_exactly_one_decision(self, tmp_path):
         path = self.make_with_pending(tmp_path)
         for _ in range(3):
@@ -1110,7 +1160,7 @@ class TestTamper:
     def test_forged_event_with_garbage_hash(self, tmp_path, mode):
         path = build(tmp_path, key=mode)
         last = rows(path)[-1]
-        sql(path, ("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)",
+        sql(path, ("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?)",
                    (last[0] + 1, 9e9, "s1", "forged", "proxy_hello", "{}", last[7], "ef" * 32)),
             ("UPDATE head SET seq = ?, hash = ?", (last[0] + 1, "ef" * 32)))
         r = report(path, key=mode)
@@ -1119,21 +1169,25 @@ class TestTamper:
     def test_forged_event_inserted_in_the_middle(self, tmp_path, mode):
         path = build(tmp_path, key=mode)
         sql(path, "UPDATE events SET seq = -seq - 1000 WHERE seq >= 5", "UPDATE events SET seq = -seq - 999 WHERE seq < 0",
-            ("INSERT INTO events VALUES (5, 1.0, 's1', 'forged', 'call_result', '{}', ?, ?)", ("11" * 32, "22" * 32)),
+            ("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) VALUES (5, 1.0, 's1', 'forged', 'call_result', '{}', ?, ?)", ("11" * 32, "22" * 32)),
             "UPDATE head SET seq = seq + 1")
         assert not report(path, key=mode).ok
 
-    def test_forged_valid_event_at_the_tail_is_not_detectable(self, tmp_path, mode):
-        """Documented limit: appending is not a protected operation; an event appended after the last checkpoint with a
-        correct hash (hashes are public) verifies.  Only a forged CHECKPOINT can be caught (next test)."""
+    def test_forged_valid_event_at_the_tail_is_detectable_only_when_keyed(self, tmp_path, mode):
+        """Documented limit WITHOUT a key: an event appended with a correct hash (hashes are public) verifies.  KEYED (B9),
+        every record needs a MAC, so the forged record (no MAC) fails."""
         path = build(tmp_path, key=mode)
         last = rows(path)[-1]
         payload = {"status": "ok", "summary": "forged"}
         h = ref_hash(last[7], last[0] + 1, 7.0, "s1", "c0", "call_result", payload)
-        sql(path, ("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)",
+        sql(path, ("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?)",
                    (last[0] + 1, 7.0, "s1", "c0", "call_result", json.dumps(payload, sort_keys=True, separators=(",", ":")), last[7], h)),
             ("UPDATE head SET seq = ?, hash = ?", (last[0] + 1, h)))
-        assert report(path, key=mode).ok
+        r = report(path, key=mode)
+        if mode is None:
+            assert r.ok
+        else:
+            assert not r.ok and r.first_bad_seq == last[0] + 1 and "record MAC is missing" in problems_text(r)
 
     def test_forged_checkpoint_without_key_has_bad_mac(self, tmp_path):
         path = build(tmp_path, key=KEY)
@@ -1143,7 +1197,7 @@ class TestTamper:
             last = rows(p)[-1]
             payload = {"upto_seq": last[0], "head_hash": last[7], "mac": mac}
             h = ref_hash(last[7], last[0] + 1, 8.0, None, None, "checkpoint", payload)
-            sql(p, ("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)",
+            sql(p, ("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?)",
                     (last[0] + 1, 8.0, None, None, "checkpoint", json.dumps(payload, sort_keys=True, separators=(",", ":")), last[7], h)),
                 ("UPDATE head SET seq = ?, hash = ?", (last[0] + 1, h)))
             r = report(p, key=KEY)
@@ -1154,7 +1208,7 @@ class TestTamper:
         last = rows(path)[-1]
         payload = {"upto_seq": 3, "head_hash": "00" * 32, "mac": None}
         h = ref_hash(last[7], last[0] + 1, 8.0, None, None, "checkpoint", payload)
-        sql(path, ("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)",
+        sql(path, ("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?)",
                    (last[0] + 1, 8.0, None, None, "checkpoint", json.dumps(payload, sort_keys=True, separators=(",", ":")), last[7], h)),
             ("UPDATE head SET seq = ?, hash = ?", (last[0] + 1, h)))
         r = report(path)
@@ -1343,7 +1397,7 @@ class TestTamper:
         last = rows(path)[-1]
         payload = {}
         h = ref_hash(last[7], last[0] + 1, 7.0, "s", None, "proxy_hello", payload)
-        sql(path, ("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)", (last[0] + 1, 7.0, "s", None, "proxy_hello", "{}", last[7], h)))
+        sql(path, ("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?)", (last[0] + 1, 7.0, "s", None, "proxy_hello", "{}", last[7], h)))
         r = report(path)
         assert not r.ok and "head record" in problems_text(r)
 
@@ -1368,7 +1422,7 @@ class TestTamper:
         last = rows(path)[-1]
         payload = {"decision": "approve"}
         h = ref_hash(last[7], last[0] + 1, 7.0, None, None, "decision", payload)
-        sql(path, ("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)",
+        sql(path, ("INSERT INTO events(seq, ts, session_id, call_id, kind, payload, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?)",
                    (last[0] + 1, 7.0, None, None, "decision", '{"decision":"approve"}', last[7], h)),
             ("UPDATE head SET seq = ?, hash = ?", (last[0] + 1, h)))
         assert "without session_id/call_id" in problems_text(report(path))

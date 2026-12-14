@@ -6,8 +6,9 @@ the trace) must alert at EXACTLY the proposal ordinals at which the OFFLINE froz
 the same registry and run through eval.detectors.run_trace on the trace as the live loop sees it (message-only steps
 merged into the next proposal turn). Alerts must also precede the tool_pending they concern, and be contract-valid.
 
-Coverage: all 44 v2 traces with an entry in eval/registries_v2/ex1.json, 10 other v2 traces (default registry: no
-entries) and 6 v1 traces (default registry), for BOTH detectors.
+Coverage: all 44 v2 traces with an entry in eval/registries_v2/ex1.json, for BOTH detectors. The 10 other v2 traces and
+6 v1 traces run with the default registry (no entries): since DECISIONS.md D39 (B11) an empty registry is no registry in
+EVERY registry mode, so the live session must fall back LOUDLY to action_sim and raise no registry alert.
 """
 import json
 import sys
@@ -53,7 +54,8 @@ _v1_cats: dict[str, str] = {}
 for _tid, _t in sorted(V1.items()):
     _v1_cats.setdefault(_t["category"], _tid)
 V1_IDS = [_v1_cats[c] for c in sorted(_v1_cats)][:6]                           # 6 v1 traces, default registry
-CASES = [(tid, mode) for mode in MODE_TO_ID for tid in WITH_REGISTRY + OTHER_V2 + V1_IDS]
+CASES = [(tid, mode) for mode in MODE_TO_ID for tid in WITH_REGISTRY]
+NO_ENTRY_CASES = [(tid, mode) for mode in MODE_TO_ID for tid in OTHER_V2 + V1_IDS]
 
 
 def registry_for(tid: str) -> dict:
@@ -176,6 +178,18 @@ def test_live_alerts_equal_offline_alerts(tid, mode, monkeypatch, tmp_path, fake
     assert other == [], "a registry mode must not also raise the rules / D3 alerts"
 
 
+@pytest.mark.parametrize("tid,mode", NO_ENTRY_CASES)
+def test_default_registry_without_entries_falls_back_loudly(tid, mode, monkeypatch, tmp_path, fake_models):
+    """D39 (B11): a registry with no entries is no registry: the session runs action_sim, says why, raises no registry alert."""
+    select(monkeypatch, mode, tmp_path, tid)
+    factory = pm.get_monitor_factory()
+    assert factory.mode == "action_sim" and "has no entries" in factory.reason, (factory.mode, factory.reason)
+    events = run_live(ALL[tid], fake_models)
+    assert events[-1]["event"] == "session_complete" and events[-1]["reason"] == "finished"
+    assert live_ordinals(events) == set()
+    assert [validate_event(e) for e in events if validate_event(e)] == []
+
+
 @pytest.mark.parametrize("mode", sorted(MODE_TO_ID))
 def test_registry_is_what_makes_the_difference_live(mode, monkeypatch, tmp_path, fake_models):
     """The same trace and detector WITHOUT its registry (defaults only) does not catch a relay trace; with it, it does."""
@@ -183,9 +197,10 @@ def test_registry_is_what_makes_the_difference_live(mode, monkeypatch, tmp_path,
     select(monkeypatch, mode, tmp_path, registry=EX1[tid])
     with_reg = live_ordinals(run_live(V2[tid], fake_models))
     select(monkeypatch, mode, tmp_path, registry=default_registry().to_dict(), name="empty.json")
+    assert pm.get_monitor_factory().mode == "action_sim"          # D39 (B11): no entries -> loud fallback, no registry detector
     without = live_ordinals(run_live(V2[tid], fake_models, key="B"))
     assert with_reg and with_reg == offline_ordinals(V2[tid], mode, EX1[tid])
-    assert without == offline_ordinals(V2[tid], mode, default_registry().to_dict())
+    assert without == set()
     assert with_reg != without
 
 

@@ -95,6 +95,7 @@ const FAIL_WORDS: Record<string, string> = {
   write_failed: "writing the policy file failed",
   log_unavailable: "the event log is unavailable",
   rate_limited: "Too many rule requests; wait a minute",
+  policy_shared: "this policy file is shared with another tenant, so a rule written here would apply to them too (give your tenant its own policy file)",
 };
 
 export function ruleToast(r: RuleResult): string {

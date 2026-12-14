@@ -38,7 +38,7 @@ def open_pair(client, ws_ui, ws_proxy):
     assert snap == {"event": "inbox_snapshot", "sessions": [], "recent": [],
                     "capabilities": {"policy_writable": False, "event_log": False}}
     ws_proxy.send_json(HELLO)
-    assert ws_proxy.receive_json() == {"event": "hello_ack", "session_id": "e2e"}
+    assert ws_proxy.receive_json() == {"event": "hello_ack", "session_id": "e2e", "gate_timeout_s": 30.0}
     # the open event carries the servers and the boundary (None when the proxy sent none) so an already-open UI never shows a sandboxed session as unsandboxed
     opened = ws_ui.receive_json()
     assert opened["event"] == "inbox_session" and opened["session_id"] == "e2e" and opened["state"] == "open"

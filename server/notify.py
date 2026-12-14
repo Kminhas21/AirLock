@@ -94,14 +94,19 @@ def _loopback_ip(ip) -> bool:
     return ip.is_loopback
 
 
-def validate_channel(name, obj) -> Channel:
-    """Strict parse of one channel config; raises ValueError carrying ALL messages (``.messages``)."""
+def validate_channel(name, obj, where: "str | None" = None) -> Channel:
+    """Strict parse of one channel config; raises ValueError carrying ALL messages (``.messages``).
+
+    The ONE channel validator: the identity file (``identity._check_tenant``) and the hub (``InboxHub._channel``) both call it, so a
+    channel the identity file accepts is exactly a channel this notifier will send on (DECISIONS.md D-NEXT robustness). ``where``
+    prefixes the messages (default ``channel '<name>'``)."""
     errors: list[str] = []
+    if where is None:
+        where = f"channel {name!r}" if isinstance(name, str) else "channel"
     if not isinstance(name, str) or not _NAME_RE.match(name):
-        errors.append("channel name must match ^[A-Za-z0-9._-]{1,40}$ (letters, digits, . _ -)")
+        errors.append(f"{where}: channel name must match ^[A-Za-z0-9._-]{{1,40}}$ (letters, digits, . _ -)")
     if not isinstance(obj, dict):
-        _raise(errors + ["channel must be an object"])
-    where = f"channel {name!r}" if isinstance(name, str) else "channel"
+        _raise(errors + [f"{where}: must be an object"])
     extra = sorted(str(k) for k in obj if k not in _KEYS)
     if extra:
         errors.append(f"{where}: unknown keys {extra}")

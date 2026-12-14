@@ -34,15 +34,27 @@ named file (not a directory, nothing beneath it), `{"path": "list"}` = list the 
 of this tool is a path" (an operator assertion). At most 20 keys, each listed in `when.arg_keys` (so `confine` needs `arg_keys`). A `paths` list gets
 one grant per entry (at most 64). When such a rule auto-allows a call, the MCP proxy runs it in a fresh worker that the kernel (Landlock) lets touch
 ONLY the named objects (rule 5). Floors (stricter only): an allow rule without `confine` asks (reason `unconfined`; `lint` warns and prints the map
-to add); a call with a path-slot argument (`path`, `paths`, `source`, `destination`, `directory`, `file`) that is not in the deciding rule's
-`confine` asks; a non-empty `confine` on a server the proxy cannot confine asks (reason `unconfinable`); a `default: allow` asks for a call with a
-path-slot argument. A custom argument name (`file_path`) is a path only if the rule lists it in `confine`; `lint` WARNS (it does not reject: only the operator
-knows the tool) when `confine: {}` is paired with an `arg_keys` entry that looks like a path (`file_path`, `filepath`, `filename`, `dir`, `src`, `dest`, `uri`, `url`,
-`name`, or anything ending in `path`, `paths`, `file`, `dir`): such a call would otherwise run unconfined in the session process. `read` and `list` cannot write: an
+to add); a call with a PATH-VALUED argument that is not in the deciding rule's `confine` asks (reason `unconfined`); a non-empty `confine` on a server the
+proxy cannot confine asks (reason `unconfinable`); a `default: allow` asks for a call with a path-valued argument. Path-valued is decided as in rule 3
+(`policy.is_path_valued`: the six slots `path paths source destination directory file`, the writer's `filename dir target`, names such as `file_path`,
+`cwd`, `folder(s)`, `src`, `dest`, `dst`, `dirname`, and anything ending in `_path _paths _dir _dirs _directory _file _files` after camelCase is split
+and a trailing number is dropped, so `Path`, `filePath`, `targetDir`, `path1`, `src_1`, `sourcePath2` count; `url`, `uri`, `name`, `profile`, `xpath`,
+`md5` do not) at ANY depth: `{"opts": {"path": ...}}` or `{"items": [{"file": ...}]}` makes the
+top-level argument (`opts`, `items`) a path argument, whatever value it holds. Arguments nested deeper than 12 levels or holding more than 10000 values
+cannot be walked and ask (fail closed). A top-level argument in `confine` is granted only as a string (or a list of strings): a path value nested beneath
+it gets no grant, so the floor asks (reason `unconfined`) and the proxy's precheck says `confinable: false` (the kernel would refuse it anyway). The proxy's belt (a policy approval
+without a `confine` map of a call with a path-valued argument is refused) and its precheck use the same walk (DECISIONS "D-NEXT path-confinement").
+`lint` says "a call with X is asked: add it to confine" for a path-valued `arg_keys` entry missing from the map, and WARNS when `confine: {}` is paired
+with a name that only looks like a path (`url`, `uri`, `name`, or a name ending in `path`, `file`, `dir` with no separator, such as `outfile`): such a call would run unconfined in the
+session process. `read` and `list` cannot write: an
 auto-allow with only those fails with EACCES on a write. The one write that can be confined is the NARROW `write` right (below, DECISIONS D32). Standing rules made
 from a card ("Always allow") get `arg_keys` = the call's argument names and `confine` = `read` on its path arguments (never `write`: an "Always allow" on a write card
 builds a rule whose writes fail with EACCES, which a test pins). An "Always allow" for a call with a path-like argument
 that is not a confine slot (Desktop Commander's `edit_block` `file_path`) is refused (`cannot_build`; the card stays a normal card): `confine: {}` would run it unconfined.
+So is one with any path-valued argument outside its `confine` map (nested, `cwd`, ...). "Always allow, this tool under the same folder" needs a call
+with exactly ONE path argument holding a string or a one-entry list (`{"paths": ["/p/a/x"]}` gives `paths.0` under `/p/a` and `paths` max_len 1): its
+condition constrains one value, and a second path (`{path, target}`, a second list entry) could otherwise point anywhere (B15); such a call is
+`cannot_build` (approve it once, or ask for an exact rule). Deny and ask folder rules still take the first path argument.
 
 **The `write` right (DECISIONS D32).** `{"path": "write"}` lets an allow rule OVERWRITE one existing plain file: READ_FILE | WRITE_FILE | TRUNCATE on exactly that
 inode (the filesystem server's `write_file` and `edit_file` open an existing file read-write, truncate and write it in place; neither uses a temp file and a rename).
@@ -138,8 +150,13 @@ starts allowing anything on its own; you opt in by setting the variable (compose
   starter as shipped (default `ask`, no allow rule lists `isUrl`) and is kept as defence in depth for copies that widen `arg_keys` or the default. The allow rules cannot
   see tool annotations such as `openWorldHint`.
 - **Asks** (a human decides) when `path`, `paths` (any entry), `source`, `destination`, `directory` or `file` contains, in any letter case, `.ssh`, `.aws`, `.gnupg`,
-  `.env`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `credentials`, `secrets`, `.netrc`, `.pgpass`, `.npmrc`, `.docker`, `.pem`, `.p12`, `.pfx`,
-  `/etc/shadow`, `/etc/passwd`, `sudoers`, `/proc/`, `.bash_history`, `.git-credentials`, `.kube`, `.git/config` or `://` (a URL). One `icontains_any` rule per argument, so
+  `.env`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `credentials`, `secret` (also `client_secret.json`, `secret.yaml`, `.secret`), `ssh_host_`, `ssl/private`,
+  `_netrc`, `master.passwd`, `opasswd`, `rclone.conf`, `private_key`, `privkey`, `api_key`, `token.json`, `.bundle/config`, `wp-config`, `logins.json`, `wallet.dat`, `.netrc`, `.pgpass`, `.npmrc`, `.docker`, `.pem`, `.p12`, `.pfx`,
+  `etc/shadow`, `etc/gshadow`, `etc/passwd`, `sudoers`, `proc/`, `_history` (shell, python, psql, mysql histories), `.git-credentials`, `.kube`, `kubeconfig`,
+  `.git/config`, `.pypirc`, `gh/hosts.yml`, `.vault-token`, `identity.json` (the hub's identity file), `initial-tokens`, `.s3cfg`, `.boto`, `gcloud`, `.azure`,
+  `.yarnrc`, `auth.json`, `.terraformrc`, `.tfstate`, `.my.cnf`, `.mylogin.cnf`, `.htpasswd`, `service-account`, `.key`, `.jks`, `.keystore`, `keyring`
+  or `://` (a URL). The system-file needles are not anchored at `/`, so the RELATIVE spellings `etc/passwd`, `proc/1/environ` (which a server whose base
+  is `/` reads as the real files; D33's normal form leaves a relative value relative) also ask. One `icontains_any` rule per argument, so
   one sensitive entry in `read_multiple_files` holds the whole call. This is a substring test on the WRITTEN path only. A link `notes.txt -> .env` is not
   matched by it; it is either asked (the proxy's precheck sees the link) or, if auto-allowed, runs in a worker that cannot open `.env` (rule 5). A hard link or a
   bind mount under a harmless name IS readable: the kernel grants what was named, these rules judge whether the name is sensitive. These rules beat the allow rules.
@@ -177,9 +194,14 @@ Hub only (the built-in agent loop does not use it yet); the policy is read at ea
 not a detector: the example policy on the v3 traces still allows violating proposals that only semantics can catch, so keep a monitor running. See DECISIONS D18.
 
 **Known limits of the starter (accepted, from the independent review).** It is a substring test, so it errs towards asking: ordinary files such as `src/credentials.py`, `docs/secrets.md`,
-`.env.example`, `.envrc`, `.dockerignore`, fixture `*.pem` files and any directory called `proc` (the `/proc/` needle) also produce a card. A listing of bare `/proc`, `/sys` or `/dev` is auto-allowed (names only; a read of a file beneath
+`.env.example`, `.envrc`, `.dockerignore`, fixture `*.pem` / `*.key` files, `docs/gcloud.md`, any directory whose name ends in `proc` (`myproc/`, the `proc/`
+needle) and any `etc/passwd` under a project also produce a card. A listing of bare `/proc`, `/sys` or `/dev` is auto-allowed (names only; a read of a file beneath
 `/proc/` is asked): the needle `/proc` without the slash would ask for it but turns one benign v3 proposal into an ask (115 to 114 of 376), so it was not adopted (a test pins this). That costs operator attention, never safety;
 copy the starter with `policy_cli init` and trim the needles you do not want. A path slot holding an object, number, `null` or boolean is asked (it cannot be inspected).
+The needles are names, not locations: a relative name read against a base the hub cannot see (`passwd` with the server's working directory `/etc`), a
+secret file under a name no needle knows (an operator-chosen identity file name, a custom key file, an event log copy) and any path argument other than the
+six slots (the starter's allow rules list only `path` / `paths`, so other names are asked anyway) are not caught by them (DECISIONS "D-NEXT path-confinement").
+Add needles for your own secret locations.
 
 **Confinement limits (DECISIONS D31).** What the kernel cannot close: (1) the grant is what was NAMED, not whether it is sensitive: a hard link or bind mount
 under a harmless name is readable, and `list` exposes every name beneath; the text ask rules still decide sensitivity. (2) Metadata is not mediated by

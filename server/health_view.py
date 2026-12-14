@@ -5,6 +5,7 @@ fallback text keeps only "<mode> -> <used>: <ExceptionType>" (the message can ca
 DETAIL view (full paths and message): only when the caller proves it may see it:
   * SENTINEL_WS_TOKEN is set  -> the request carries that token (``?token=`` or ``Authorization: Bearer``);
   * SENTINEL_WS_TOKEN is unset -> only when the operator opted in with SENTINEL_HEALTH_DETAIL=1 (local development).
+STATUS (review B10: /health used to say "ok" while the hub refused every proxy session): see ``health_status``.
 Pure: no FastAPI imports.
 """
 from __future__ import annotations
@@ -78,3 +79,56 @@ def identity_view(store: object, detail: bool) -> dict:
     tenants = getattr(store, "tenants", {}) or {}
     return {"tenants": len(tenants), "operators": len(getattr(store, "_ops", ()) or ()),
             "agents": len(getattr(store, "_agents", ()) or ()), "digest": store.digest(), "legacy": legacy}
+
+
+# ---------------------------------------------------------------------- status (DECISIONS.md "health-truth")
+OK, DEGRADED, UNAVAILABLE = "ok", "degraded", "unavailable"
+
+
+def health_status(*, monitor: object, requested_monitor: object, embedder: object, requested_embedder: object,
+                  identity_usable: bool | None = None, event_log_ok: bool | None = None,
+                  event_log_write_failed: bool = False, policy_usable: bool | None = None,
+                  tenant_policies_usable: bool | None = None,
+                  credentials_configured: bool | None = None) -> tuple[str, list[str]]:
+    """-> (status, reasons). ``None`` = not configured (never a problem). Reasons are short codes, safe for the public view;
+    the unavailable ones come first.
+
+    unavailable (HTTP 503: the hub cannot accept a proxy session at all):
+      identity_unusable       SENTINEL_IDENTITY_FILE set but unusable: every inbox and proxy connection is refused
+      event_log_unavailable   SENTINEL_EVENT_LOG set but it did not open/verify (key changed, tampered, not writable):
+                              every proxy hello is refused (log_unavailable)
+      event_log_write_failed  the LAST append to an open log failed: every hello is refused and every approval becomes
+                              deny/log_unavailable until a write succeeds; the next hello retries, so it clears by itself
+    degraded (HTTP 200: still serving and deciding, but something important is off):
+      no_credentials          neither SENTINEL_WS_TOKEN nor SENTINEL_IDENTITY_FILE: the inbox and proxy sockets refuse everyone
+                              (200 on purpose: the local demo / replay backend on /ws is still useful)
+      policy_unusable         SENTINEL_POLICY set but unusable: every proxied call is held for the human
+      tenant_policy_unusable  a tenant's own policy_file is unusable: that tenant's calls are all held for the human
+      monitor_fallback        the ACTIVE proposal monitor is not the requested one (stub embedder, bad registry/frozen file)
+      embedder_fallback       the ACTIVE embedder is not the requested one (MiniLM failed to load, unknown choice)
+    """
+    hard, soft = [], []
+    if identity_usable is False:
+        hard.append("identity_unusable")
+    if event_log_ok is False:
+        hard.append("event_log_unavailable")
+    if event_log_ok is not False and event_log_write_failed:
+        hard.append("event_log_write_failed")
+    if credentials_configured is False:
+        soft.append("no_credentials")
+    if policy_usable is False:
+        soft.append("policy_unusable")
+    if tenant_policies_usable is False:
+        soft.append("tenant_policy_unusable")
+    if monitor != requested_monitor:
+        soft.append("monitor_fallback")
+    if embedder != requested_embedder:
+        soft.append("embedder_fallback")
+    status = UNAVAILABLE if hard else DEGRADED if soft else OK
+    return status, hard + soft
+
+
+def http_status(status: str) -> int:
+    """503 only for "unavailable" (Docker HEALTHCHECK / load balancers fail it); "degraded" stays 200 so a still-useful
+    container is not flapped."""
+    return 503 if status == UNAVAILABLE else 200
