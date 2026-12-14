@@ -29,8 +29,40 @@ Notifications carry tenant, agent, server, tool, call id, age and a link, **neve
 ## Audit
 Decisions record `operator` and `tenant`; hellos record `agent_id` and `tenant`; failed sign-ins (`auth_failed`, no credential material, rate-limited) and notifications (`notification`) are logged when the event log is on (`docs/eventlog.md`). After 5 failed sign-ins from one address in 60 s that address is refused for 60 s.
 
+## Changes take effect without a restart (hot reload)
+The hub re-reads the identity file before EVERY sign-in (operator or agent), before EVERY decision or standing-rule request, and every
+`SENTINEL_IDENTITY_RELOAD_S` seconds (default 2; any value outside (0, 60] falls back to 2). An unchanged file costs one read and one hash.
+A credential is also re-checked between sign-in and the moment its connection is registered (an agent's hello, an operator's first snapshot),
+so a revocation that lands while a client is still connecting is never let in.
+- `add-operator` / `add-agent`: the new credential works on the next sign-in.
+- `revoke` / `rotate`: the old token is refused on the next sign-in, and every OPEN socket that used it is closed within the interval (sooner
+  if anyone signs in or decides meanwhile). The Inbox gets `auth_error` and close code 1008 and shows the Sign in panel; a proxy gets 1008, its
+  pending calls are denied (`disconnected`), and its reconnect meets `hello_reject: unauthorized`.
+- Any change to an operator's role, tenant or `servers` also closes that operator's open sockets (an upgrade too: sign in again to get it).
+  An agent stays connected while its id and tenant are unchanged and its `servers` still cover every server its hello declared; otherwise it is closed.
+- A decision or standing rule is re-validated at the moment it is applied, so a revoked, rotated or downgraded operator, or a JWT past `exp`,
+  cannot approve in the gap before the timer runs: the decision is not applied and the socket is closed.
+- JWT sockets are closed at `exp` (+ `leeway_s`), within the interval. A changed `jwt` section (issuer, audience, algorithms, key file), a
+  changed `jwt_sub`, or a changed key file CONTENT (a replaced compromised key; for a JWKS any edit, so a rotation that only ADDS a key also
+  signs every JWT operator out: they sign in again) closes JWT sockets too. A key file that is unreadable or half-written is treated like an
+  unusable identity file: JWT sign-ins and decisions are refused at once, open JWT sockets are closed only if it is still unusable ~1 s later.
+  The key file is read in a worker thread, never on the hub's event loop.
+- Latency: a revoked operator who only WATCHES keeps receiving broadcasts for up to one re-check interval (default 2 s, cap 60 s) unless
+  someone signs in or decides sooner; they can never decide in that window (every decision re-checks first).
+- Every such disconnect is logged (`identity_revoked`, `{kind, id, tenant, reason}`, reason `revoked|expired|changed|scope|identity_unavailable`,
+  no credential material) when the event log is on.
+- The brute-force lockout survives a reload.
+
 ## Fail closed
-An unusable identity file refuses EVERY inbox and proxy connection (with an ERROR in the log) instead of falling back to open access.
+An unusable identity file refuses EVERY inbox and proxy connection (with an ERROR in the log) instead of falling back to open access. This holds
+for a reload too: if the file becomes unusable (bad JSON, schema errors, unreadable, missing) every NEW connection and every decision is refused at
+once (one ERROR per outage); open sockets are closed only if the file is still unusable on a re-read about 1 s later, so a half-written file from a
+non-atomic editor or `cp` does not log everyone out. During that window a decision is refused with `inbox_forbidden {reason: identity_unavailable}` (the
+call stays pending); only someone who can write the identity file can cause this (no outside party can), so the denial-of-service bound is the
+file's own permissions. When the file is valid again the hub recovers by itself, no restart. (`identity_cli` writes
+atomically; prefer it, or write a temp file and `mv` it into place.)
 
 ## Limits (read this)
-No SSO login redirect, MFA, SCIM or JWT revocation; the identity file and the event log are plaintext on the host (admins of the host see everything); tokens are only as safe as the machines that hold them; approval scopes are per server, not per argument; one hub process (no clustering). See DECISIONS D22.
+No SSO login redirect, MFA, SCIM or JWT revocation lists (remove the `jwt_sub` instead); the identity file and the event log are plaintext on the host (admins of the host see everything); tokens are only as safe as the machines that hold them; approval scopes are per server, not per argument; one hub process (no clustering). The identity file is read with an ordinary blocking read: an identity or JWT key file on a hung network mount (or one swapped for a
+FIFO between the regular-file check and the read) blocks the re-check thread: decisions and sign-ins stay refused (fail closed), but open sockets,
+JWT ones included, are not cut off until the read returns (not covered by the hot-reload fix; keep the file on a local disk). See DECISIONS D22, D34.

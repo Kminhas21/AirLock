@@ -148,7 +148,7 @@ export interface AuthState {
 
 export interface Forbidden {
   action: "decide" | "rules" | "action";
-  reason: "role" | "server" | null;
+  reason: "role" | "server" | "identity_unavailable" | null;
 }
 
 export const DEFAULT_CAPABILITIES: InboxCapabilities = { policy_writable: false, can_decide: true };
@@ -618,7 +618,7 @@ export function reduceInbox(state: InboxState, event: unknown, now: number = Dat
         ...state,
         forbidden: {
           action: event.action === "decide" || event.action === "rules" ? event.action : "action",
-          reason: event.reason === "role" || event.reason === "server" ? event.reason : null,
+          reason: event.reason === "role" || event.reason === "server" || event.reason === "identity_unavailable" ? event.reason : null,
         },
       };
     case "inbox_escalated": {
