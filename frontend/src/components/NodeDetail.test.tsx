@@ -54,6 +54,19 @@ describe("NodeDetail shows agent-controlled text safely", () => {
     state.driftPoints = [];
   });
 
+  it("the Parameters panel drops bidi / zero-width / line-separator characters (B13) and says it removed them", () => {
+    const html = render({ toolParams: { to: "alice@team.com\u202e\u200b\u2028moc.live" } });
+    expect(html).not.toMatch(new RegExp("[\\u202e\\u200b\\u2028]"));
+    expect(html).toContain('data-testid="params-unsafe-removed"');
+    expect(html).toMatch(/3 hidden control\/bidi characters removed/);
+    // numbered agent lines, like the other panels
+    expect(html).toContain('class="agent-line"');
+  });
+  it("clean parameters get no removal marker", () => {
+    const html = render({ toolParams: { to: "alice@team.com" } });
+    expect(html).not.toContain("params-unsafe-removed");
+    expect(html).toContain("alice@team.com");
+  });
   it("an enormous result is bounded", () => {
     const html = render({ result: "x".repeat(200_000) });
     expect(html.length).toBeLessThan(40_000);

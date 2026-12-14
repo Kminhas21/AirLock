@@ -517,7 +517,6 @@ Why `*` still crosses '/': the starter's extension globs (`*.md` = a .md file an
 Compatibility: the digest of an unchanged policy file stays the same (it hashes the file's data), while decisions on odd spellings change. Unchanged: the starter,
 `icontains_any` (it already tried several spellings), `policy_writer`, `is_path_like`. Replay: v3 115 of 376 benign allowed, 0 of 127 violating.
 Tests: tests/server/test_policy_path_spelling.py; tests/server/test_policy.py (`//project//x` is under `/project`); test_policy_writer.py (PATH_KEYS equal).
-
 ## D34: the identity file is re-read live; revocation reaches open sockets and every decision (review finding B3/R1)
 Problem: the hub loaded `SENTINEL_IDENTITY_FILE` once at startup. `identity_cli revoke` / `rotate` (which prints "the old token no longer works") and
 `add-*` did nothing until a restart: a revoked operator kept signing in and approving, open sockets were never re-checked, a JWT operator kept deciding
@@ -566,8 +565,100 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
+## D35: /health tells the truth: `ok` / `degraded` / `unavailable` (HTTP 503) (review B10, "health-truth")
+Problem: `/health` always answered 200 `"status":"ok"`, also while the hub refused EVERY proxy session (an event log that does not open or
+verify under the current `SENTINEL_LOG_KEY`: every hello gets `log_unavailable`; an unusable `SENTINEL_IDENTITY_FILE`: every connection is
+refused). The Docker HEALTHCHECK and `deploy/aws/setup_ec2.sh` trusted the 200, so a hub that could approve nothing looked healthy.
+Decision: `status` says whether the hub can accept AND decide sessions, with short `reasons` codes (`health_view.health_status`, pure):
 
-## D-NEXT path-confinement: every path-valued argument is confined, at any depth; secret names the starter missed; one-path folder allows (review B8, B12, B15)
+| status | HTTP | when (reason codes) |
+|---|---|---|
+| `unavailable` | 503 | `identity_unusable` (identity file set, did not load: `_authenticate` refuses all); `event_log_unavailable` (log set, `open_log_from_env` failed: `log_unusable`, every hello refused); `event_log_write_failed` (the last append failed: every hello is rejected and every approval becomes deny/log_unavailable; every later `_append` (a hello, a decision, a failed sign-in, a result) retries the store and a success clears it: it lasts until the next successful append, so with no traffic at all it stays 503 until something writes) |
+| `degraded` | 200 | `no_credentials` (no `SENTINEL_WS_TOKEN`, no identity file: `_guarded_accept` refuses the inbox and proxy sockets; `/ws` demo/replay still serves), `policy_unusable` (`SENTINEL_POLICY` broken: every call held for a human), `tenant_policy_unusable` (a tenant's `policy_file` broken), `monitor_fallback` (active monitor != requested), `embedder_fallback` (active embedder != `SENTINEL_EMBEDDER`, default minilm) |
+| `ok` | 200 | none of the above; an explicit `SENTINEL_MONITOR=rules` / `SENTINEL_EMBEDDER=stub` is what was asked for, so it is `ok` |
+
+Why these levels: `unavailable` only where the code refuses every session up front and only a configuration fix or restart helps; then the
+HEALTHCHECK / a load balancer must fail it. A broken policy, a fallback monitor or a failed write still lets every call reach a decision
+(fail closed: held for a human), and a 503 would flap or drain a container that is still useful, so those are 200 `degraded`. A failed
+append is `unavailable` (first draft said degraded; review): while it lasts the hub accepts no session, which is the original bug; it is
+not sticky once traffic arrives: the next append (a hello, a decision, a failed sign-in) retries the write. `no_credentials` is `degraded`, not 503: the local demo/replay backend has no
+credentials on purpose and Playwright's start-up probe needs a 2xx. `monitor_errors` / `session_fallbacks` are counters since start and
+do not change `status`. Tenant policy files are re-read on each /health but parsed once (policy.load_policy_file caches by content hash). Public view: reasons are the same codes in both views (no paths, no tenant names, no exception text); paths stay detail-only.
+Compatibility: every existing key is kept (`status` keeps its name, adds two values); new key `reasons`. Consumers updated: Dockerfile
+HEALTHCHECK (urlopen fails on 503, unchanged command), setup_ec2.sh (prints `/health status`, warns on `degraded`, stops with the reasons on
+`unavailable` or an unhealthy container), docs/RUNNING.md section 8 (table), DOCKER.md, DEPLOY_AWS.md, README. The EMBEDDINGS=0 image is now
+`degraded` (`monitor_fallback`, `embedder_fallback`) but still healthy.
+Tests: tests/server/test_health_status.py (pure table + app level, each condition, 503, public/detail), tests/docker/test_deploy_aws.py,
+tests/e2e/test_eventlog_end_to_end.py (a real backend on a tampered log answers 503).
+
+## D36: the demo-agent socket `/ws` requires a signed-in approver/admin in identity mode (review B6)
+Problem: `/ws` (the built-in demo agent, Session tab) checked only `SENTINEL_WS_TOKEN`. In identity mode (`SENTINEL_IDENTITY_FILE`, no
+legacy token: the Docker and AWS default) it was open, and a client that sends no Origin header (any non-browser) could run full agent
+sessions, live ones on the operator's OpenRouter/Ollama bill. Legacy `?token=` URLs also landed in uvicorn's log lines.
+Decision: identity mode = the SAME credential mechanism as `/inbox/ws` (`inbox_hub._authenticate`: `Authorization: Bearer` header or an
+`{"event":"auth","token"}` first frame within 5 s; `?token=` ignored; same per-address throttle; failures audited as `auth_failed`), then the
+role must be **approver or admin** (`auth.DEMO_ROLES`): running the agent spends the model budget and drives the human gate, which is a
+decide-level act. A viewer is refused (`auth_error` `forbidden`, audited with reason `forbidden`, credential not throttled). The operator
+`servers` allowlist does NOT apply: the demo agent touches only the in-process mock environment, no MCP server. Success sends `auth_ok`
+(as the Inbox does) before the session; refusals send `auth_error` (nothing on a first-frame timeout) and close 1008, always before the
+agent or replay runs. An unusable identity file refuses `/ws` too. Legacy token mode is unchanged (`?token=`, checked before the handshake).
+Neither set: `/ws` stays OPEN (unlike the inbox sockets, which refuse) because the documented local flows depend on it (RUNNING section 4,
+journeys j1/j10, e2e live.spec run with neither); it is local development only (the Docker entrypoint refuses to start without
+credentials) and the server logs a loud `UNAUTHENTICATED` warning at startup and on the first connection. One leading `auth` frame is
+skipped in every mode so the UI can always send the stored credential. `auth.install_log_redaction` redacts `token=` in `uvicorn.access` /
+`uvicorn.error` records, whatever the key's spelling (`%74oken=`, `tok%65n=`, `token%3D...`: Starlette percent-decodes the key). UI: one shared operator credential (`lib/credential.operatorCredentials`) for both sockets; the Session tab sends it
+as the first frame (`lib/sessionAuth`, driven by the `auth` option of B14's `lib/sessionSocket`, where its socket paths are unit-tested), a refusal stops reconnecting and shows `session-signin-required` with a link to the Inbox sign-in;
+the Session socket is re-opened whenever the stored credential is not the one it opened with (found by a real-browser check: a
+socket opened during a sign-out carried the next Run with NO credential, got `unauthorized`, and that wiped the approver signed in
+meanwhile). The stored credential is dropped ONLY on an explicit `auth_error` "unauthorized" for the credential that connection sent; a
+1008 without `auth_error` (first-frame timeout on a slow link) keeps it and reconnects. Merge review (B6 into B14's sessionSocket): the socket's own clear() of a rejected credential no longer
+counts as a sign-in (it re-opened the socket and swallowed "not accepted"); a close is a refusal only while no OTHER credential is
+stored (a server 1008 racing a sign-in reconnects with it); a replaced or disposed socket's late events are ignored.
+Mutants W1-W3, FW4-FW8.
+
+## D37: hub-scope: the per-call server label is checked; a policy shared by two tenants is never written (review findings B7, B5)
+Problem (B7): the `server` a proxy names on each `proxy_call` was never compared with anything: not with the servers its hello declared,
+not with the agent's allowlist; even `""` passed. Policy rules (`when.server`) and operator `servers` scopes trust that label, so an agent
+that declared only `shell` could label a call `docs` and get a `docs`-only allow rule, or have it shown to (and approved by) an operator
+scoped to `docs`. Problem (B5): a tenant without its own `policy_file` uses the global `SENTINEL_POLICY`; with `SENTINEL_POLICY_WRITABLE=1`
+its admin could write "always allow" rules into that file, which every other tenant on it then loads (cross-tenant standing rules).
+Design (B7): `InboxHub._label_problem` runs in `_run_call_inner` right after the frame's shape check, before the monitor, the policy, the
+event log and any UI: the label must be non-empty, an EXACT member of the hello's `servers` (no glob, no case folding) and, in identity
+mode, inside the live principal's allowlist (`fnmatchcase`, as at hello; an identity-mode session without a principal is refused). A
+failure is denied `invalid` (a reason every proxy already knows; no new wire vocabulary) with one WARNING naming session, agent and the
+(truncated, repr'd) label. It is not written to the event log, like the other malformed calls denied `invalid`. An agent without an
+allowlist is still bound to its hello. The allowlist half is defence in depth: no real flow reaches it (a hello outside the allowlist is
+refused with `forbidden_server`; an identity re-read that narrows the allowlist below the hello closes the session (D34), and until that
+re-read the session's principal is the old one as well), so its test (and the killer of mutant SC3) narrows the principal by hand.
+A call denied `invalid` (bad shape, bad label, too many in flight, an unexpected error) has its id reserved first (duplicate check), so
+its id stays used, but it is marked `no_result`: a later `proxy_result` for it is ignored (no `call_result` record, no `inbox_result`
+broadcast for a call no UI saw). Review follow-up; mutant SC11. The legitimate path is unchanged: the shipped proxy labels each call with a key of its own
+`servers` config, which it declares at hello in full.
+Design (B5): standing rules are refused for a tenant whose effective policy file (its `policy_file`, else `SENTINEL_POLICY`) is also the
+effective policy of ANY other tenant in the current identity store, compared as files (`os.path.samefile`, else `realpath`: a symlink,
+`..` or a hard link is the same file). `_writable_policy` returns `"policy_shared"` and the request answers `inbox_rule_result {ok: false,
+reason: "policy_shared"}` BEFORE the write-ahead record (nothing is logged or written); `_capabilities` reports `policy_writable: false`
+so the Inbox does not offer the buttons. `not_writable` (switch off, builtin, no file) still wins. Identity mode without a usable store
+counts as shared (fail closed; unreachable in practice, decisions are refused first). Legacy mode (one implicit tenant) is unchanged.
+The frontend closed set gains `policy_shared` ("this policy file is shared with another tenant, so a rule written here would apply to them
+too (give your tenant its own policy file)"); anything outside the set is still the generic "Rule not added". `identity_cli lint` warns
+when two or more tenants have no `policy_file` (they share `SENTINEL_POLICY`) or name the same `policy_file` (after normpath; lint does
+not resolve symlinks, the hub does).
+Why not "refuse whenever more than one tenant exists and this one has no policy_file": it misses two tenants naming one file, and it
+needlessly refuses the one tenant left on `SENTINEL_POLICY` when every other tenant has its own file (nobody else loads it then). One
+rule, "the file is nobody else's", covers both.
+Limits: (1) the label is only as honest as the proxy: an agent running its own proxy can still name any server it is ALLOWED to use for a
+call that really goes elsewhere (the hub cannot see where a call goes); this fix stops it from borrowing a server outside its hello and
+allowlist. Keep agent allowlists tight. (2) The B5 check runs once per request, under the rule lock and after the identity re-read; an
+identity edit that makes the file shared in the milliseconds before the write is not re-checked. (3) Rules written while a tenant was the
+only one on a file stay there and apply to any tenant that later starts sharing it (docs/identity.md says to review the file). (4) Two
+tenants on one READ-ONLY policy (`SENTINEL_POLICY_WRITABLE` unset) still share its rules; that is configuration, not a write by a tenant.
+Mutants SC1-SC11 (hub label checks, results of refused calls, shared-file detection, capabilities, rule write, lint) and FSC1 (frontend closed set).
+Tests: tests/server/test_server_label_scope.py, tests/server/test_tenant_rule_isolation.py, frontend/src/lib/inboxRoute.test.ts and
+inboxView.test.ts (policy_shared). Existing tests that sent undeclared hostile labels now declare them at hello (they test that names are
+data, not that undeclared names pass); two D34 rule tests now give acme its own `policy_file` (a shared `SENTINEL_POLICY` is refused first).
+
+## D38: path-confinement: every path-valued argument is confined, at any depth; secret names the starter missed; one-path folder allows (review B8, B12, B15)
 Number assigned at merge.
 B8 (medium). Problem: the confinement floor (hub `confinement_floor`) and the proxy's belt and precheck (`confine.has_path_values` / `precheck`) knew only
 six top-level names (PATH_SLOTS). `file_path`, `Path`, `targetDir` or a nested `opts.path` were not paths to them: a `default: allow`, or an allow rule

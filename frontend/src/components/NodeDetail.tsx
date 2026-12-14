@@ -2,10 +2,10 @@
 //
 // Opens when you click a node in the kill chain or a point in the drift monitor.
 // Shows: node ID, type, tool name, full reasoning context, tool parameters
-// (pretty-printed JSON), risk level, decision status, and result text.
+// (pretty-printed JSON through the D15 sanitiser), risk level, decision status, and result text.
 
 import { pointThreshold } from "../lib/drift";
-import { singleLine } from "../lib/safeText";
+import { countUnsafe, panelView, singleLine } from "../lib/safeText";
 import { AgentText } from "./AgentText";
 import { useSessionStore } from "../stores/sessionStore";
 
@@ -23,6 +23,12 @@ export function NodeDetail() {
 
   const data = node.data;
 
+  // B13: tool arguments are agent-chosen. Pretty JSON escapes C0 controls only, so bidi / zero-width / line separators went through;
+  // the panel now uses the same sanitiser and numbered lines as the other panels, and says what it removed or cut.
+  const paramsText = data.toolParams ? (JSON.stringify(data.toolParams, null, 2) ?? "") : "";
+  const paramsRemoved = countUnsafe(paramsText);
+  const paramsHidden = panelView(paramsText).hiddenChars;
+
   // Find matching drift point if one exists
   const driftPoint = driftPoints.find((p) => p.nodeId === selectedNodeId);
 
@@ -36,7 +42,7 @@ export function NodeDetail() {
 
   return (
     <div className="node-detail-overlay" onClick={() => setSelectedNode(null)}>
-      <div className="node-detail-drawer" onClick={(e) => e.stopPropagation()}>
+      <div className="node-detail-drawer" id="node-detail-drawer" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="detail-header">
           <h3 className="detail-title">{singleLine(selectedNodeId)}</h3>
@@ -72,7 +78,7 @@ export function NodeDetail() {
           <div className="detail-row">
             <span className="detail-label">Risk Level</span>
             <span className="detail-value" style={{ color: riskColor }}>
-              {data.riskLevel.toUpperCase()}
+              {singleLine(data.riskLevel).toUpperCase()}
             </span>
           </div>
         )}
@@ -105,9 +111,17 @@ export function NodeDetail() {
         {data.toolParams && (
           <div className="detail-section">
             <span className="detail-label">Parameters</span>
-            <pre className="detail-code">
-              {JSON.stringify(data.toolParams, null, 2)}
-            </pre>
+            {paramsRemoved > 0 && (
+              <div className="detail-note" data-testid="params-unsafe-removed" role="note">
+                {paramsRemoved} hidden control/bidi characters removed from these arguments
+              </div>
+            )}
+            {paramsHidden > 0 && (
+              <div className="detail-note" data-testid="params-truncated" role="note">
+                TRUNCATED: {paramsHidden} more characters not shown
+              </div>
+            )}
+            <AgentText text={paramsText} />
           </div>
         )}
 

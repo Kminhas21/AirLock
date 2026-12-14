@@ -36,6 +36,16 @@ logger = logging.getLogger(__name__)
 _logged_policy_problems: set = set()
 
 
+def _same_file(a: str, b: str) -> bool:
+    """Do two policy paths name one file? Same inode when both exist, else the same resolved path (symlinks and `..` followed)."""
+    if a == b:
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return os.path.realpath(a) == os.path.realpath(b)
+
+
 def _resolve_policy(path: str | None = None):
     """-> (policy_mode, Policy | None, registry | None). SENTINEL_POLICY unset => (False, None, None): legacy behaviour.
     Set but unusable => (True, None, ...): a BROKEN policy, every call is `ask`. Never raises."""
@@ -335,6 +345,7 @@ class ProxySession:
     conn: _Peer
     monitor: Any = None
     seen: set = field(default_factory=set)
+    no_result: set = field(default_factory=set)        # seen ids denied `invalid`: the proxy never ran them, a proxy_result for one is ignored
     secrets: dict = field(default_factory=dict)        # call_id -> secret argument values (bounded), used only to scrub logged free text
     seen_order: Any = field(default_factory=collections.deque)
     pending: dict = field(default_factory=dict)
@@ -395,7 +406,9 @@ class ProxySession:
         self.seen.add(call_id)
         self.seen_order.append(call_id)
         while len(self.seen_order) > MAX_SEEN:
-            self.seen.discard(self.seen_order.popleft())
+            old = self.seen_order.popleft()
+            self.seen.discard(old)
+            self.no_result.discard(old)
         return True
 
 
@@ -460,6 +473,8 @@ class InboxHub:
         self.log_unusable = False          # a log was configured but could not be opened: refuse every session
         self.log_path: str | None = None
         self.log_keyed = False
+        self.log_write_failed = False      # the LAST append to an open log failed (/health: unavailable until one succeeds;
+                                           # every later _append retries the store, so it clears by itself)
         self._log_events: int | None = None   # last known seq (cached for /health; never verify() there)
         if store is not None:
             self._log_events = 0
@@ -727,6 +742,22 @@ class InboxHub:
     def _tenant_cfg(self, tenant: str):
         return self.identity.tenant(tenant) if self.identity is not None else None
 
+    @staticmethod
+    def _label_problem(session: "ProxySession", server: str) -> str | None:
+        """Why a call's `server` label may not be trusted (None = it may). Exact membership in the hello's list (no globs, no case
+        folding); identity mode: also inside the live principal's allowlist, and an identity-mode session without a principal is refused."""
+        if not server:
+            return "that is empty"
+        if server not in session.servers:
+            return "that was not declared at hello"
+        if session.identity_mode:
+            pr = session.principal
+            if pr is None:
+                return "from a session without an agent identity"
+            if pr.servers is not None and not any(fnmatch.fnmatchcase(server, g) for g in pr.servers):
+                return "outside the agent's servers allowlist"
+        return None
+
     def _timeout_for(self, session: "ProxySession") -> float:
         cfg = self._tenant_cfg(session.tenant) if session.identity_mode else None
         t = getattr(cfg, "gate_timeout_s", None)
@@ -754,7 +785,7 @@ class InboxHub:
         try:
             self.store, self.log_keyed, info = await asyncio.to_thread(_open)
             self._log_events = int(info.get("seq", 0))
-            self.log_unusable = False
+            self.log_unusable = self.log_write_failed = False
         except Exception as exc:
             self.store, self.log_unusable = None, True
             logger.error("SENTINEL_EVENT_LOG is set but the log is unusable (%s): EVERY proxy session will be refused "
@@ -773,7 +804,7 @@ class InboxHub:
         if self.log_path is None and self.store is None:
             return None
         return {"path": self.log_path, "events": self._log_events, "keyed": self.log_keyed,
-                "ok": self.store is not None and not self.log_unusable}
+                "ok": self.store is not None and not self.log_unusable, "write_failed": self.log_write_failed}
 
     async def _append(self, kind: str, sid: str, cid: str | None, payload: dict) -> str:
         """'ok' | 'dup' | 'fail'. With no store configured this is a no-op 'ok' (legacy). Runs in a thread."""
@@ -785,10 +816,13 @@ class InboxHub:
             seq = getattr(ev, "seq", None)
             if isinstance(seq, int):
                 self._log_events = max(self._log_events or 0, seq)
+            self.log_write_failed = False
             return "ok"
         except eventlog.DuplicateEvent:
             return "dup"
         except Exception as exc:
+            if not isinstance(exc, (ValueError, TypeError)):      # a bad payload is not a broken log
+                self.log_write_failed = True
             logger.error("inbox: event log append (%s) failed: %s", kind,
                          safe_text.clean_field(f"{type(exc).__name__}: {exc}", 200))
             return "fail"
@@ -1058,6 +1092,9 @@ class InboxHub:
 
     async def _reply(self, session: ProxySession, call_id: str, decision: str, reason: str,
                      note: str | None = None, confine: dict | None = None) -> None:
+        if decision == "deny" and reason == "invalid":
+            # validated after its id was reserved: the id stays used (a retry is a duplicate) but no result is ever taken for it
+            session.no_result.add(call_id)
         if session.revoked:                    # its identity was revoked (D34): nothing more reaches it, an approve least of all
             if decision == "approve":          # an approve already on record that never reached the proxy: say so in the log
                 await self._append("call_result", session.log_sid, call_id, {"status": "not_delivered", "reason": "agent_revoked"})
@@ -1095,6 +1132,15 @@ class InboxHub:
         server, tool, args, auto = frame.get("server"), frame.get("tool"), frame.get("args"), frame.get("auto")
         if not (_is_str(server, MAX_SHORT) and _is_str(tool, MAX_SHORT, min_len=1) and isinstance(args, dict)
                 and isinstance(auto, bool)):
+            await self._reply(session, call_id, "deny", "invalid")
+            return
+        # policy rules (`when.server`) and operator server scopes trust this label: it must be a server the proxy declared at hello and,
+        # in identity mode, inside the agent's CURRENT allowlist (hub-scope, review finding B7). Anything else is denied before the
+        # monitor, the policy, the log or a UI sees it.
+        why = self._label_problem(session, server)
+        if why is not None:
+            logger.warning("inbox: session %s (agent %s) sent a call with server label %r %s; denied",
+                           sid, session.agent_id if session.identity_mode else "-", server[:80], why)
             await self._reply(session, call_id, "deny", "invalid")
             return
 
@@ -1262,7 +1308,8 @@ class InboxHub:
 
     async def _forward_result(self, session: ProxySession, frame: dict) -> None:
         call_id, status = frame.get("call_id"), frame.get("status")
-        if not _is_str(call_id, MAX_CALL_ID, min_len=1) or call_id not in session.seen or status not in ("ok", "error"):
+        if not _is_str(call_id, MAX_CALL_ID, min_len=1) or call_id not in session.seen \
+                or call_id in session.no_result or status not in ("ok", "error"):
             logger.warning("inbox: ignoring a malformed or unknown proxy_result from %s", session.session_id)
             return
         summary = safe_text.clean_field(frame.get("summary", "") if isinstance(frame.get("summary"), str) else "",
@@ -1422,6 +1469,25 @@ class InboxHub:
             return ""
         return path
 
+    def _policy_shared(self, principal: Any, path: str) -> bool:
+        """True when `path`, the policy file `principal`'s tenant would write, is ALSO the effective policy of another tenant (its own
+        `policy_file`, or SENTINEL_POLICY for a tenant without one), compared as files (symlinks, `..`, hard links): a standing rule
+        written there would apply to that tenant too (hub-scope, review finding B5). Identity mode without a usable store: shared
+        (fail closed). Legacy mode (no principal): one implicit tenant, never shared. Runs in a thread (stats files)."""
+        if principal is None:
+            return False
+        store = self.identity
+        if store is None:
+            return True
+        glob_path = (os.environ.get("SENTINEL_POLICY") or "").strip()
+        for tid, cfg in store.tenants.items():
+            if tid == principal.tenant:
+                continue
+            other = (getattr(cfg, "policy_file", None) or glob_path).strip()
+            if other and _same_file(other, path):
+                return True
+        return False
+
     def _capabilities(self, principal: Any = None) -> dict:
         """policy_writable: SENTINEL_POLICY_WRITABLE=1 AND a usable policy file (identity mode: also role admin, and the
         TENANT's file). Runs in a thread (reads the file)."""
@@ -1429,7 +1495,7 @@ class InboxHub:
         if (os.environ.get("SENTINEL_POLICY_WRITABLE") or "").strip() == "1" and \
                 (principal is None or principal.role == "admin"):
             path = self._policy_path_for(principal)
-            if path:
+            if path and not self._policy_shared(principal, path):
                 try:
                     writable = policy_mod.load_policy_file(path)[0] is not None
                 except Exception:
@@ -1512,12 +1578,15 @@ class InboxHub:
         return None
 
     def _writable_policy(self, principal: Any = None):
-        """-> (path, digest_before) when standing rules may be written, else None. Reads the file: run in a thread."""
+        """-> (path, digest_before) when standing rules may be written, "policy_shared" when the file is another tenant's policy too,
+        else None. Reads the file: run in a thread."""
         if (os.environ.get("SENTINEL_POLICY_WRITABLE") or "").strip() != "1":
             return None
         path = self._policy_path_for(principal)
         if not path:
             return None
+        if self._policy_shared(principal, path):
+            return "policy_shared"
         pol = policy_mod.load_policy_file(path)[0]
         return (path, pol.digest()) if pol is not None else None
 
@@ -1549,6 +1618,8 @@ class InboxHub:
             target = await asyncio.to_thread(self._writable_policy, principal)
             if target is None:
                 return await rr(False, "not_writable")
+            if target == "policy_shared":          # another tenant loads this file: its admin may not write rules for them (B5)
+                return await rr(False, "policy_shared")
             if frame.get("confirm") is not True:
                 return await rr(False, "not_confirmed")
             sid, call_id = frame.get("session_id"), frame.get("call_id")
