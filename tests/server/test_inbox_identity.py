@@ -350,9 +350,9 @@ async def test_role_matrix_for_decisions():
     assert not w.uis["alice"].events("inbox_forbidden") and not w.uis["bob"].events("inbox_forbidden")
     assert w.decisions("s") == [] and w.hub.pending_count() == 1
     await w.decide("bob", "s", "c1", "approve")                             # approver on server 'fs': ok
-    await wait_for(lambda: w.decisions("s"))
+    await wait_for(lambda: w.decisions("s") and w.uis["carol"].events("inbox_resolved"))   # two channels (proxy reply, UI broadcast): wait for both
     assert w.decisions("s")[0]["decision"] == "approve"
-    res = [e for e in w.uis["carol"].events("inbox_resolved")][0]
+    res = w.uis["carol"].events("inbox_resolved")[0]
     assert res["operator"] == "bob"                                         # echoed to the whole tenant, viewers included
 
 

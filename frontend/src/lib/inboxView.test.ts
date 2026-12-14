@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decisionFrame, outcomeLabel, ruleRequestFrame, ruleToast, scopesFor, scopeWords, scoreBar } from "./inboxView";
+import { decisionFrame, forbiddenText, outcomeLabel, ruleRequestFrame, ruleToast, scopesFor, scopeWords, scoreBar } from "./inboxView";
 
 describe("scoreBar", () => {
   it("computes fill and threshold marker with 25% headroom", () => {
@@ -67,5 +67,18 @@ describe("words", () => {
     // anything outside the closed set (even if it got past the reducer) is generic and never echoed
     for (const raw of ["unknown", "<script>x</script>", "__proto__", "toString", "constructor"])
       expect(ruleToast({ ok: false, rule_id: null, reason: raw as never }), raw).toBe("Rule not added");
+  });
+});
+
+describe("forbiddenText", () => {
+  it("names the reason in words; an unavailable identity file says the decision was not applied", () => {
+    expect(forbiddenText({ action: "decide", reason: "role" })).toBe("Not allowed: approve/deny (your role does not permit it)");
+    expect(forbiddenText({ action: "rules", reason: null })).toBe("Not allowed: standing rules");
+    expect(forbiddenText({ action: "decide", reason: "identity_unavailable" })).toBe(
+      "The identity file is temporarily unavailable: your decision was not applied, try again in a moment.",
+    );
+    expect(forbiddenText({ action: "rules", reason: "identity_unavailable" })).toBe(
+      "The identity file is temporarily unavailable: your rule was not added, try again in a moment.",
+    );
   });
 });

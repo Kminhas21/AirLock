@@ -329,3 +329,77 @@ async def test_unanswered_calls_escalate_notify_a_webhook_without_arguments_and_
     hello = [e for e in events if e["kind"] == "proxy_hello"][0]["payload"]
     assert hello["agent_id"] == "ci-acme" and hello["tenant"] == "acme"
     assert b"hunter2-SECRET" not in world.logdb.read_bytes()
+
+
+# ------------------------------------------------------------------------------------------------------------------------------------ hot reload (D34, review B3/R1)
+
+async def test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart(world):
+    """identity_cli revoke / rotate / add-operator on the running backend's file: open sockets of the revoked agent and operator are closed
+    (1008; the Inbox gets auth_error first), the agent's pending call is denied, new sign-ins see the new file, a JWT socket closes at exp,
+    and every cut-off is in the event log without credential material. No restart anywhere."""
+    ident = world.tmp / "identity.json"
+
+    def cli(*args):
+        r = subprocess.run([sys.executable, "-m", "identity_cli", *args, "--file", str(ident)], cwd=ROOT / "server", capture_output=True,
+                           text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        return r
+
+    bob = await operator(world.port, TOK["bob"])
+    alice = await operator(world.port, TOK["alice"])
+    zed = await operator(world.port, mint(world.priv, exp_in=4))
+    for w_ in (bob, alice, zed):
+        await recv_until(w_, "inbox_snapshot")
+    agent = await websockets.connect(f"ws://127.0.0.1:{world.port}/proxy/ws", additional_headers={"Authorization": f"Bearer {TOK['ag_acme']}"})
+    await agent.send(json.dumps({"event": "proxy_hello", "session_id": "hot-1", "servers": ["fs"], "auto_approve": []}))
+    assert json.loads(await asyncio.wait_for(agent.recv(), 10))["event"] == "hello_ack"
+    await agent.send(json.dumps({"event": "proxy_call", "call_id": "k1", "server": "fs", "tool": "write_file", "args": {"p": 1}, "auto": False}))
+    pend = await recv_until(alice, "inbox_pending", call_id="k1")
+
+    # the JWT operator is closed shortly after exp (4 s) by the re-check timer
+    t0 = time.monotonic()
+    await expect_rejected(zed, timeout=15)
+    assert time.monotonic() - t0 < 12
+
+    # revoke the agent and bob: their OPEN sockets are closed within the re-check interval
+    cli("revoke", "ci-acme")
+    cli("revoke", "bob")
+    seen = await expect_rejected(bob, timeout=15)
+    assert {"event": "auth_error", "reason": "unauthorized"} in seen
+    try:
+        while True:
+            e = json.loads(await asyncio.wait_for(agent.recv(), 15))
+            assert e.get("event") != "proxy_decision" or e.get("decision") != "approve", e
+    except websockets.ConnectionClosed as c:
+        assert c.rcvd is not None and c.rcvd.code == 1008
+    resolved = await recv_until(alice, "inbox_resolved", call_id="k1")
+    assert resolved["decision"] == "deny"
+    # a new connection with the revoked credentials is refused; a newly added operator signs in at once
+    await expect_rejected(await operator(world.port, TOK["bob"]))
+    assert await _agent_hello(world, TOK["ag_acme"], ["fs"]) == {"event": "hello_reject", "reason": "unauthorized"}
+    new_tok = cli("add-operator", "erin", "--tenant", "acme", "--role", "approver").stdout.strip().splitlines()[-1].strip()
+    erin = await operator(world.port, new_tok)
+    assert (await recv_until(erin, "auth_ok"))["principal"]["id"] == "erin"
+    # rotate alice: her open socket is closed, the old token no longer works, the new one does
+    new_alice = cli("rotate", "alice").stdout.strip().splitlines()[-1].strip()
+    await expect_rejected(alice, timeout=15)
+    await expect_rejected(await operator(world.port, TOK["alice"]))
+    a2 = await operator(world.port, new_alice)
+    assert (await recv_until(a2, "auth_ok"))["principal"]["id"] == "alice"
+    for w_ in (erin, a2):
+        await w_.close()
+    await agent.close()
+
+    world.proc.send_signal(signal.SIGTERM)
+    world.proc.wait(timeout=30)
+    out = subprocess.run([sys.executable, "-m", "eventlog_cli", "export", str(world.logdb), "--jsonl"], cwd=ROOT / "server", capture_output=True,
+                         text=True, env={**os.environ, "SENTINEL_LOG_KEY": LOGKEY}, timeout=60)
+    events = [json.loads(l) for l in out.stdout.splitlines() if l.strip()]
+    rev = sorted((e["payload"]["kind"], e["payload"]["id"], e["payload"]["reason"]) for e in events if e["kind"] == "identity_revoked")
+    assert rev == [("agent", "ci-acme", "revoked"), ("operator", "alice", "revoked"), ("operator", "bob", "revoked"),
+                   ("operator", "zed", "expired")]
+    dec = [e["payload"] for e in events if e["kind"] == "decision" and e["call_id"] == "k1"]
+    assert dec and dec[0]["decision"] == "deny" and dec[0]["reason"] == "disconnected"
+    blob = out.stdout
+    for t in (TOK["bob"], TOK["alice"], TOK["ag_acme"], new_tok, new_alice):
+        assert t not in blob and sha(t) not in blob
