@@ -71,6 +71,12 @@ MUTANTS = [
     ("X7 cancelled call is still sent to the monitor/proxy as a decision", "server/inbox_hub.py", "        if p.cancelled:                  # proxy_cancel: no proxy_decision, no monitor registration", "        if False:                  # proxy_cancel: no proxy_decision, no monitor registration", 1),
     ("X8 call cancelled while the monitor ran is still held", "server/inbox_hub.py", "        if call_id in session.cancelled_early:     # the proxy dropped it while the monitor ran: never hold or approve", "        if False:     # the proxy dropped it while the monitor ran: never hold or approve", 1),
     ("X9 proxy never tells the hub it abandoned a call", "sentinel_proxy/backend.py", 'frame = json.dumps({"event": "proxy_cancel", "call_id": call_id, "reason": reason})\n        task = asyncio.get_running_loop().create_task(self._send(ws, frame))', 'return\n        task = asyncio.get_running_loop().create_task(self._send(ws, frame))', 1),
+    # hub shutdown vs. a proxy close in flight (DECISIONS.md D-NEXT tooling)
+    ("Q1 shutdown closes the event log while a proxy close is still writing its deny/disconnected and proxy_close records", "server/main.py",
+     "        await inbox_hub.shutdown_sessions()", "        pass", 1),
+    ("Q2 a second proxy_closed of a session returns at once while the first is still writing its records", "server/inbox_hub.py",
+     "        task = self._start_close(session)\n        if task is not None:\n            await asyncio.shield(task)",
+     "        first = session.close_task is None\n        task = self._start_close(session)\n        if task is not None and first:\n            await asyncio.shield(task)", 1),
     # policy engine (DECISIONS.md D18)
     ("Y1 a deny rule no longer beats allow/ask", "server/policy.py", '        deny = best("deny")', "        deny = None", 1),
     ("Y2 an alert no longer escalates an allow", "server/policy.py", 'if alerts and verdict == "allow":', "if False:", 1),
@@ -565,6 +571,13 @@ MUTANTS = [
      "except Exception:                                  # noqa: B" "LE001", "except SyntaxError:                                # noqa: BLE001", 1),
     ("T54 the PR branch is pasted into the lookup URL (a name with & or # changes the query)", ".github/workflows/ci.yml",
      'ci.yml/runs" -f branch="$BRANCH" -f event=workflow_dispatch -f per_page=50', 'ci.yml/runs?branch=$BRANCH&event=workflow_dispatch&per_page=50"', 1),
+    # D-NEXT tooling: the frontend twin of the clean-tree guard, and a deleted target reported instead of crashing the run
+    ("T55 the frontend mutants run without first proving the UNMUTATED frontend copy passes vitest (a red copy makes every mutant look killed)", "scripts/mutation_check.py",
+     "    if mutants:\n        require_clean_" "frontend_tree()\n", "", 1),
+    ("T56 a frontend witness is attributed in a copy nobody proved green", "scripts/mutation_check.py",
+     "    if frontend:\n        require_clean_" "frontend_tree()\n", "", 1),
+    ("T57 a deleted mutant target crashes the run (FileNotFoundError from a worker thread) instead of being reported STALE by name", "scripts/mutation_check.py",
+     "    except OSError as e:          # deleted or renamed" " target: STALE, named", "    except UnicodeError as e:     # deleted or renamed target: STALE, named", 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.
@@ -1203,15 +1216,27 @@ def backend_tree():
         yield tree
 
 
+def _target_text(tree: Path, m: tuple) -> str:
+    """The text of mutant `m`'s target file in `tree`. StaleMutant (reported, RED) when the file is gone or the target text does not occur
+    `count` times: a deleted or renamed target is SELECTED by --changed-since (its file changed) and used to raise FileNotFoundError out of a
+    worker thread instead of being reported with its name."""
+    name, rel, old, _new, count = m
+    try:
+        text = (tree / rel).read_text()
+    except OSError as e:          # deleted or renamed target: STALE, named
+        raise StaleMutant(f"{name}: cannot read its target {rel} ({type(e).__name__}): deleted or renamed? (--check-targets says the same)") from None
+    if text.count(old) != count:
+        raise StaleMutant(f"{name}: expected {count} occurrence(s) of target in {rel}, found {text.count(old)}")
+    return text
+
+
 @contextlib.contextmanager
 def mutated_backend_tree(m: tuple):
-    """A throwaway copy of the repo with mutant `m` applied (StaleMutant if its target text is gone)."""
+    """A throwaway copy of the repo with mutant `m` applied (StaleMutant if its target file or text is gone)."""
     name, rel, old, new, count = m
     with backend_tree() as tree:
         f = tree / rel
-        text = f.read_text()
-        if text.count(old) != count:
-            raise StaleMutant(f"{name}: expected {count} occurrence(s) of target in {rel}, found {text.count(old)}")
+        text = _target_text(tree, m)
         if name.startswith("B15"):
             text = text.replace("except Exception:\n        # Details", "except Exception as exc:\n        # Details")
         f.write_text(text.replace(old, new))
@@ -1242,21 +1267,47 @@ def require_clean_backend_tree() -> None:
                          f"Fix the copy or the tests first. Failing: {_CLEAN['failed']}")
 
 
+_CLEAN_FRONTEND: dict = {}
+
+
 @contextlib.contextmanager
-def mutated_frontend_tree(m: tuple):
-    name, rel, old, new, count = m
+def frontend_tree():
+    """A throwaway, UNMUTATED copy of frontend/ (without node_modules, dist, e2e; node_modules is LINKED to the shared install, never copied)."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "repo"
         shutil.copytree(ROOT / "frontend", tree / "frontend", ignore=shutil.ignore_patterns("node_modules", "dist", "e2e", ".results"))
         (tree / "frontend" / "node_modules").symlink_to(ROOT / "frontend" / "node_modules", target_is_directory=True)
-        f = tree / rel
-        text = f.read_text()
-        if text.count(old) != count:
-            raise StaleMutant(f"{name}: expected {count} occurrence(s) of target in {rel}, found {text.count(old)}")
-        clean = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
-        if clean.returncode != 0:      # a scratch copy that fails BEFORE the mutation would make every mutant look killed
-            raise StaleMutant(f"{name}: the unmutated frontend copy does not pass vitest")
-        f.write_text(text.replace(old, new))
+        yield tree
+
+
+def run_clean_frontend(tree: Path) -> tuple[int, str]:
+    """`vitest run` (the frontend's `npm test`) on the UNMUTATED copy: (exit code, output)."""
+    p = subprocess.run(["npx", "vitest", "run"], cwd=tree / "frontend", capture_output=True, text=True, timeout=300)
+    out = (p.stdout or "") + (p.stderr or "")
+    return p.returncode, out
+
+
+def require_clean_frontend_tree() -> None:
+    """The twin of require_clean_backend_tree for the vitest mutants: refuse (SystemExit) to report any frontend mutant unless the UNMUTATED
+    copy passes vitest (a red copy makes every frontend mutant look KILLED). Runs once per process."""
+    if "rc" not in _CLEAN_FRONTEND:
+        print("mutation check: running vitest on the UNMUTATED frontend copy first (a red clean tree would make every mutant look killed) ...", flush=True)
+        with frontend_tree() as tree:
+            _CLEAN_FRONTEND["rc"], out = run_clean_frontend(tree)
+        _CLEAN_FRONTEND["failed"] = failed_vitest_files(out)[:10]
+    if _CLEAN_FRONTEND["rc"] != 0:
+        raise SystemExit("mutation check: the UNMUTATED frontend tree is RED (vitest), so every frontend mutant would read as killed and the check "
+                         f"proves nothing. Fix the copy or the tests first. Failing: {_CLEAN_FRONTEND['failed']}")
+
+
+@contextlib.contextmanager
+def mutated_frontend_tree(m: tuple):
+    """A throwaway frontend copy with mutant `m` applied. The unmutated copy is proved green ONCE per run by require_clean_frontend_tree (the
+    callers run it first), not again here for every mutant."""
+    name, rel, old, new, count = m
+    with frontend_tree() as tree:
+        text = _target_text(tree, m)
+        (tree / rel).write_text(text.replace(old, new))
         yield tree
 
 
@@ -1273,6 +1324,8 @@ def _pytest_tiers() -> "callable":
 def _attribute_one(m: tuple, frontend: bool, tier_of) -> dict | None:
     """Run mutant `m` once; its entry, or None when it SURVIVED or is STALE (the caller reports it)."""
     env = suite_env()
+    if frontend:
+        require_clean_frontend_tree()
     if not frontend:
         require_clean_backend_tree()
     try:
@@ -1433,6 +1486,10 @@ def _as_completed(ex, mutants):
 
 
 def run_frontend(mutants: list, survivors: list, stale: list) -> None:
+    # as run_backend: no frontend verdict before the UNMUTATED copy is proved green (there is no frontend log; a red copy used to show up as
+    # one STALE line per mutant, after a second vitest run for each)
+    if mutants:
+        require_clean_frontend_tree()
     for m in mutants:
         try:
             with mutated_frontend_tree(m) as tree:

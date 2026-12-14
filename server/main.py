@@ -48,6 +48,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         await inbox_hub.stop_identity_watch()   # the identity re-check timer (hot reload, DECISIONS D34)
+        await inbox_hub.shutdown_sessions()     # proxy closes in flight (and sessions still open) write their records BEFORE the log closes
         await inbox_hub.close_log()
 
 

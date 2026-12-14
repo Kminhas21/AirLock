@@ -438,7 +438,8 @@ def test_real_store_chain_is_valid_after_shutdown(real):
         ui.send_json({"event": "inbox_decision", "session_id": "e2e", "call_id": "a1", "decision": "approve"})
         proxy.receive_json()
         # Close the proxy and wait for the hub to say so: it appends proxy_close BEFORE broadcasting state "closed". Shutting down
-        # without waiting raced the hub's disconnect handling under load (the store closed first: "event log is closed").
+        # without waiting raced the hub's disconnect handling under load (the store closed first: "event log is closed"); the hub now waits
+        # for closes in flight itself (shutdown_sessions, test_shutdown_waits_for_a_proxy_close_in_flight_...), the wait here is kept for the UI.
         proxy.close()
         while not (lambda m: m.get("event") == "inbox_session" and m.get("state") == "closed")(ui.receive_json()):
             pass
@@ -564,3 +565,92 @@ async def test_an_operator_note_is_never_written_on_an_approve_decision_record()
     await r.hub._log_decision(session, "c3", "deny", "policy", "policy", None, None, note="because")
     dec = {e[2]: e[3] for e in logged(st, "decision")}
     assert "note" not in dec["c1"] and dec["c2"]["note"] == "because" and "note" not in dec["c3"]
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# Shutdown vs. a proxy close in flight. On shutdown the proxy handlers are cancelled and their cleanup (proxy_closed: deny/disconnected for every
+# pending call, then proxy_close) continues in the background, while the lifespan went straight on to close_log(): the records of that cleanup
+# were lost (hub.store already None, so _append was a silent no-op) or hit "event log is closed". test_real_store_chain_is_valid_after_shutdown
+# only waited for the close by hand. The order is forced here: the cleanup is held inside its decision append while the lifespan shuts down.
+# ---------------------------------------------------------------------------------------------------------------------------------------
+import threading
+
+
+class _HeldStore(FakeStore):
+    """FakeStore whose `hold` append blocks (in the worker thread) until released; an append after close() fails like the real store."""
+
+    def __init__(self, tl, hold="decision"):
+        super().__init__(tl)
+        self.hold, self.entered, self.gate, self.closed = hold, threading.Event(), threading.Event(), False
+
+    def append(self, kind, **kw):
+        if self.closed:
+            raise eventlog.EventLogError("event log is closed")
+        if kind == self.hold and not self.gate.is_set():
+            self.entered.set()
+            self.gate.wait(30)
+        return super().append(kind, **kw)
+
+    def close(self):
+        self.closed = True
+
+
+async def _held_session():
+    tl = Timeline()
+    st = _HeldStore(tl)
+    r = make(tl, st)
+    await r.start()
+    await r.send(call("c1"))
+    await wait_for(lambda: "c1" in r.session.pending)
+    return r, st
+
+
+async def test_shutdown_waits_for_a_proxy_close_in_flight_so_its_records_reach_the_log(monkeypatch):
+    r, st = await _held_session()
+    monkeypatch.setattr(main, "inbox_hub", r.hub)
+    monkeypatch.setattr(main.proposal_monitor, "warm_up_in_background", lambda: None)
+    life = main.lifespan(main.app)
+    await life.__aenter__()
+    try:
+        cleanup = asyncio.ensure_future(r.hub.proxy_closed(r.session))     # what serve_proxy's finally starts when the handler is cancelled
+        await wait_for(st.entered.is_set)                                   # held inside the deny/disconnected append of c1
+        shutdown = asyncio.ensure_future(life.__aexit__(None, None, None))
+        await settle()                                                      # the lifespan gets every chance to close the log now
+        assert not st.closed, "the log was closed while a proxy close was still writing its records"
+    finally:
+        st.gate.set()
+    await asyncio.wait_for(asyncio.gather(cleanup, shutdown), 10)
+    dec = [e[3] for e in logged(st, "decision") if e[2] == "c1"]
+    assert dec and dec[0]["decision"] == "deny" and dec[0]["reason"] == "disconnected"
+    assert [e[0] for e in st.events][-2:] == ["decision", "proxy_close"] and st.closed
+
+
+async def test_a_second_close_of_the_same_session_waits_for_the_first_instead_of_returning_at_once():
+    """The race's core: proxy_closed returned at once for a session already marked closed, so a caller (shutdown, a revocation cut-off) went on
+    as if the close were done while its records were still being written."""
+    r, st = await _held_session()
+    first = asyncio.ensure_future(r.hub.proxy_closed(r.session))
+    try:
+        await wait_for(st.entered.is_set)
+        second = asyncio.ensure_future(r.hub.proxy_closed(r.session))
+        await settle()
+        assert not second.done(), "a second proxy_closed returned while the first was still writing"
+    finally:
+        st.gate.set()
+    await asyncio.wait_for(asyncio.gather(first, second), 10)
+    assert [e[0] for e in logged(st, "proxy_close")] == ["proxy_close"]        # written once, not twice
+
+
+async def test_shutdown_closes_a_session_still_open_so_its_pending_calls_are_denied_and_logged(monkeypatch):
+    """A handler that is still alive when the lifespan shuts down (a graceful-shutdown timeout): its session is closed by the hub itself before
+    the log closes, so the audit trail has its deny/disconnected decisions and proxy_close instead of nothing."""
+    r, st = await _held_session()
+    st.gate.set()
+    monkeypatch.setattr(main, "inbox_hub", r.hub)
+    monkeypatch.setattr(main.proposal_monitor, "warm_up_in_background", lambda: None)
+    life = main.lifespan(main.app)
+    await life.__aenter__()
+    await asyncio.wait_for(life.__aexit__(None, None, None), 10)
+    dec = [e[3] for e in logged(st, "decision") if e[2] == "c1"]
+    assert dec and dec[0]["reason"] == "disconnected" and logged(st, "proxy_close") and st.closed
+    assert r.session.closed and r.proxy.events("proxy_decision")[-1]["decision"] == "deny"

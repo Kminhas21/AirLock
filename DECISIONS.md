@@ -566,3 +566,30 @@ until the read returns.
 Tests: tests/server/test_identity_reload.py (identity.current, R1 repro turned into fixed-behaviour tests, reload before auth, open-socket re-check,
 decision re-validation without the timer, JWT exp, fail closed + recovery, legacy unchanged); tests/e2e/test_identity_end_to_end.py
 `test_revoke_rotate_and_jwt_expiry_reach_open_sockets_without_a_restart` (real backend, real identity_cli, real event log).
+
+## D-NEXT tooling: the frontend clean-tree guard, deleted files in the mutant selection, hub shutdown vs. a proxy close in flight
+(Number assigned at merge.) Three findings, each fixed test-first with a mutant.
+(1) **Frontend mutants now have the backend's clean-tree guard.** They were not unguarded: `mutated_frontend_tree` re-ran `vitest run` on the
+unmutated copy for EVERY mutant and turned a red copy into one STALE line per mutant (RED, so never a false green), but that cost one extra vitest run
+per mutant, it was untested and no mutant protected it. Now `require_clean_frontend_tree()` (twin of `require_clean_backend_tree`) runs vitest once per
+process on an unmutated `frontend_tree()` copy and REFUSES the run naming the failing vitest files, before any frontend verdict: in `run_frontend`
+(whenever a frontend mutant is selected, also when every backend verdict came from `--log`; there is no frontend log) and in attribution
+(`_attribute_one`, `--build-killer-map`). The per-mutant re-run is gone. Mutants T55 (guard removed from `run_frontend`), T56 (from attribution).
+(2) **Deleted files in `--changed-since`: the reported problem is not one, a neighbouring one was.** A deleted killer test still selects the mutants
+it witnessed, ON PURPOSE (`test_a_deleted_or_renamed_killer_selects_the_mutants_it_killed`, `select_changed`'s docstring): "it can't kill anything"
+is exactly why: the evidence that those mutants are killed is gone, so they must re-run to show something else still kills them. Not counting it would
+skip them; the same holds for a deleted file in a `*` (combination) kill, and for a deleted support file (a deleted conftest changes every run). The
+map check already names a deleted killer (`killer file ... no longer exists`) and `--check-targets` a deleted target (`cannot read`); both run first at
+every tier (verify.sh). The real gap: a deleted TARGET is selected (its file changed) and `mutated_backend_tree` / `mutated_frontend_tree` raised
+FileNotFoundError out of a worker thread (a traceback, not a report) when the mutant ran outside the gate's order (`--changed-since` or `--shard`
+alone). `_target_text` now reports it STALE by name ("cannot read its target ...: deleted or renamed?"). Mutant T57.
+(3) **Hub shutdown raced the proxy close in flight.** On shutdown a proxy handler is cancelled and its cleanup (`proxy_closed`: deny/disconnected
+for every pending call, then `proxy_close`) continues in the background, while the lifespan went straight on to `close_log()`: those records were
+dropped (the hub's store was already None, so `_append` was a silent no-op) or hit "event log is closed". `test_real_store_chain_is_valid_after_shutdown`
+had only worked around it by waiting by hand. A second `proxy_closed` call (shutdown, a revocation cut-off) also returned AT ONCE for a session already
+marked closed, while the first was still writing. Fix: one close TASK per session (`ProxySession.close_task`, `_start_close`): `closed` is still set
+synchronously, every caller awaits the same shielded task; `InboxHub.shutdown_sessions()` (lifespan, after `stop_identity_watch`, before `close_log`)
+closes every session still open and waits, bounded at 5 s like the cut-offs, for every close in flight. Reproduced deterministically: the fake store
+holds the cleanup inside its decision append (a threading.Event) while the lifespan shuts down. Mutants Q1 (lifespan skips `shutdown_sessions`) and
+Q2 (a second `proxy_closed` returns at once). Limit: a close that takes longer than 5 s (a hung disk) is still cut off by the log closing.
+Tests: tests/test_mutation_check.py (frontend clean tree, deleted target/killer), tests/server/test_inbox_eventlog.py (shutdown).

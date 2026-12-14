@@ -994,6 +994,24 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "Q1 shutdown closes the event log while a proxy close is still writing its deny/disconnected and proxy_close records": {
+   "hash": "827b8dc1bc6850d529c6f834294469b056977488bd41f2b7d364cf1e745ec73c",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "Q2 a second proxy_closed of a session returns at once while the first is still writing its records": {
+   "hash": "3b48dc7c0a16e7f348ca5e5ebb2c6213e0ff053fb1b103ec17d31d3e2b11697d",
+   "killers": [
+    "tests/server/test_inbox_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "R1 denied-party match ignored (denials never reach the registry detector)": {
    "hash": "b66adebf874e4d1309dbbde3bde92cb83ad54c2dc43d25a54a9fc5d47d7e5e8b",
    "killers": [
@@ -1475,6 +1493,33 @@
    "hash": "81d59194a0969db7dd9b8d7ca4093e90e3f91e02775cd3a905c21424e0897912",
    "killers": [
     "tests/test_gate_tiers.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T55 the frontend mutants run without first proving the UNMUTATED frontend copy passes vitest (a red copy makes every mutant look killed)": {
+   "hash": "e60c3da61a59c63e316eb8fe579e576827cea57a2092cadf6f0f03bf9e6b89ef",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T56 a frontend witness is attributed in a copy nobody proved green": {
+   "hash": "1137e9a88cbe56df77fabdc04716ce17dff0a0e0a5ee7efd130c0f35069236cb",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T57 a deleted mutant target crashes the run (FileNotFoundError from a worker thread) instead of being reported STALE by name": {
+   "hash": "91569a785b276d51f29b795fc278f527c9e4d54e4b9a76d0db867971337ffa2e",
+   "killers": [
+    "tests/test_mutation_check.py"
    ],
    "kind": "single",
    "runner": "pytest",
@@ -2723,6 +2768,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "1f518708b704ff6cf3bf1106753a71d4e52f65659b76100a9b30d6e2ea411bae",
+ "mutants_hash": "369acc408dfd26434cd85c9db750b3acc9d64065340f8640544085079ac8a5fb",
  "schema": 1
 }

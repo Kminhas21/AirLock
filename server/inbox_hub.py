@@ -352,6 +352,7 @@ class ProxySession:
     identity_mode: bool = False
     principal: Any = None              # identity mode: the agent principal it said hello as (re-checked on every identity reload, D34)
     revoked: bool = False              # identity mode: disconnected because that principal is no longer valid
+    close_task: Any = None             # the one proxy_closed() run of this session: every caller awaits it (none returns while it writes)
     ring: Any = field(default_factory=lambda: collections.deque(maxlen=RING_SIZE))
     counts: dict = field(default_factory=lambda: {"approved": 0, "denied": 0, "auto": 0, "policy": 0})
 
@@ -443,6 +444,7 @@ class InboxHub:
         self._outage_task: asyncio.Task | None = None
         self._key_outage_since: float | None = None   # same, for an unreadable / unusable JWT key file
         self._cutoffs: set = set()         # cut-off tasks in flight (shutdown waits for them, so their audit is written)
+        self._closing: set = set()         # proxy_closed() runs in flight (shutdown_sessions waits for them before the log closes)
         self._last_identity: Any = None    # the last usable store (its throttle is kept across an outage)
         self._notifier = notifier
         self._clock = clock or time.monotonic
@@ -1283,10 +1285,34 @@ class InboxHub:
                                "status": status, "summary": summary, **({"writes": writes} if writes is not None else {})}, session.tenant)
 
     async def proxy_closed(self, session: ProxySession) -> None:
-        """The proxy went away: every pending call of the session is a deny/disconnected."""
-        if session.closed:
-            return
-        session.closed = True
+        """The proxy went away: every pending call of the session is a deny/disconnected. ONE run per session (a task): a second caller (the
+        handler's cleanup and shutdown, or a revocation cut-off) awaits that run instead of returning while its records are still being
+        written, and the run is shielded, so a cancelled caller never cuts it short."""
+        task = self._start_close(session)
+        if task is not None:
+            await asyncio.shield(task)
+
+    def _start_close(self, session: ProxySession) -> "asyncio.Future | None":
+        """The session's close task, started on the first call (sync: `closed` is set before any frame is handled again)."""
+        if session.close_task is None:
+            if session.closed:             # never opened (its hello was refused before it was registered): nothing to close
+                return None
+            session.closed = True
+            session.close_task = asyncio.ensure_future(self._close_session(session))
+            self._closing.add(session.close_task)
+            session.close_task.add_done_callback(self._closing.discard)
+        return session.close_task
+
+    async def shutdown_sessions(self, timeout: float = 5.0) -> None:
+        """Lifespan shutdown, BEFORE close_log: close every session still open and wait (bounded) for every close in flight, so the
+        deny/disconnected decisions and the proxy_close records reach the log instead of being dropped by a store that is already closed."""
+        for session in list(self.sessions.values()):
+            self._start_close(session)
+        pending = [t for t in self._closing if not t.done()]
+        if pending:
+            await asyncio.wait(pending, timeout=timeout)
+
+    async def _close_session(self, session: ProxySession) -> None:
         for p in list(session.pending.values()):
             p.claim("deny", "disconnected")
         if session.tasks:

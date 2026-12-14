@@ -31,6 +31,7 @@ the mutation check; every bug they found also has a fast in-process regression t
 | real servers, 2 MB argument | the hub drops the proxy's whole link on a frame over 1 MB | the agent saw "backend connection lost", and **every other pending call of that session was denied** | the proxy denies only that call, locally, with a clear reason; mutants H5, H6 |
 | real servers, `search_files` | (my test assumed substring matching; the real server uses globs) | none, a test bug | test fixed; recorded because it shows how a fake downstream hides real semantics |
 | load, vanished agent | a call whose proxy dies in the same instant it sends the proposal was **never logged** (`_run_call_inner` returned on `session.closed` after the monitor ran, before `call_proposed`) | no side effect (nothing was approved), but the attempt was missing from the audit trail | fixed: the closed check now comes after the write-ahead `call_proposed`; `test_call_sent_then_immediate_disconnect_is_still_logged_as_proposed`, mutant H7. That fix was only half: a live test (real uvicorn and websockets, hello + call + close with no delay) still lost the call, because `proxy_hello` abandoned the connection when the `hello_ack` send failed, so the already-queued `proxy_call` was never read; now it keeps reading, the disconnect cleanup denies and logs it; `test_failed_hello_ack_*`, mutant H10, and the load driver's even-index aborters now send hello + call + close without awaiting the ack |
+| a shutdown test that had to wait by hand (`test_real_store_chain_is_valid_after_shutdown`: "the store closed first") | on shutdown the lifespan closed the event log while a cancelled proxy handler's cleanup was still writing; a second `proxy_closed` returned at once while the first was still writing | the deny/disconnected decisions and `proxy_close` of sessions open at shutdown were silently missing from the audit trail | one shielded close task per session, `shutdown_sessions()` before `close_log`; reproduced deterministically (a held store append); mutants Q1, Q2 (D-NEXT tooling) |
 
 Measured on this machine (real MiniLM, 100 sessions x 20 calls, 3 operators): about 38 decided calls/s, p50 decision latency about 2.4 s (queueing:
 one call at a time through the monitor, so latency is about concurrency / throughput), `/health` worst 24 ms, memory flat (+10 MB), event log
@@ -239,6 +240,10 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   four-job name check would still pass); (6) the lookup only sees dispatches on the PR's own branch name, so a proof run from a fork or a renamed branch is not found.
   No usable map (missing, unreadable, other schema) falls back to the old rule: any change under `tests/` selects every mutant. Nothing
   selected = a quick pass that says so. A missing or unknown base ref is RED, never "nothing changed".
+  **Deleted files count as changed, on purpose.** A deleted witness kills nothing any more, which is why the mutants it witnessed re-run: the
+  evidence for them is gone. `--check-killer-map` (push tier) is RED naming the deleted killer until the map is rebuilt, and `--check-targets`
+  names a deleted target (`cannot read`); a deleted target that is run anyway (`--changed-since` or `--shard` on their own) is reported STALE by
+  name, not a traceback (D-NEXT tooling).
 * **The killer map (`scripts/mutant_killers.json`, `mutation_check.py --build-killer-map`).** Per mutant: its definition hash, the WITNESS test
   files, the runner (pytest / vitest), the tier of the failing test and a `kind`. Attribution reuses the check's own machinery: each mutant is
   applied to a throwaway copy, the suite runs serially with `-x`, and the failing file is the witness, which is then re-run ALONE on the mutant
@@ -257,7 +262,10 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   test that failed for the wrong reason: the mutation stage proved nothing for them. Now the copy keeps `frontend/` (without `node_modules` and
   `dist`), and before any backend mutant runs (the full check, `--changed-since` with a selection, `--build-killer-map`, attribution) the whole
   suite runs once on the UNMUTATED copy (`-n 4`, about 7 min); red = the run REFUSES with the failing tests named. Tests that read the committed
-  map skip inside a mutation run (`MUTATION_CHECK_RUN=1`) so a stale map can never make a survivor look killed.
+  map skip inside a mutation run (`MUTATION_CHECK_RUN=1`) so a stale map can never make a survivor look killed. The frontend mutants have the
+  same guard (`require_clean_frontend_tree`, DECISIONS.md D-NEXT tooling): `vitest run` once per run on an unmutated `frontend/` copy
+  (`node_modules` linked, never copied) before any frontend verdict, in the check and in attribution; red = REFUSED with the failing vitest
+  files named. (It used to re-run vitest on a clean copy for every mutant and report a red copy as one STALE per mutant.)
   `--jobs N` (env `GATE_MUTATION_JOBS`) runs N mutants at a time, each serial in its own copy; `--log FILE` (env `GATE_MUTATION_LOG`) appends each
   verdict and a rerun skips what is recorded. The clean-tree run happens even when EVERY selected verdict comes from the log: a logged KILLED
   was earned against an earlier run's tests and vouches for nothing if today's clean copy is red (PR #9: a fully cached local gate skipped it
