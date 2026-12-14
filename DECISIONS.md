@@ -861,4 +861,7 @@ module-level `_LOG`, which outlived the test, and the fake mutants of tests/test
 REAL verdict log, where a resumed run would read them back. Now the file's autouse fixture removes every `GATE_MUTATION_*` variable and resets
 `_LOG` / `_JOBS`, and every suite the mutation check starts (pytest and vitest, `suite_env`) gets no `GATE_MUTATION_*` variable. Test: a nested
 run of the log-touching tests with `GATE_MUTATION_LOG` pointing at a file leaves it byte-identical. Mutant T61.
-Tests: tests/test_mutation_check.py (frontend clean tree, deleted target/killer), tests/server/test_inbox_eventlog.py (shutdown).
+CI mutation shard time limit (found while merging D37-D39): with 343-361 mutants the four full-tier shard jobs took 46-69 min and one shard
+per run went over the 75-min `timeout-minutes` (it then resumed from its cached verdict log on rerun, at extra cost and delay). The limit is
+now 110 (1.6x the slowest completed shard, room for the count still growing); tests/test_gate_tiers.py bounds it to [1.5 x 69, 120].
+Tests: tests/test_mutation_check.py (frontend clean tree, deleted target/killer), tests/server/test_inbox_eventlog.py (shutdown). tests/test_gate_tiers.py (shard time limit).

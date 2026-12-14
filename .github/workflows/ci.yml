@@ -230,7 +230,10 @@ jobs:
     # measured (runs 44400641698 and 44414893564, two runs x 4 shards): slowest shard JOB 46.5 min (its mutation step 44.8), the others 30-41 min.
     # 75 = 1.6x the slowest (a hung shard is cancelled sooner; the log is cached, so a rerun resumes). The shard sizes (69/67/75/76 mutants) are not what drives the time (the 75-mutant shard was the fastest; one shard
     # swung 32 -> 45 min between runs), so the hash split stays; --jobs 3 per 4-core runner stays too.
-    timeout-minutes: 75
+    # re-measured 2026-12 with 343-361 mutants (runs 49228983271, 49241647238, 49280600935, 49294588360): shard jobs 46-69 min, and one shard
+    # per run hit the old 75-min cap (then resumed from its cached log on rerun). 110 = 1.6x the slowest completed shard, with room for the
+    # mutant count still growing; a hung shard is still cancelled and resumes on rerun.
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
