@@ -591,6 +591,13 @@ MUTANTS = [
     ("WV8 a stopped /ws demo session is not audited (no identity_revoked)", "server/inbox_hub.py",
      '            await self._append("identity_revoked", None, None,\n                               {"kind": "operator"',
      '            None and self._append("identity_revoked", None, None,\n                               {"kind": "operator"', 1),
+    ("WV9 a shutdown that coincides with a revocation is swallowed by serve_demo (the endpoint waits for a cut-off instead)", "server/inbox_hub.py",
+     "            if not demo.revoked or (me is not None and me.cancelling()):", "            if not demo.revoked:", 1),
+    ("WV10 a revoked demo session that does not unwind keeps its socket open (no unwind timeout)", "server/inbox_hub.py",
+     "                await asyncio.wait({t}, timeout=DEMO_STOP_TIMEOUT_S)", "                await asyncio.wait({t})", 1),
+    ("WV11 the re-check awaits a demo cut-off (a slow unwind holds up other operators' sign-ins and decisions)", "server/inbox_hub.py",
+     '            demo_victims = [v for v in victims if v[0] == "demo"]\n            victims = [v for v in victims if v[0] != "demo"]',
+     "            demo_victims = []", 1),
 ]
 
 # Frontend mutants: killed by `vitest run` (frontend/src/**/*.test.{ts,tsx}), not by pytest.

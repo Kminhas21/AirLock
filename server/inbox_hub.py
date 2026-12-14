@@ -604,18 +604,28 @@ class InboxHub:
                 if self._in_outage() and not self._outage_confirmed() and self._outage_task is None \
                         and not self._identity_stopped and (self._uis or self.sessions or self._demos):
                     self._outage_task = self._spawn(self._confirm_outage())      # re-read once more before logging everyone out
+            # a /ws demo cut-off first waits (up to DEMO_STOP_TIMEOUT_S) for its session to unwind: hub-owned and tracked (shutdown waits),
+            # but NOT awaited here, so no sign-in or decision of another operator is held up by it (the demo is already marked dead)
+            demo_victims = [v for v in victims if v[0] == "demo"]
+            victims = [v for v in victims if v[0] != "demo"]
+            if demo_victims:
+                self._track_cut_off(self._cut_off_all(demo_victims))
             if victims:
                 # hub-owned and concurrent: every victim is closed and audited exactly once, even if our caller is cancelled
-                t = self._spawn(self._cut_off_all(victims))
-                self._cutoffs.add(t)
-                t.add_done_callback(self._cutoffs.discard)
-                await asyncio.shield(t)
+                await asyncio.shield(self._track_cut_off(self._cut_off_all(victims)))
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("inbox: identity re-check failed")
         finally:
             self._identity_busy -= 1
+
+    def _track_cut_off(self, coro) -> asyncio.Task:
+        """A hub-owned cut-off task, tracked in _cutoffs so stop_identity_watch (shutdown) waits for its audit record."""
+        t = self._spawn(coro)
+        self._cutoffs.add(t)
+        t.add_done_callback(self._cutoffs.discard)
+        return t
 
     async def _cut_off_all(self, victims: list) -> None:
         await asyncio.gather(*(self._cut_off(*v) for v in victims), return_exceptions=True)
@@ -764,7 +774,7 @@ class InboxHub:
         if refused is None:
             return d
         self._mark_demo(d)
-        await self._cut_off_demo(d, refused)
+        await asyncio.shield(self._track_cut_off(self._cut_off_demo(d, refused)))   # no session yet: nothing to unwind
         return None
 
     def demo_disconnected(self, d: _DemoSocket) -> None:

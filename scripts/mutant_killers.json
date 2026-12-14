@@ -1977,6 +1977,24 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "WV10 a revoked demo session that does not unwind keeps its socket open (no unwind timeout)": {
+   "hash": "0b5ef08eec63fb7c9e3b9c6f535da57a62b5f35c97cb93285727749d05090ccf",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV11 the re-check awaits a demo cut-off (a slow unwind holds up other operators' sign-ins and decisions)": {
+   "hash": "49ac5d81e26d40ccece141080d8b1b4ffa9d576ed692d66b51b5bec02da64972",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "WV2 a revoked /ws demo session is closed but its agent keeps running": {
    "hash": "e93cea19849bc9875e5f01d98c5a5464be571106cad8d59a90c4a532992f5b7a",
    "killers": [
@@ -2033,6 +2051,15 @@
   },
   "WV8 a stopped /ws demo session is not audited (no identity_revoked)": {
    "hash": "4cdb5a6eaf19ca0be5cebaedde79ae1387969959bfc166eb7262c222d2d6298a",
+   "killers": [
+    "tests/server/test_ws_revocation.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "WV9 a shutdown that coincides with a revocation is swallowed by serve_demo (the endpoint waits for a cut-off instead)": {
+   "hash": "a0f3e4a8446a88fb02f2e64c21f2560cb6d32acefe7fc223d0e019bd93089678",
    "killers": [
     "tests/server/test_ws_revocation.py"
    ],
@@ -2896,6 +2923,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "601691fd30e84a31b9a9bdf2ade484c144d9f83ec0b05bc7d8b3a5bd14d1f597",
+ "mutants_hash": "1ddad1e33b4fe1765b56bb645b6b4186996218d60955b2960facd4023f0a782e",
  "schema": 1
 }

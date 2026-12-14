@@ -631,7 +631,9 @@ before any await (it sends nothing more, its gate decides nothing more). The cut
 (bounded, `DEMO_STOP_TIMEOUT_S` 5 s) for the cancelled session to unwind, THEN sends `auth_error {reason: unauthorized}` and closes 1008 (the
 Inbox convention; no new close code), and writes `identity_revoked {kind: operator, id, tenant, reason, socket: demo}` (the new `socket`
 key says which socket of that operator was cut; never credential material). The endpoint waits for that cut-off before its own close, so
-1000 never overtakes the 1008. Outage confirmation is unchanged and now also counts a lone demo socket (the confirming re-read is
+1000 never overtakes the 1008. Follow-up review: the re-check does NOT await a demo cut-off (a slow unwind held up every other operator's
+sign-in and decision for up to ~9 s); demo cut-offs, including one at registration, stay hub-owned and tracked in `_cutoffs`, so shutdown
+still waits for their audit record; `serve_demo` passes on a cancellation of its caller that coincides with a revocation. Outage confirmation is unchanged and now also counts a lone demo socket (the confirming re-read is
 scheduled when only `/ws` sockets are open). Legacy token and open modes are unchanged (not registered, nothing re-checked: there is no
 principal).
 UI: `auth_error` AFTER `auth_ok` on the Session socket is reported as its own refusal `revoked` ("Your operator access was revoked or
@@ -641,10 +643,12 @@ frame); the store ends the run and disables a pending Approve/Deny (`markSession
 re-opens the socket (D36 behaviour).
 Limits: background revocation reaches a running demo session within the re-check interval (default 2 s, cap 60 s) or at the next sign-in
 or Inbox decision; the demo gate's own approve/deny frames are not re-validated one by one (they only drive the in-process mock
-environment, no MCP server; contrast Inbox decisions, D34). A model call already in flight in a worker thread is abandoned, not aborted:
-its result is discarded. A session whose task does not unwind within 5 s is closed anyway.
+environment, no MCP server; contrast Inbox decisions, D34). A model request in flight is cancelled with the session (the AsyncOpenAI
+client is awaited on the event loop); only drift / proposal-monitor computations already running in a worker thread
+(`asyncio.to_thread`) are abandoned, their results discarded. A session whose task does not unwind within 5 s is closed anyway.
 Tests: tests/server/test_ws_revocation.py (hub level via serve_demo: revoke, rotate, downgrade, tenant/role change, unrelated change,
-pre-registration revocation, timer, transient vs confirmed outage, ordering of the revocation frame; app level through main: revoke and
-downgrade close a running `/ws` with auth_error + 1008 and stop the session, unrelated change keeps it, legacy mode untracked);
+pre-registration revocation, timer, transient vs confirmed outage, ordering of the revocation frame, caller cancel coinciding with a
+revocation, the unwind timeout, a sign-in not held up by a slow unwind, the registration cut-off tracked for shutdown; app level through main: revoke and
+downgrade close a running `/ws` with auth_error + 1008 and stop the session, unrelated change keeps it, a client disconnect mid-session unregisters without an audit record, legacy mode untracked);
 tests/e2e/test_identity_end_to_end.py `test_revoking_an_operator_stops_their_open_demo_agent_session` (real backend, `identity_cli
-revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / SessionSignIn vitest. Mutants WV1-WV8, FWV1-FWV3.
+revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / SessionSignIn vitest. Mutants WV1-WV11, FWV1-FWV3.

@@ -99,7 +99,7 @@ async def test_revoked_operator_stops_the_running_demo_agent_and_closes_its_sock
     await rig.tick()
     await wait_for(d.revoked_frames)
     assert d.cancelled                                                        # the session itself was stopped, not only the socket
-    await asyncio.wait_for(d.task, 10)
+    await asyncio.wait_for(d.task, 10)                                       # serve_demo returns once the cut-off (audit included) is done
     assert not d.registered()
     ev = logged(rig.hub.store, "identity_revoked")
     assert [(e[1], e[2], e[3]) for e in ev] == [
@@ -136,6 +136,7 @@ async def test_changed_or_rotated_operator_stops_the_demo_agent(rig, demos, chan
     await rig.tick()
     await wait_for(d.revoked_frames)
     assert d.cancelled and not d.registered()
+    await wait_for(lambda: logged(rig.hub.store, "identity_revoked"))          # the cut-off is hub-owned, not awaited by the tick
     assert [e[3]["reason"] for e in logged(rig.hub.store, "identity_revoked")] == [why]
 
 
@@ -199,7 +200,74 @@ async def test_confirmed_outage_stops_the_demo_agent(rig, demos, monkeypatch):
     assert not d.ws.closed                                                    # not yet: wait for the confirming re-read
     await wait_for(d.revoked_frames, tries=600)
     assert d.cancelled
+    await wait_for(lambda: logged(rig.hub.store, "identity_revoked"))
     assert [e[3]["reason"] for e in logged(rig.hub.store, "identity_revoked")] == ["identity_unavailable"]
+
+
+async def test_revocation_coinciding_with_a_cancel_of_the_caller_passes_the_cancel_on(rig, demos):
+    """Shutdown (or a test client teardown) cancels the endpoint at the same moment a revocation cancels the session: serve_demo must
+    re-raise the caller's own cancellation, not swallow it as 'stopped by the hub' and keep the endpoint waiting for the cut-off."""
+    d = await demos(TOK["bob"])
+    demo = next(x for x in rig.hub._demos if x.peer is d.ws)
+    rig.hub._mark_demo(demo)                     # the revocation's synchronous mark (no cut-off task here) ...
+    d.task.cancel()                              # ... and the caller is cancelled in the same step
+    await asyncio.wait({d.task}, timeout=3)
+    assert d.task.done() and d.task.cancelled()
+    assert d.cancelled and not d.registered()
+
+
+async def test_a_session_that_does_not_unwind_in_time_is_closed_anyway(rig, demos, monkeypatch):
+    monkeypatch.setattr(inbox_hub, "DEMO_STOP_TIMEOUT_S", 0.2)
+    rig.hub.store = FakeStore(Timeline())
+    d = Demo(rig.hub, TOK["bob"])
+    d.unwind_s = 3.0                             # stuck while unwinding (a slow cleanup)
+    await d.start()
+    try:
+        rig.rewrite(without(rig.d, "operators", "bob"))
+        t0 = asyncio.get_running_loop().time()
+        await rig.tick()
+        await wait_for(d.revoked_frames, tries=200)                           # within ~1 s, not after the 3 s unwind
+        assert asyncio.get_running_loop().time() - t0 < 1.5
+        assert {"event": "late"} not in d.ws.sent                             # the session is still unwinding
+        await wait_for(lambda: len(logged(rig.hub.store, "identity_revoked")) == 1, tries=200)
+    finally:
+        await d.stop()
+
+
+async def test_a_sign_in_is_not_held_up_while_a_revoked_demo_session_unwinds(rig, demos):
+    """The demo cut-off is hub-owned and tracked, but nobody's sign-in or decision waits for the session to unwind (up to seconds)."""
+    rig.hub.store = FakeStore(Timeline())
+    d = Demo(rig.hub, TOK["bob"])
+    d.unwind_s = 2.0
+    await d.start()
+    try:
+        rig.rewrite(without(rig.d, "operators", "bob"))
+        t0 = asyncio.get_running_loop().time()
+        alice = await rig.ui(TOK["alice"])                                    # her sign-in's re-check is the one that finds bob
+        assert alice.sent[0]["event"] == "auth_ok"
+        assert asyncio.get_running_loop().time() - t0 < 1.0
+        assert d.cancelled and not d.ws.closed                                # bob's session is still unwinding meanwhile
+        assert any(not t.done() for t in rig.hub._cutoffs)                    # tracked: shutdown waits for it
+        await rig.hub.stop_identity_watch()                                   # lifespan: then close_log
+        assert d.revoked_frames() and [e[3]["id"] for e in logged(rig.hub.store, "identity_revoked")] == ["bob"]
+    finally:
+        await d.stop()
+
+
+async def test_cut_off_at_registration_is_tracked_for_shutdown(rig, monkeypatch):
+    rig.hub.store = FakeStore(Timeline())
+    d = Demo(rig.hub, TOK["bob"])
+    rig.rewrite(without(rig.d, "operators", "bob"))
+    seen = []
+    orig = rig.hub._cut_off_demo
+
+    async def spy(demo, why):
+        seen.append(any(not t.done() for t in rig.hub._cutoffs))
+        await orig(demo, why)
+    monkeypatch.setattr(rig.hub, "_cut_off_demo", spy)
+    await d.start(wait=False)
+    await asyncio.wait_for(d.task, 10)
+    assert seen == [True] and d.ws.sent == [REVOKED]
 
 
 # ================================================================================================== app level (/ws through main)
@@ -289,3 +357,26 @@ def test_legacy_mode_ws_sessions_are_not_tracked(monkeypatch, held):
             ws.send_json(START)
             assert ws.receive_json()["event"] == "reasoning"
             assert hub._demos == [] and not hub.identity_mode
+
+
+def test_client_disconnect_mid_session_unregisters_without_an_audit_record(monkeypatch, tmp_path):
+    st = FakeStore(Timeline())
+    ended = []
+
+    async def fake_replay(ws, scenario):
+        await ws.send_json({"event": "reasoning", "node_id": "r1", "content": "thinking", "timestamp": "t"})
+        try:
+            await ws.receive_json()                                           # waiting at the gate: the client goes away
+        finally:
+            ended.append(True)
+
+    monkeypatch.setattr(main, "run_replay", fake_replay)
+    f, hub, client = _client(monkeypatch, tmp_path, store=st)
+    with client as c:
+        with c.websocket_connect("/ws", headers={"authorization": "Bearer " + TOK["bob"]}) as ws:
+            assert ws.receive_json()["event"] == "auth_ok"
+            ws.send_json(START)
+            assert ws.receive_json()["event"] == "reasoning"
+            assert len(hub._demos) == 1
+        _wait(lambda: ended == [True] and not hub._demos)
+    assert logged(st, "identity_revoked") == []
