@@ -26,7 +26,9 @@ docker compose --profile demo run --rm demo-agent    # a fake agent asks to writ
 Build args: `TEST_LEVEL` (fast|full|none), `EMBEDDINGS` (1 default; 0 = no PyTorch/model, monitors fall back to the
 rules monitor and `/health` says `embedder: stub`), `TORCH_INDEX_URL` (empty = PyPI CUDA wheels, ~5 GB).
 
-Hardening: non-root uid 10001, read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, `HEALTHCHECK /health`,
+Hardening: non-root uid 10001, read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, `HEALTHCHECK /health` (fails only
+on HTTP 503 `"status":"unavailable"`, e.g. an event log that does not open under `SENTINEL_LOG_KEY` or an unusable identity file;
+`"degraded"` such as the EMBEDDINGS=0 rules fallback stays healthy: see docs/RUNNING.md section 8),
 loopback-only port publish (`SENTINEL_BIND`), no secrets in layers (`.dockerignore` excludes `**/.env`, keys, `identity.json`,
 databases). Exactly ONE container: the hub keeps its state in memory.
 

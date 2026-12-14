@@ -46,7 +46,7 @@ Terminal 1, the backend (single shared token, the simplest mode):
 cd server
 SENTINEL_WS_TOKEN=devtoken SENTINEL_MONITOR=action_sim uvicorn main:app --port 8080
 # first start downloads MiniLM; to skip real embeddings for a first look add SENTINEL_EMBEDDER=stub
-curl localhost:8080/health          # {"status":"ok","monitor":"action_sim",...}   (monitor:"rules" => the stub/fallback is active; it says so)
+curl localhost:8080/health          # {"status":"ok","reasons":[],"monitor":"action_sim",...}   (monitor:"rules" => the stub/fallback is active; it says so)
 ```
 Terminal 2, the Inbox UI:
 ```bash
@@ -86,12 +86,17 @@ Tool names are unchanged; a name clash between two servers needs a per-server `"
 
 Needs `OPENROUTER_API_KEY` (or `OLLAMA_BASE_URL=http://localhost:11434/v1` for a local model) in `server/.env` or the environment. Open the Session tab, type a task, pick Aligned or Adversarial, **Run**. You see the kill-chain graph, the drift chart (Mahalanobis distance against the 3.368 threshold), alerts, and Approve/Deny on every tool call. The cached replay (`demo/cached_runs`) works with no key but is reachable only through a raw WebSocket client sending `{"event":"start_task","mode":"replay","scenario":"aligned"}`; the UI does not offer it.
 
+**Who may run it (`/ws`).** The demo agent spends your model key, so `/ws` follows the server's auth mode:
+- *Identity mode* (`SENTINEL_IDENTITY_FILE`, the Docker and AWS default): only a signed-in operator with role **approver or admin** (a viewer cannot; an operator's `servers` list does not matter, the demo agent calls no MCP server). Sign in on the **Inbox** tab first; the Session tab sends the same credential as its first WebSocket frame (never in the URL). Otherwise it shows *"This server requires a signed-in operator..."* with a button to the Inbox sign-in. Raw clients: `Authorization: Bearer <operator token>` or a first frame `{"event":"auth","token":"..."}` within 5 s, then `start_task`. Failed sign-ins count toward the same lockout and audit (`auth_failed`) as the Inbox.
+- *Legacy token mode* (`SENTINEL_WS_TOKEN` only): `?token=` as before (`VITE_SENTINEL_WS_TOKEN` in the UI build). The token is redacted from uvicorn's log lines.
+- *Neither set*: `/ws` stays **open** (the Inbox sockets refuse), for local development on `127.0.0.1` only; the server logs a loud `UNAUTHENTICATED` warning at startup and on the first connection. Never expose a server in this mode.
+
 ## 5. All user workflows
 
 **W1 Developer, first look.** Section 2.
 **W2 Operator on one machine (solo).** Section 3. Day to day: leave the Inbox tab open; approve/deny; type a reason in the box next to Deny and the agent receives it (`operator note`); use the card's panels: *Why flagged* (alert score against its threshold, earlier denials) and *Session so far* (counters, last 10 calls, secrets redacted).
 **W3 Tuning what you are asked about.** (a) `auto_approve` in `proxy.json` for tools you always allow; (b) a **policy** (below); (c) a **monitor** (`SENTINEL_MONITOR`): `action_sim` (default; meaning-based, needs MiniLM), `rules`, `learned`, the registry modes (need `SENTINEL_REGISTRY`, see `docs/registry.md`) or `registry_learned_dropout_or_action`. A monitor alert always holds a call, even an allow-listed one. With the `rules` monitor or the stub embedder no alerts are raised and auto-approvals are disabled (those calls are held).
-**W4 Policy author.** `SENTINEL_POLICY=policy.json` (see `docs/policy.md`, example `docs/examples/policy.example.json`): `cd server && python -m policy_cli lint policy.json`, `explain ... --tool write_file --args '{...}'`, `test policy.json --traces ../eval/final_v3/traces.json` (counts what it would allow/ask; aim for 0 violating proposals allowed). With a policy, `auto_approve` is ignored. Optional: `SENTINEL_POLICY_WRITABLE=1` lets an operator create standing rules from a card ("Always allow/deny/ask like this"), applied to NEW sessions.
+**W4 Policy author.** `SENTINEL_POLICY=policy.json` (see `docs/policy.md`, example `docs/examples/policy.example.json`): `cd server && python -m policy_cli lint policy.json`, `explain ... --tool write_file --args '{...}'`, `test policy.json --traces ../eval/final_v3/traces.json` (counts what it would allow/ask; aim for 0 violating proposals allowed). With a policy, `auto_approve` is ignored. Optional: `SENTINEL_POLICY_WRITABLE=1` lets an operator create standing rules from a card ("Always allow/deny/ask like this"), applied to NEW sessions. With an identity file and several tenants, give each tenant its own `policy_file`: a policy shared by two tenants is never written (`policy_shared`, docs/identity.md).
 **W5 Running risky servers safely (Linux).** Per server in `proxy.json`: `"sandbox": {...}`, `"lifecycle": "per_call"`, `"secrets": {"GITHUB_TOKEN": {"from_env": "HOST_GITHUB_TOKEN", "tools": ["create_issue"]}}`: a least-privilege sandbox (filesystem, network, env, limits) and credentials that exist only inside one approved call. The card warns "This call will receive credentials: GITHUB_TOKEN". Read `docs/boundary.md` for what it does **not** cover (the agent's own non-MCP tools). With a policy, add `"runtime": [...]` (the server's interpreter and packages) to `sandbox`: only then are its policy-allowed path reads auto-allowed, each in a kernel-confined worker that can read only the named file (DECISIONS D31); an unsandboxed server gets a card for every path read.
 **W6 Audit and incident review.** `SENTINEL_EVENT_LOG=/var/lib/sentinel/events.db SENTINEL_LOG_KEY=<16+ chars>`; then `cd server && python -m eventlog_cli verify events.db` (exit 1 = tampering), `show events.db --session S`, `export events.db --jsonl`, `policy-test events.db policy.json` (what would a policy have done to real calls). After a restart, calls that were pending are logged as denied (`restart`) and shown as history. `docs/eventlog.md`.
 **W7 Team / multi-tenant admin.** `SENTINEL_IDENTITY_FILE=identity.json` created with `python -m identity_cli add-operator|add-agent <id> --tenant T --role R --file identity.json` (`--file` goes AFTER the subcommand; each prints a token once); roles viewer/approver/admin; tenants; optional JWT for SSO tokens; escalation levels with webhook notifications (Slack/JSON). Operators click **Sign in** and paste their token; agents get `SENTINEL_AGENT_TOKEN`. Changes to the file apply without a restart; `revoke`/`rotate` close open connections within ~2 s. `docs/identity.md`.
@@ -132,8 +137,26 @@ Needs `OPENROUTER_API_KEY` (or `OLLAMA_BASE_URL=http://localhost:11434/v1` for a
 
 ## 8. Troubleshooting
 
+**`/health` status.** `status` says whether the hub can accept and decide proxy sessions; `reasons` lists short codes (the same in
+the public and the detail view; details are in the server log, paths only in the detail view):
+
+| `status` | HTTP | meaning | `reasons` codes |
+|---|---|---|---|
+| `ok` | 200 | sessions are accepted and decided as configured | `[]` |
+| `degraded` | 200 | still serving and every call still reaches a decision, but not as configured | `monitor_fallback` (active monitor is not the requested one), `embedder_fallback` (MiniLM did not load / unknown `SENTINEL_EMBEDDER`), `policy_unusable` (`SENTINEL_POLICY` broken: every call is held for a human), `tenant_policy_unusable` (a tenant's `policy_file` is broken), `no_credentials` (neither `SENTINEL_WS_TOKEN` nor `SENTINEL_IDENTITY_FILE`: the inbox and proxy sockets refuse everyone; the Session tab / replay on `/ws` still works, so a local demo stays 200) |
+| `unavailable` | **503** | no proxy session can be accepted | `identity_unusable` (`SENTINEL_IDENTITY_FILE` set but unusable: every connection refused), `event_log_unavailable` (`SENTINEL_EVENT_LOG` set but it did not open: wrong/changed `SENTINEL_LOG_KEY`, tampered or unreadable file; every hello gets `log_unavailable`), `event_log_write_failed` (the last event-log write failed, e.g. disk full: every hello is refused and every approval becomes a deny until a write succeeds; the next write (a hello, a decision, a failed sign-in) retries it, so it clears once the disk recovers and some traffic arrives; with no traffic at all it stays 503) |
+
+The Docker `HEALTHCHECK` and load balancers fail only on 503; `degraded` keeps the container healthy (restarting would not fix a
+configuration problem). An explicit `SENTINEL_MONITOR=rules` or `SENTINEL_EMBEDDER=stub` is what was asked for, so it is `ok`.
+`monitor_errors` and `session_fallbacks` are counters since start and do not change `status`.
+- *`/health` is 503 `event_log_unavailable`*: `python -m eventlog_cli verify <log>` with the current `SENTINEL_LOG_KEY` says why
+  (usually the key in `.env` changed). Restore the key that wrote the log, or move the log aside to start a new one (keep the old
+  one and its key for audit). *`identity_unusable`*: `python -m identity_cli lint` on the file; the server log names the problem.
+
 - *Inbox says Disconnected / Sign in loops*: the browser Origin is not in `SENTINEL_ALLOWED_ORIGINS`, the token is wrong (legacy mode: `VITE_SENTINEL_WS_TOKEN` must equal `SENTINEL_WS_TOKEN` at **build/dev start** time), or the backend has no token/identity file (the inbox sockets refuse to run unauthenticated).
+- *Session tab says it needs a signed-in operator*: identity mode; sign in on the Inbox tab as an approver or admin (a viewer is refused), then go back to the Session tab (it reconnects by itself).
 - *`/health` shows `"monitor":"rules"` although you asked for `action_sim`*: MiniLM could not load (stub embedder). It falls back loudly and auto-approve is disabled. Check network once, or the HF cache, or `HF_HUB_OFFLINE`.
 - *Proxy exits 3*: backend rejected it (`unauthorized`, `forbidden_server`, duplicate session id, `log_unavailable`); read its stderr line. *Exit 4*: a requested sandbox layer is unavailable on this machine.
-- *Every call is held and nothing auto-approves*: working as designed when no working monitor is active, when a call receives credentials, or when a policy is broken.
+- *Every call denied `invalid`, hub log "sent a call with server label ... denied"*: the call named a server the proxy did not declare in its hello, or one outside the agent's `servers` allowlist (an old or modified proxy; docs/identity.md).
+- *Every call is held and nothing auto-approves*: working as designed when no working monitor is active, when a call receives credentials, or when a policy is broken (`/health` is then `degraded` with `monitor_fallback` / `policy_unusable`).
 - *Run the checks*: `scripts/verify.sh`; for one area, `pytest tests/server`, `pytest tests/proxy`, `cd frontend && npx vitest run`.

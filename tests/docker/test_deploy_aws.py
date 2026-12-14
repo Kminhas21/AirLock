@@ -45,7 +45,7 @@ esac''',
   *public-ipv4*) echo "${STUB_MYIP:-198.51.100.7}";;
   *https://*) exit "${STUB_HTTPS_RC:-0}";;
   *X-Forwarded-For:*127.0.0.1:8080/health*) for a in "$@"; do case "$a" in X-Forwarded-For:*) echo "${a#*: }" > "$S/xff";; esac; done;;
-  *127.0.0.1:8080/health*) echo '{"status":"ok","monitor":"action_sim"}';;
+  *127.0.0.1:8080/health*) if [ -n "${STUB_HEALTH_BODY:-}" ]; then echo "$STUB_HEALTH_BODY"; else echo '{"status":"ok","reasons":[],"monitor":"action_sim"}'; fi;;
 esac''',
     "docker": '''echo "docker $*" >> "$S/calls"
 case "$*" in
@@ -264,6 +264,36 @@ def test_the_container_never_gets_a_directory_that_exists_without_the_disk(box):
 def test_a_failing_container_is_reported_at_once_with_its_log(box, stub, message):
     r = box.run(*LOCAL, **stub)
     assert r.returncode == 1 and message in r.stderr and "docker compose logs --tail 30 sentinel" in box.calls()
+
+
+UNAVAILABLE = '{"status":"unavailable","reasons":["event_log_unavailable"],"monitor":"action_sim","event_log":{"events":3,"keyed":true,"ok":false}}'
+DEGRADED = '{"status":"degraded","reasons":["monitor_fallback","embedder_fallback"],"monitor":"rules","requested_monitor":"action_sim"}'
+
+
+def test_an_unhealthy_container_says_why_from_health(box):
+    # /health answers 503 "unavailable" (e.g. the event log does not verify under SENTINEL_LOG_KEY): the operator sees the reason
+    r = box.run(*LOCAL, STUB_HEALTH="unhealthy", STUB_HEALTH_BODY=UNAVAILABLE)
+    assert r.returncode == 1 and "the container is unhealthy" in r.stderr
+    assert "unavailable" in r.stderr and "event_log_unavailable" in r.stderr and "docs/RUNNING.md" in r.stderr
+
+
+def test_a_healthy_ok_hub_reports_status_ok(box):
+    r = box.run(*LOCAL)
+    assert r.returncode == 0, r.stderr
+    assert "/health status: ok" in r.stdout and "WARNING" not in r.stdout.split("/health status")[1].split("\n")[0]
+
+
+def test_a_degraded_hub_finishes_with_a_loud_warning_and_the_reasons(box):
+    r = box.run(*LOCAL, STUB_HEALTH_BODY=DEGRADED)
+    assert r.returncode == 0, r.stderr
+    assert "/health status: degraded" in r.stdout and "monitor_fallback, embedder_fallback" in r.stdout
+    assert "auto-approvals are off" in r.stdout
+
+
+def test_an_unavailable_hub_is_never_reported_as_done_even_if_docker_said_healthy(box):
+    # the HEALTHCHECK can lag by an interval: the script reads the status itself
+    r = box.run(*LOCAL, STUB_HEALTH_BODY=UNAVAILABLE)
+    assert r.returncode == 1 and "event_log_unavailable" in r.stderr and "== done" not in r.stdout
 
 
 @pytest.mark.parametrize("rc, message", [("124", "took longer than 3600s"), ("1", "the build failed (exit 1")])

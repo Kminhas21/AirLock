@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -36,6 +37,8 @@ def start_backend(db: Path, port=None, extra=None):
     for _ in range(300):
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1)
+            return p, port
+        except urllib.error.HTTPError:           # it answers: 503 = up but "unavailable" (asserted by the caller)
             return p, port
         except Exception:
             time.sleep(0.2)
@@ -167,6 +170,11 @@ async def test_tampering_is_detected_and_the_backend_refuses_to_run_unlogged(tmp
     # a backend started on the tampered log refuses every proxy session (hello_reject log_unavailable): never silently unlogged
     proc2, port2 = start_backend(db)
     backends.append(proc2)
+    # ... and /health says so: 503 "unavailable" (review B10: it used to be 200 "ok"), so a HEALTHCHECK / load balancer fails it
+    with pytest.raises(urllib.error.HTTPError) as hi:
+        urllib.request.urlopen(f"http://127.0.0.1:{port2}/health", timeout=5)
+    body = json.loads(hi.value.read())
+    assert hi.value.code == 503 and body["status"] == "unavailable" and body["reasons"] == ["event_log_unavailable"]
     async with websockets.connect(f"ws://127.0.0.1:{port2}/proxy/ws?token={TOKEN}") as ws:
         await ws.send(json.dumps({"event": "proxy_hello", "session_id": "late", "servers": ["fs"], "auto_approve": []}))
         reply = json.loads(await asyncio.wait_for(ws.recv(), 20))
