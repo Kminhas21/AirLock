@@ -231,7 +231,10 @@ async def test_cancel_during_monitor_after_nothing_logged_before_proposal():
     st = FakeStore(tl)
     r = await make(tl, st).start()
     r.session.cancelled_early.add("c9")
-    await r.send(call("c9"))
+    await r.send(call("c9"))                   # synchronous: "c9" is in `starting` when this returns
+    # the monitor runs in a thread: wait until the call has LEFT the monitor stage (dropped, or held/decided), not a fixed
+    # number of loop turns, or under load the assertion below runs before the call was looked at and proves nothing
+    await wait_for(lambda: "c9" not in r.session.starting)
     await settle(40)
     assert not logged(st, "call_proposed") and not logged(st, "decision")
 
