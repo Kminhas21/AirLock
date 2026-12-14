@@ -378,6 +378,132 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "EK1 event log: keyed verify never checks the per-record MACs (a chain rebuilt without the key verifies)": {
+   "hash": "ded8c2bba410c6ed6f0b29ea53d7155e8dc4da68e4c57a4150e4d3139c7f6b45",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK10 migrate: a v1 log that does not verify is adopted": {
+   "hash": "6b5df92e99e942cd600752df3b584f86c395579be80ff653565965738773ba0b",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK11 migrate: a keyed v1 log is adopted without the key (as unkeyed)": {
+   "hash": "530bb84ff5bb7518dea8ec04f9057fc7bd7befa0ffd0d8e8860f802f61b7c938",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK12 event log: open() auto-migrates a keyed v1 log whose tail no checkpoint MAC vouches for": {
+   "hash": "76214d0bbdbd8bd24309fdb85e7145de2c5d7382d53ab0529563c33c35e0fb8d",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK13 event log: open() never auto-migrates (a cleanly stopped v1 deployment is taken down by the upgrade)": {
+   "hash": "b78a18a259f36af9df1cf7bf1a7e22bccfbbab70d90098720fcd5d0f8f54354a",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK14 event log: a non-ASCII MAC in the file crashes verify / open() / the CLI (TypeError) instead of failing it": {
+   "hash": "77c6667de8b50b51c5a248465a458421ff103bbbb564f3237b7cc725cb626785",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK2 event log: a record without a MAC is accepted in a keyed log (unkeyed segment / forged tail)": {
+   "hash": "5556674427c5b5d87e940d6b5e6f3fb7c94f7287c19ea35f1f4ec3c2f3ffb5c3",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK3 event log: a wrong record MAC is accepted": {
+   "hash": "8e0ad688e1efa157ab54909700c576aed0c18cdd417b8175286aec9a913c0b0e",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK4 event log: a bad-MAC run that reaches the last record is never reported": {
+   "hash": "0132aef7eb5b1d7ca79b3b7af691ee11190d2e2dcb160cbf58e49c33088d7177",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK5 event log: the store writes records without a MAC when keyed": {
+   "hash": "2b2e37fcc14b28ec673d87427e003818a070223f07ef55cba139d900cf431372",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK6 event log: keyed verify passes a schema v1 log (no record MACs: the B9 rebuild verifies)": {
+   "hash": "89dee48ef4a6a7d044ae929ae130eb730571d3277b303403500fa9ba8d1bb39f",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK7 event log: the writer's schema check accepts a v1 log (defence in depth behind the automatic migration)": {
+   "hash": "f462612fffb418fbcc9b586a183b25ec6f94eeb0c171202177f3058f25b90c6d",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK8 event log: a hub without the key appends unkeyed records to a keyed log": {
+   "hash": "6312f2c1f53dbecd65bd66fb2882281dbf7ee34507b080903bb20d342fd5a4cc",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "EK9 migrate: a keyed v1 log whose tail no checkpoint MAC vouches for is adopted (the B9 rebuild is stamped valid)": {
+   "hash": "063ca1061dbe9501a14214b36b3df706d42c057721396363ed9294211f4fd593",
+   "killers": [
+    "tests/server/test_eventlog_keyed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "F1 drawer shows the raw (multi-line) tool name": {
    "hash": "b2f50a65f97f3fee39ad0a50141c608027d1087ef66ffc60022eb1a1b97bd948",
    "killers": [
@@ -3255,6 +3381,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "0af446b58c2a4025af0db3bb9ae3f4a6fad721f19c39d2feabbe0eddb09c91a7",
+ "mutants_hash": "f3620cd0903637f86c373fdef554180e3b87ee78a300f9aabc6bdb12121c2af8",
  "schema": 1
 }

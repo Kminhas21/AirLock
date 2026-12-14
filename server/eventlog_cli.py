@@ -6,10 +6,11 @@
     python -m eventlog_cli policy-test <db> <policy.json> [--registry reg.json] [--session S] [--json]
     python -m eventlog_cli replay <db> --session S [--monitor rules|action_sim] [--json]
     python -m eventlog_cli rotate <db> [--archive-dir DIR] [--key-env NAME]     (hub STOPPED)
+    python -m eventlog_cli migrate <db> [--key-env NAME] [--anchor PATH] [--accept-unsealed-tail]   (hub STOPPED; schema v1 -> v2)
     (verify also takes --previous ARCHIVE_DB: check the link to a rotated-out log)
 
-Run from the server/ directory (or with server/ on PYTHONPATH).  Every command opens the log READ-ONLY (nothing is created,
-appended or recovered).  Exit status: 0 ok, 1 problems found (verify: tamper / inconsistencies; show: nothing matched;
+Run from the server/ directory (or with server/ on PYTHONPATH).  Every command but `rotate` and `migrate` opens the log READ-ONLY
+(nothing is created, appended or recovered).  Exit status: 0 ok, 1 problems found (verify: tamper / inconsistencies; show: nothing matched;
 policy-test: policy errors; replay: no proposals), 2 unreadable file / bad arguments.  Never a traceback for bad input.
 """
 from __future__ import annotations
@@ -209,6 +210,30 @@ def cmd_rotate(ns) -> int:
     except (OSError, EL.EventLogError) as e:
         return _err(f"the old log was archived to {dest} but creating the new log failed ({e}); the new log has no log_continues event")
     print(f"rotated {_safe(ns.db, 200)} (head seq {seq}) to {_safe(dest, 300)}; new log started")
+    return 0
+
+
+def cmd_migrate(ns) -> int:
+    """Explicitly adopt a log written before per-record MACs (schema v1): the hub refuses such a log until this has run."""
+    key, err = _key(ns)
+    if err:
+        return _err(err)
+    if not os.path.isfile(ns.db):
+        return _err(f"cannot read {ns.db}: no such file")
+    try:
+        out = EL.migrate_file(ns.db, key=key, anchor_path=ns.anchor, accept_unsealed_tail=ns.accept_unsealed_tail)
+    except EL.EventLogError as e:
+        print(f"REFUSED: {_safe(e, 900)}", file=sys.stderr)
+        return 1
+    if out["from"] == out["to"]:
+        print(f"already at schema v{out['to']}: nothing to do ({_safe(ns.db, 200)}, {out['events']} events"
+              f"{'' if out['ok'] else '; it does NOT verify, run verify'})")
+        return 0 if out["ok"] else 1
+    print(f"migrated {_safe(ns.db, 200)} from schema v{out['from']} to v{out['to']}: {out['events']} events, "
+          f"{'every record now carries a MAC' if out['keyed'] else 'unkeyed (no MACs)'}")
+    if out["unsealed_tail"]:
+        print(f"WARNING: {out['unsealed_tail']} record(s) after the last checkpoint were adopted on your word (--accept-unsealed-tail): "
+              f"no earlier MAC vouched for them")
     return 0
 
 
@@ -480,6 +505,13 @@ def main(argv=None) -> int:
     p.add_argument("--archive-dir", help="default: the log's directory")
     p.add_argument("--key-env", default=EL.KEY_ENV)
     p.set_defaults(fn=cmd_rotate)
+    p = sub.add_parser("migrate", help="upgrade a log written before per-record MACs (schema v1) in place (hub must be stopped)")
+    p.add_argument("db")
+    p.add_argument("--key-env", default=EL.KEY_ENV)
+    p.add_argument("--anchor", help="anchor file (default <db>.anchor)")
+    p.add_argument("--accept-unsealed-tail", action="store_true",
+                   help="keyed log only: also adopt records after the last checkpoint (no MAC vouches for them)")
+    p.set_defaults(fn=cmd_migrate)
     p = sub.add_parser("show", help="timeline of one session (or one call)")
     p.add_argument("db")
     p.add_argument("--session", required=True)
