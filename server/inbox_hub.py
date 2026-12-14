@@ -1233,7 +1233,8 @@ class InboxHub:
         res = await self._append("call_proposed", session.log_sid, call_id,
                                  {"server": server, "tool": tool, "args": args, "auto": auto,
                                   "alerts": self._alert_records(alerts, call_secrets), "policy": policy_rec,
-                                  "secrets_used": secrets_used, **res_fields})
+                                  "secrets_used": secrets_used, **res_fields,
+                                  **({"tenant": session.tenant} if session.identity_mode else {})})   # a restart denial copies it (B21)
         if res == "dup":
             return
         if res == "fail":
@@ -1352,9 +1353,11 @@ class InboxHub:
                               session.tenant)
 
     async def audit_auth_failure(self, kind: str, reason: str, remote: Any) -> None:
-        """Log a failed authentication (no credential material), at most once per (remote, 60 s)."""
+        """Log a failed authentication (no credential material), at most once per (kind, address bucket, reason, 60 s). The buckets are the
+        throttle's (identity.remote_bucket: IPv6 by /64), so a client rotating inside its /64 cannot flood the log; remote_hash hashes the bucket."""
         try:
-            key = str(remote)
+            bucket = identity_mod.remote_bucket(remote)
+            key = identity_mod.throttle_key(kind, remote) + "|" + str(reason)     # a typo must not hide a later burst or `throttled`
             now = self._clock()
             last = self._auth_audit.get(key)
             if last is not None and now - last < AUTH_AUDIT_WINDOW_S:
@@ -1363,7 +1366,7 @@ class InboxHub:
                 self._auth_audit.clear()
             self._auth_audit[key] = now
             await self._append("auth_failed", None, None, {"kind": kind, "reason": reason,
-                                                           "remote_hash": hashlib.sha256(key.encode()).hexdigest()[:12]})
+                                                           "remote_hash": hashlib.sha256(bucket.encode()).hexdigest()[:12]})
         except Exception:
             logger.exception("inbox: could not audit a failed authentication")
 

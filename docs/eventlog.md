@@ -22,6 +22,10 @@ agent was revoked at that moment (the proxy treats the lost link as a deny). A `
 changes (write-ahead) and records intent, not proof: the write can still fail or be refused (for example the operator was revoked in between);
 the proof that a rule is in force is the policy digest chain (`digest_before` here, the digest in later `proxy_hello` / `call_proposed` records).
 Restart: on startup every `call_proposed` without a `decision` gets one (deny, reason `restart`, actor `system`): the proxy already denied those calls when the connection dropped.
+In identity mode `call_proposed` records the session's `tenant`, and the restart denial copies it (with `operator: null`), so the call
+shows in that tenant's history after the restart. A tenant's history shows only decisions whose `tenant` is that tenant AND whose session id
+is `<tenant>/...`; a decision with no tenant (legacy mode, or a restart denial written before this was fixed) is shown to no tenant: only
+a legacy hub and `eventlog_cli` see it.
 The Inbox shows recent history from the log after a restart ("history" badge).
 
 ## Privacy

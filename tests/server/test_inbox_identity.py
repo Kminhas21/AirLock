@@ -212,14 +212,41 @@ async def test_throttle_after_five_failures_and_audit_once_per_remote_window():
     await run_ui(w, ws)
     assert ws.sent == [{"event": "auth_error", "reason": "throttled"}]
     ev = logged(st, "auth_failed")
-    assert len(ev) == 1                                                     # once per (remote, 60 s)
+    assert [e[3]["reason"] for e in ev] == ["unauthorized", "throttled"]   # once per (kind, remote, reason, 60 s)
     p = ev[0][3]
     assert set(p) == {"kind", "reason", "remote_hash"} and len(p["remote_hash"]) == 12 and p["kind"] == "operator"
     assert "1.2.3.4" not in json.dumps(p) and "bad-0" not in json.dumps(ev)
     w.ft.advance(61)                                                        # window over: audited again (other remote too)
     await w.hub.audit_auth_failure("operator", "unauthorized", "1.2.3.4")
     await w.hub.audit_auth_failure("agent", "unauthorized", "5.6.7.8")
-    assert len(logged(st, "auth_failed")) == 3
+    assert len(logged(st, "auth_failed")) == 4
+
+
+async def test_auth_failure_audit_is_rate_limited_per_kind_and_ipv6_64():
+    """B22: the audit follows the throttle's buckets: a client rotating inside its IPv6 /64 is audited once per window; operator and
+    agent failures from one address are audited separately; the hash names the bucket, never the address."""
+    st = FakeStore(Timeline())
+    w = World(store=st)
+    for i in range(1, 30):
+        await w.hub.audit_auth_failure("operator", "unauthorized", f"2001:db8:7:7::{i:x}")
+    assert len(logged(st, "auth_failed")) == 1
+    await w.hub.audit_auth_failure("agent", "unauthorized", "2001:db8:7:7::1")
+    await w.hub.audit_auth_failure("operator", "unauthorized", "2001:db8:7:8::1")
+    ev = logged(st, "auth_failed")
+    assert [e[3]["kind"] for e in ev] == ["operator", "agent", "operator"]
+    assert ev[0][3]["remote_hash"] == ev[1][3]["remote_hash"] != ev[2][3]["remote_hash"]
+    assert "2001" not in json.dumps([e[3] for e in ev])
+
+
+async def test_auth_failure_audit_key_includes_the_reason():
+    """A typo (unauthorized) must not hide, for the rest of the window, the burst's later `throttled` record from the same bucket."""
+    st = FakeStore(Timeline())
+    w = World(store=st)
+    await w.hub.audit_auth_failure("operator", "unauthorized", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "unauthorized", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "throttled", "198.51.100.4")
+    await w.hub.audit_auth_failure("operator", "throttled", "198.51.100.4")
+    assert [e[3]["reason"] for e in logged(st, "auth_failed")] == ["unauthorized", "throttled"]
 
 
 async def run_proxy(w, ws):
@@ -364,6 +391,35 @@ async def test_recent_history_is_filtered_by_tenant_with_a_real_store(tmp_path):
     assert [r["call_id"] for r in ld.sent[0]["recent"]] == ["g1"]
     assert st.recent_resolved(50, "nobody") == [] and len(st.recent_resolved(50)) == 2
     st.close()
+
+
+async def test_calls_denied_at_restart_reach_their_own_tenants_history_only(tmp_path):
+    """B21: calls held when the hub stopped are denied (reason restart) when the log is reopened; that record must carry the tenant, so the
+    tenant's history shows it after the restart, and never another tenant's."""
+    st = eventlog.EventStore(tmp_path / "e.db")
+    st.open()
+    w = World(store=st)
+    await w.ui("alice")
+    await w.ui("dave")
+    await w.agent("ci", "acme-s")
+    await w.agent("gbot", "globex-s")
+    await w.send("acme-s", "a1")
+    await w.send("globex-s", "g1")
+    await w.pending("alice", "a1")
+    await w.pending("dave", "g1")
+    props = {e.call_id: e.payload for e in st.events() if e.kind == "call_proposed"}
+    assert props["a1"]["tenant"] == "acme" and props["g1"]["tenant"] == "globex"       # the proposal names its tenant
+    st.close()                                                                            # the hub "dies" with both calls held
+    st2 = eventlog.EventStore(tmp_path / "e.db")
+    assert len(st2.open()["recovered"]) == 2
+    w2 = World(store=st2)
+    la, ld = FakePeer(), FakePeer()
+    await w2.hub.ui_connected(la, w2.principal("operator", "alice"))
+    await w2.hub.ui_connected(ld, w2.principal("operator", "dave"))
+    ra, rd = la.sent[0]["recent"], ld.sent[0]["recent"]
+    assert [(r["session_id"], r["call_id"], r["decision"], r["reason"]) for r in ra] == [("acme-s", "a1", "deny", "restart")]
+    assert [(r["session_id"], r["call_id"], r["reason"]) for r in rd] == [("globex-s", "g1", "restart")]
+    st2.close()
 
 
 # ------------------------------------------------------------------ RBAC
