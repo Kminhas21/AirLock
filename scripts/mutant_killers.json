@@ -2247,6 +2247,15 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "PR119 registry: a control character at the end hides a URL without '//'": {
+   "hash": "89d3aeb34e7fcf2e86c8c8f320e28c5ff3fdeaadd95049ccb65145d2dc2b3726",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "PR12 registry: shell commands past the bound are absent again": {
    "hash": "7040973c3faa20af08708f12ce466cd0f64e88c1018f7d15a7e5d1c6093c7a26",
    "killers": [
@@ -5326,6 +5335,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "1b9454162ba17c6b36c356435df936e0c0a4afd4ac9bd688320ade28df451d93",
+ "mutants_hash": "9ba75e9c3337ce24c25b664d13d87a1bd6f4e2c3b1b56589863d6d66c8cae5ff",
  "schema": 1
 }
