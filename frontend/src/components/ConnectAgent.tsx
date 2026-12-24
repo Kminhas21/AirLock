@@ -1,7 +1,7 @@
 // ConnectAgent.tsx — "Connect an agent": three steps with copyable snippets, below the pending calls (it never moves them).
 
 import { useRef, useState } from "react";
-import { mcpClientConfig, proxyConfig, tokenVariable } from "../lib/connectAgent";
+import { mcpClientConfig, proxyConfig, suggestAgentName, tokenVariable } from "../lib/connectAgent";
 import type { ServerAuth } from "../lib/serverInfo";
 
 function Snippet({ name, text }: { name: string; text: string }) {
@@ -27,17 +27,18 @@ function Snippet({ name, text }: { name: string; text: string }) {
 }
 
 export function ConnectAgent({ inboxUrl, serverAuth, first }: { inboxUrl: string; serverAuth: ServerAuth; first: boolean }) {
+  const [agentName] = useState(() => suggestAgentName());
   return (
     <details className="inbox-section connect-agent" data-testid="connect-agent" data-tour="connect" open={first}>
       <summary className="inbox-subtitle">{first ? "Connect your first agent" : "Connect another agent"}</summary>
       <p>
         SENTINEL sits between an agent (Claude Code, Claude Desktop, Cursor, …) and its tools. You need the AirLock folder on the agent’s
-        computer, with <code>pip install -r requirements-proxy.txt</code> done once.
+        computer, with Python (<code>pip install -r requirements-proxy.txt</code> done once) and Node.js for the example below. Each agent needs its own <code>session_id</code>.
       </p>
       <ol>
         <li>
           Save this as <code>proxy.json</code>. Replace <code>/path/to/a/folder</code> with the folder the agent may work in:
-          <Snippet name="proxy.json" text={proxyConfig(inboxUrl)} />
+          <Snippet name="proxy.json" text={proxyConfig(inboxUrl, agentName)} />
         </li>
         <li>
           Give the agent this MCP server instead of its own, with your real paths and token. {tokenVariable(serverAuth).help}

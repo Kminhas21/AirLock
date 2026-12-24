@@ -10,8 +10,8 @@ describe("tourSteps", () => {
     expect(ids(true)).toEqual(["run", "chain", "drift", "signin", "tabs"]);
   });
   it("a server without credentials: the tour does not ask for a token nobody can have", () => {
-    const s = tourSteps({ signInNeeded: true, approvalsOff: true, live: null }).find((x) => x.id === "signin")!;
-    expect(s.body).toContain("off until");
+    const s = tourSteps({ signInNeeded: true, needsSetting: true, live: null }).find((x) => x.id === "signin")!;
+    expect(s.body).toContain("one more setting");
     expect(s.body).not.toContain("Paste");
   });
   it("says there is no model only when the server said so", () => {

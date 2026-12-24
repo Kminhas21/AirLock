@@ -57,7 +57,9 @@ function App() {
   useEffect(() => installClickGuard(document), []);
   // whoever signs in next must not find the previous operator's run (its arguments and results), as in the Inbox
   useEffect(() => operatorCredentials.subscribe((change) => {
-    if (change !== "rejected") useSessionStore.getState().reset();
+    if (change === "rejected") return; // the stopped run stays on screen with the reason, until someone signs in or out
+    useSessionStore.getState().reset();
+    setForm(INITIAL_FORM);
   }), []);
 
   // Read state from the store
@@ -95,7 +97,7 @@ function App() {
     }
   };
 
-  const steps = tourSteps({ signInNeeded: inboxSignIn, approvalsOff: server.auth === "none", live: server.live });
+  const steps = tourSteps({ signInNeeded: inboxSignIn, needsSetting: server.auth === "none" || server.auth === "token", live: server.live });
   const step = tourIndex === null ? null : steps[Math.min(tourIndex, steps.length - 1)];
   const closeWelcome = () => {
     setWelcome(false);

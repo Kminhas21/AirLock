@@ -13,6 +13,7 @@ async function openInbox(page: Page) {
   await page.goto("/");
   await page.click('[data-testid="tab-inbox"]');
   await expect(page.locator('[data-testid="inbox-connection"]')).toHaveAttribute("data-state", "connected");
+  await expect(page.locator('[data-testid="inbox-pending"]')).toHaveCount(0); // calls left by the test before go when the hub notices its agent left
 }
 
 test("a call that arrives while the mouse is on its way does not move the card under it", async ({ page }) => {
@@ -38,6 +39,7 @@ test("a double click decides ONE call: the card that slides under the mouse igno
   try {
     await openInbox(page);
     p.call("a");
+    await expect(card(page, "a")).toBeVisible();
     p.call("b", { path: "/etc/shadow" });
     await expect(card(page, "b")).toBeVisible();
     await page.waitForTimeout(700);
@@ -78,12 +80,23 @@ test("a NEW call that takes the exact place of a cancelled one does not get its 
   }
 });
 
+/** One after the other: the hub scores calls in parallel, so two sent at once can be listed in either order. */
+async function callInOrder(page: Page, p: Awaited<ReturnType<typeof fakeProxy>>, ids: string[]) {
+  for (const id of ids) {
+    p.call(id);
+    await expect(card(page, id)).toBeVisible();
+  }
+}
+/** The decided calls of the tests before are listed below the cards: with them, how far a card slides would depend on the order of the tests. */
+const hideDecided = (page: Page) => page.addStyleTag({ content: ".inbox-resolved { display: none; }" });
+const topOf = async (page: Page, id: string) => (await centre(page, id, "inbox-approve")).y;
+
 test("a card the browser slides under the mouse by clamping the scroll does not get the click; the operator's own scrolling costs nothing", async ({ page }) => {
   const p = await fakeProxy("safe-6");
   try {
     await openInbox(page);
-    for (const c of ["c1", "c2", "c3"]) p.call(c);
-    p.call("last");
+    await hideDecided(page);
+    await callInOrder(page, p, ["c1", "c2", "c3", "last"]);
     await expect(card(page, "last")).toBeVisible();
     await page.waitForTimeout(700);
     await page.mouse.move(600, 400);
@@ -94,7 +107,7 @@ test("a card the browser slides under the mouse by clamping the scroll does not 
     const at = await centre(page, "last", "inbox-approve");
     p.cancel("last");
     await expect(card(page, "last")).toHaveCount(0);
-    expect((await centre(page, "c3", "inbox-approve")).y, "c3 slid down the screen by itself").toBeGreaterThan(before + 20);
+    await expect.poll(() => topOf(page, "c3"), { message: "c3 slid down the screen by itself", intervals: [20] }).toBeGreaterThan(before + 20);
     await page.mouse.click(at.x, at.y);
     await page.mouse.click(at.x, (await centre(page, "c3", "inbox-approve")).y);
     await page.waitForTimeout(300);
@@ -107,6 +120,80 @@ test("a card the browser slides under the mouse by clamping the scroll does not 
     const c3 = await centre(page, "c3", "inbox-approve");
     await page.mouse.click(c3.x, c3.y);
     await expect.poll(() => p.decisions.c3?.decision).toBe("approve");
+  } finally {
+    p.close();
+  }
+});
+
+for (const [how, act] of [
+  ["wheeling where nothing scrolls any more", async (page: Page) => page.mouse.wheel(0, 200)],
+  ["typing a space in another call's deny note", async (page: Page) => card(page, "c2").locator('[data-testid="inbox-note"]').pressSequentially("no ")],
+] as const) {
+  test(`scroll clamping is not excused by ${how}`, async ({ page }) => {
+    const p = await fakeProxy("safe-clamp");
+    try {
+      await openInbox(page);
+      await hideDecided(page);
+      await callInOrder(page, p, ["c1", "c2", "last"]);
+      await expect(card(page, "last")).toBeVisible();
+      await page.waitForTimeout(200);
+      await page.mouse.move(600, 400);
+      await page.mouse.wheel(0, 20_000);
+      await page.waitForTimeout(1200);
+      await expect(card(page, "last").locator('[data-testid="inbox-approve"]')).toBeInViewport();
+      const at = await centre(page, "last", "inbox-approve");
+      await act(page);
+      const was = (await centre(page, "c2", "inbox-approve")).y;
+      p.cancel("last");
+      await expect(card(page, "last")).toHaveCount(0);
+      await expect.poll(() => topOf(page, "c2"), { message: "c2 slid down by itself", intervals: [20] }).toBeGreaterThan(was + 20);
+      await page.mouse.click(at.x, await topOf(page, "c2"));
+      await page.waitForTimeout(300);
+      expect(p.decisions.c2).toBeUndefined();
+    } finally {
+      p.close();
+    }
+  });
+}
+
+test("a slow press does not outwait the rule: what counts is the moment the button was pressed", async ({ page }) => {
+  const p = await fakeProxy("safe-press");
+  try {
+    await openInbox(page);
+    p.call("evil");
+    await expect(card(page, "evil")).toBeVisible();
+    const at = await centre(page, "evil", "inbox-approve");
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.waitForTimeout(900);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    expect(p.decisions.evil).toBeUndefined();
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => p.decisions.evil?.decision).toBe("approve");
+  } finally {
+    p.close();
+  }
+});
+
+test("with a full list the page stays usable when a call goes", async ({ page }) => {
+  const p = await fakeProxy("safe-many");
+  try {
+    await openInbox(page);
+    for (let i = 0; i < 200; i++) p.call(`n${i}`);
+    await expect(page.locator('[data-testid="inbox-pending"]')).toHaveCount(200, { timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => {
+      const w = window as unknown as { __long: number };
+      w.__long = 0;
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => (w.__long = Math.max(w.__long, e.duration)))).observe({ entryTypes: ["longtask"] });
+    });
+    p.cancel("n0");
+    await expect(page.locator('[data-testid="inbox-pending"]')).toHaveCount(199);
+    await page.waitForTimeout(1500);
+    const longest = await page.evaluate(() => (window as unknown as { __long: number }).__long);
+    console.log(`longest task with 200 cards: ${Math.round(longest)} ms`);
+    expect(longest).toBeLessThan(1000);
   } finally {
     p.close();
   }
@@ -164,8 +251,8 @@ test("on a phone-sized screen the last of many calls can be reached and decided"
     await expect(card(page, "m5")).toBeVisible();
     await page.mouse.move(195, 400);
     await expect(async () => {
-      await page.mouse.wheel(0, 20_000);
-      await expect(card(page, "m5").locator('[data-testid="inbox-approve"]')).toBeInViewport({ timeout: 500 });
+      await page.mouse.wheel(0, 300); // step by step: below the calls is the history of the tests before
+      await expect(card(page, "m5").locator('[data-testid="inbox-approve"]')).toBeInViewport({ timeout: 100 });
     }).toPass({ timeout: 10_000 });
     await card(page, "m5").locator('[data-testid="inbox-approve"]').click();
     await expect.poll(() => p.decisions.m5?.decision).toBe("approve");

@@ -913,15 +913,19 @@ history stayed on screen for the next one. (7) The details panel left the keyboa
 an API key failed with "Unknown model ... Available: []", and the recorded demo that needs no key was not in the UI.
 Decision. Order: oldest first, new calls below. ONE rule for every deciding button (Approve, Deny, standing rules and their Confirm, the graph's
 Approve / Deny; `[data-guard]`), whatever moved it: a mouse or touch click counts only when the button has been at the same place on SCREEN for
-600 ms (lib/clickGuard.ts: a capture-phase listener on the document, fed by a MutationObserver, a 50 ms sampler and a sample at the click itself). A
+600 ms when pressed (lib/clickGuard.ts: a capture-phase listener on the document, fed by a MutationObserver, a 50 ms sampler and a sample at the click itself). A
 button that just appeared has not. The first version marked only Inbox cards that moved within the list; the adversarial review got four wrong
 decisions past it in a real browser: a new call taking the exact place of a cancelled one (the agent controls both), a card slid by the browser
 clamping the scroll, a standing-rule Confirm (one stray click wrote an ALLOW into the policy), and the graph, which centres each waiting call on the
-same pixels. Exempt: the operator's own scrolling or panning, and keyboard / assistive-technology clicks (`detail` 0), which follow focus.
+same pixels. Exempt: a pure scroll (the offset changed, the size of nothing around
+the button did), and keyboard / assistive-technology clicks (`detail` 0), which follow focus. The second review beat the second version too: it
+excused moves for 300 ms after any wheel or key, and a clamp in that window approved the wrong call; and it judged a click at release, so a slow
+press outwaited it. Now geometry decides, the button must have settled when it was PRESSED, and a page that was hidden starts over.
 App owns both sockets for the life of the page; tab badges, `document.title` and one polite live region count what waits. With both
 sockets open, a revocation can reach the Inbox socket first and drop the shared credential: `clear("rejected")` lets a signed-in Session socket
 wait for the server's own verdict (D43 "revoked") instead of closing itself as a lost connection; a sign-out still closes it at once.
-Sign-out, sign-in and `auth_error` empty the Inbox store, and sign-in / sign-out the Session tab's last run. "Unknown while disconnected" until a snapshot. "Always allow" is off while arguments are truncated, as Approve.
+Sign-out, sign-in and `auth_error` empty the Inbox store, and sign-in / sign-out the Session tab's last run and form
+(after a revocation the stopped run stays with its reason until then). "Unknown while disconnected" until a snapshot. "Always allow" is off while arguments are truncated, as Approve.
 Both are also off when the browser cannot show the arguments exactly (an integer above
 2^53 or a number that overflows, nesting it cannot print): the card says so. Deny notes and the run form live above the tabs. The graph centres the waiting call at >= 80 % instead of fitting everything.
 Server: `/health` (public view) gains `demo_agent: {live: bool}` (is any model configured; no names, no key material); the no-model error names

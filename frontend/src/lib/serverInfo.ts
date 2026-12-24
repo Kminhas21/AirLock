@@ -52,6 +52,6 @@ export function signInHelp(auth: ServerAuth): string {
     case "token":
       return "This server uses one shared token instead of personal sign-ins. Start or build this page with VITE_SENTINEL_WS_TOKEN set to the server's SENTINEL_WS_TOKEN.";
     default:
-      return "Your administrator gives you this token. Administrators create one with: python -m identity_cli add-operator <name> --tenant <team> --role approver --file identity.json";
+      return "Your administrator gives you this token. Administrators create one in the server/ folder with: python -m identity_cli add-operator <name> --tenant <team> --role approver --file identity.json";
   }
 }

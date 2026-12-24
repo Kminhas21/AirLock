@@ -769,7 +769,7 @@
 .inbox-offline { margin: 8px 0; padding: 8px 12px; border: 1px solid #f59e0b; border-radius: 6px; background: rgba(245, 158, 11, 0.12); font-size: 13px; }
 .inbox-signin-help { font-size: 13px; line-height: 1.5; color: #9ca3af; overflow-wrap: anywhere; }
 /* a deciding button that just appeared or moved ignores the mouse for a moment (lib/clickGuard.ts) */
-[data-guard] button[aria-disabled="true"] { opacity: 0.4; cursor: wait; }
+[data-guard] button[aria-disabled="true"] { opacity: 0.6; cursor: wait; }
 .node-alert-badge { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 3px; background: #b91c1c; color: #fff; }
 button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
 

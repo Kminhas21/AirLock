@@ -15,7 +15,7 @@ export function Welcome({ onTour, onDemo, onDismiss }: WelcomeProps) {
     <section className="guide-panel" data-testid="welcome" aria-label="Welcome">
       <div className="guide-text">
         <h2 className="guide-title">AI agents ask here before they act</h2>
-        <p>SENTINEL holds each thing an agent wants to do, shows you exactly what it is, and runs it only if you approve.</p>
+        <p>SENTINEL holds what an agent wants to do, shows you exactly what it is, and runs it only when you say yes (or a rule you chose does).</p>
       </div>
       <div className="guide-buttons">
         <button type="button" className="guide-primary" data-testid="welcome-tour" onClick={onTour}>

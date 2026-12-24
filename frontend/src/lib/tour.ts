@@ -17,13 +17,13 @@ export interface TourStep {
 export interface TourContext {
   /** The Inbox shows only its sign-in form (nobody is signed in, or the server has no credentials at all). */
   signInNeeded: boolean;
-  /** The server has no credentials: signing in cannot work until it gets some. */
-  approvalsOff?: boolean;
+  /** Signing in cannot work here until a setting is added (no credentials, or a shared token this page was built without). */
+  needsSetting?: boolean;
   /** Can the server run the live demo agent? null: unknown. */
   live: boolean | null;
 }
 
-export function tourSteps({ signInNeeded, approvalsOff = false, live }: TourContext): TourStep[] {
+export function tourSteps({ signInNeeded, needsSetting = false, live }: TourContext): TourStep[] {
   const steps: (TourStep | null)[] = [
     {
       id: "run", view: "session", target: "run", title: "Watch an agent work",
@@ -40,9 +40,9 @@ export function tourSteps({ signInNeeded, approvalsOff = false, live }: TourCont
       body: "These charts show how far the agent has moved from its normal behaviour. Above the line, or after it tries to get around a “no”, you get an alert.",
     },
     signInNeeded
-      ? { id: "signin", view: "inbox", target: "inbox", title: approvalsOff ? "Your own agents, once it is set up" : "Sign in to approve your own agents",
-          body: approvalsOff
-            ? "The Inbox holds the calls of agents you connect (Claude Code, Cursor, …). It is off until this server gets a credential: the panel says which setting to add."
+      ? { id: "signin", view: "inbox", target: "inbox", title: needsSetting ? "Your own agents, once it is set up" : "Sign in to approve your own agents",
+          body: needsSetting
+            ? "The Inbox holds the calls of agents you connect (Claude Code, Cursor, …). It needs one more setting first: the panel says which."
             : "The Inbox holds the calls of agents you connect (Claude Code, Cursor, …). Paste the token your administrator gave you to see them." }
       : { id: "pending", view: "inbox", target: "pending", title: "Your own agents wait here", body: "Calls from the agents you connect (Claude Code, Cursor, …) are held here, oldest first, with exactly what will run and the time left. No answer means no." },
     signInNeeded ? null : { id: "resolved", view: "inbox", target: "resolved", title: "What was decided", body: "Every decision stays listed: who or what decided, and why. Your reason for a Deny is sent to the agent, so it can try something better." },
