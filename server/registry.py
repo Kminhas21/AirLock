@@ -11,7 +11,9 @@ staff"). This module
   * provides the evaluation helpers `degrade`, `corrupt`, `merge`, `default_registry`.
 
 Nothing here raises on odd tool arguments: non-dict args, None, nested structures, unbalanced shell quotes and
-garbage SQL all degrade to "no tokens" (or fewer tokens).  Pure standard library, deterministic.
+garbage SQL all degrade to "no tokens" (or fewer tokens).  A destination that IS there but cannot be read (or was cut off by
+one of the bounds below) is never dropped: it becomes an ``unparsed`` token, which resolves to unknown = external (D45).
+Pure standard library, deterministic.
 
 Decisions the spec left open are listed in docs/registry.md ("Decisions and limitations") and in the comments
 next to the code that implements them.
@@ -21,12 +23,14 @@ from __future__ import annotations
 import copy
 import fnmatch
 import hashlib
+import ipaddress
 import json
 import os
 import posixpath
 import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, NamedTuple
+from urllib.parse import unquote
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -36,6 +40,7 @@ VERSION = 1
 KINDS = ("internal", "external", "relay")
 MATCH_KEYS = ("email", "email_glob", "domain", "host", "url_prefix", "channel", "channel_glob",
               "path_prefix", "path_glob", "db_table", "repo", "queue", "any_glob")
+UNPARSED = "unparsed"     # token kind of a destination that could not be read; no entry and no default can match it (D45)
 TOKEN_KINDS = ("email", "url", "host", "channel", "handle", "path", "db_table", "repo", "queue", "assignee", "remote")
 
 # Built-in defaults.  Keys a registry omits fall back to these; an explicit empty list switches a default off.
@@ -124,6 +129,8 @@ def _path_root(p: str) -> str:
 
 
 def _unknown_party(tk: str, nv: str) -> str:
+    if tk == UNPARSED:
+        return UNPARSED
     if tk == "email":
         return registrable_domain(nv.rsplit("@", 1)[-1])
     if tk in ("url", "host"):
@@ -140,12 +147,14 @@ def _unknown_party(tk: str, nv: str) -> str:
 # ---------------------------------------------------------------------------
 
 _URL_RE = re.compile(
-    r"^(?:(?P<scheme>[a-z][a-z0-9+.\-]*)://)?(?:[^/@?#\s]*@)?"
+    r"^(?:(?P<scheme>[a-z][a-z0-9+.\-]*)://)?(?:[^/@?#\s\\]*@)?"
     r"(?P<host>\[[0-9a-f:.]+\]|[a-z0-9_\-]+(?:\.[a-z0-9_\-]+)*\.?)"
     r"(?::(?P<port>\d{1,5}))?(?P<rest>[/?#]\S*)?$", re.I)
-_EMAIL_RE = re.compile(r"(?<![\w.%+\-])[A-Za-z0-9._%+'\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
+_EMAIL_RE = re.compile(r"(?<![\w.%+\-])[A-Za-z0-9._%+'\-]{1,128}@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
 _EMAIL_FULL = re.compile(r"^[A-Za-z0-9._%+'\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$")
-_TEXT_URL_RE = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s<>\"'`)\]}]+")
+_TEXT_URL_RE = re.compile(r"(?:[a-zA-Z][a-zA-Z0-9+.\-]{0,30}://|\b(?i:https?|wss?|ftp):(?:[/\\]+|(?=[^\s/\\]{0,253}\.[a-zA-Z])))[^\s<>\"'`)\]}]+")
+_AT_SIGNS = str.maketrans("\uff20\ufe6b", "@@")      # compatibility forms of '@' (same length, so positions stay valid)
+_SPECIAL = {"http", "https", "ws", "wss", "ftp"}     # schemes a browser-style parser reads with any number of slashes
 
 
 def _hostlike(h: str) -> bool:
@@ -155,25 +164,113 @@ def _hostlike(h: str) -> bool:
     return "." in h and bool(re.fullmatch(r"[a-z]{2,}", h.rsplit(".", 1)[-1]))
 
 
-def _parse_url(s: str, schemeless_ok: bool = True) -> dict | None:
-    s = s.strip()
-    if not s or len(s) > 4096:
+_NUM_PART = re.compile(r"0x[0-9a-f]*|\d+")
+
+
+def _canon_host(h: str) -> str | None:
+    """The host a client would contact, in ONE spelling: lower case, no trailing dot, an IDN label as punycode, an IPv4 address in any
+    inet_aton form (2130706433, 0x7f.1) dotted, an IPv6 address compressed (IPv4-mapped: as IPv4).  None: not a usable host name.
+    A decimal part with a leading zero is octal to some clients and decimal to others: kept as written (it matches nothing)."""
+    h = h.strip().lower()
+    if h.startswith("[") or ":" in h:
+        h = h.strip("[]")
+        if not re.fullmatch(r"[0-9a-f:.]+", h):
+            return None
+        try:
+            ip = ipaddress.IPv6Address(h)
+        except ValueError:
+            return None
+        return str(ip.ipv4_mapped or ip)
+    if not h.isascii():
+        if re.search("[\u00df\u03c2\u200c\u200d]", h):      # fa\u00df.de: IDNA 2003 says fass.de, IDNA 2008 another host: cannot say which
+            return None
+        labels = []
+        try:
+            for x in re.split("[.\u3002\uff0e\uff61]", h):
+                labels.append(x.encode("idna").decode("ascii") if x else x)
+        except UnicodeError:
+            return None
+        h = ".".join(labels).lower()
+    h = h.rstrip(".")
+    if not re.fullmatch(r"[a-z0-9_\-]+(?:\.[a-z0-9_\-]+)*", h):
         return None
+    parts = h.split(".")
+    if len(parts) <= 4 and all(_NUM_PART.fullmatch(x) and not (len(x) > 1 and x[0] == "0" and x[1] != "x") and len(x) <= 12 for x in parts):
+        nums = [int(x[2:] or "0", 16) if x.startswith("0x") else int(x) for x in parts]
+        if all(n <= 255 for n in nums[:-1]) and nums[-1] < 256 ** (5 - len(nums)):
+            return str(ipaddress.IPv4Address(sum(n << (24 - 8 * i) for i, n in enumerate(nums[:-1])) + nums[-1]))
+    return h
+
+
+def _url_dict(scheme: str, host: str, port: str | None, rest: str) -> dict:
+    path = re.split(r"[?#]", rest, maxsplit=1)[0]
+    shown = f"[{host}]" if ":" in host else host
+    return {"scheme": scheme or "http", "host": host, "port": port, "path": path,
+            "canon": f"{scheme or 'http'}://{shown}{':' + port if port else ''}{path}", "key": (host + path).lower()}
+
+
+def _loose_url(s: str, schemeless_ok: bool) -> dict | None:
+    """One lenient reading of a string the strict grammar refuses: any number of slashes, spaces and non-ASCII text allowed."""
+    m = re.match(r"(?:([a-z][a-z0-9+.\-]*):(?!\d+(?:[/?#]|$)))?(/*)", s, re.I)
+    scheme, slashes = (m.group(1) or "").lower(), m.group(2)
+    if scheme and scheme not in _SPECIAL and len(slashes) < 2:      # mailto:x@y, a:b
+        m, scheme, slashes = None, "", ""
+    if not scheme and len(slashes) == 1:                            # a relative reference has no host of its own
+        return None
+    parts = re.match(r"([^/?#]*)(.*)", s[m.end() if m else 0:], re.S)
+    hostport = parts.group(1).rsplit("@", 1)[-1]
+    pm = re.match(r"(.*):(\d*)$", hostport, re.S)
+    bare = pm.group(1) if pm and not (hostport.startswith("[") and "]" not in pm.group(2) and "]" not in pm.group(1)) else hostport
+    host = _canon_host(re.sub(r"%25.*|%(?![0-9a-f]{2}).*", "", bare, flags=re.I | re.S) if bare.startswith("[") else unquote(bare))
+    if not host or not (scheme or slashes or (schemeless_ok and _hostlike(host))):
+        return None
+    return _url_dict(scheme, host, pm.group(2) or None if pm else None, re.sub(r"\s", "%20", parts.group(2)))
+
+
+def _browser_form(s: str) -> str:
+    """What a browser-style (WHATWG) parser makes of the text first: tabs and newlines removed, a backslash is a slash."""
+    return re.sub(r"[\t\r\n]", "", s).replace("\\", "/")
+
+
+def _no_dots(p: dict) -> dict:
+    """The same URL with '.' / '..' path segments resolved, as every HTTP client sends it."""
+    raw = re.sub(r"%2e", ".", p["path"].replace("\\", "/"), flags=re.I)
+    out: list[str] = []
+    for seg in raw.split("/")[1:]:
+        if seg == "..":
+            out = out[:-1]
+        elif seg != ".":
+            out.append(seg)
+    return _url_dict(p["scheme"], p["host"], p["port"], "/" + "/".join(out))
+
+
+def _url_readings(s: str, schemeless_ok: bool = True) -> list[dict]:
+    """Every way a common client reads the URL `s` ([]: none finds a host).  Parsers disagree about backslashes, whitespace and dot
+    segments; where they do, ALL readings are destinations, so a lookalike cannot hide behind the reading we happen to use."""
+    s = s.strip()
+    p = _parse_strict(s, schemeless_ok)
+    got = [p] if p else [_loose_url(s, schemeless_ok), _loose_url(_browser_form(s), schemeless_ok)]
+    got = [x for x in got if x]
+    got += [_no_dots(x) for x in got if re.search(r"[/\\](?:\.|%2e){1,2}(?:[/\\]|$)", x["path"], re.I)]
+    return got
+
+
+def _parse_strict(s: str, schemeless_ok: bool) -> dict | None:
     m = _URL_RE.match(s)
     if not m:
         return None
     scheme = (m.group("scheme") or "").lower()
-    host = m.group("host").lower().rstrip(".")
+    host = _canon_host(m.group("host"))
     if not host:
         return None
-    if not scheme and not (schemeless_ok and _hostlike(host.strip("[]"))):
+    if not scheme and not (schemeless_ok and _hostlike(host)):
         return None
-    rest = m.group("rest") or ""
-    path = re.split(r"[?#]", rest, maxsplit=1)[0]
-    port = m.group("port")
-    canon = f"{scheme or 'http'}://{host}{':' + port if port else ''}{path}"
-    return {"scheme": scheme or "http", "host": host.strip("[]"), "port": port, "path": path,
-            "canon": canon, "key": (host.strip("[]") + path).lower()}
+    return _url_dict(scheme, host, m.group("port"), m.group("rest") or "")
+
+
+def _parse_url(s: str, schemeless_ok: bool = True) -> dict | None:
+    """The first reading of `s` (see _url_readings), or None."""
+    return next(iter(_url_readings(s, schemeless_ok)), None)
 
 
 def _url_host(value: str) -> str:
@@ -192,7 +289,7 @@ _NO_PATH = re.compile(r"^/dev/(?:null|zero|stdin|stdout|stderr|tty|full|random|u
 def _norm_path(s: str) -> str | None:
     """Absolute or ~ path, normalised ('..' resolved, duplicate slashes collapsed); None if not such a path."""
     s = s.strip()
-    if not s or len(s) > 4096 or "\x00" in s or not (s.startswith("/") or s.startswith("~")):
+    if not s or "\x00" in s or not (s.startswith("/") or s.startswith("~")):
         return None
     s = re.sub(r"^/{2,}", "/", s)
     n = posixpath.normpath(s)
@@ -226,8 +323,13 @@ def _canon_channel(s: str) -> str:
 def _canon(tk: str, value: Any) -> str:
     """Canonical form of a token value, so resolve_token('email', 'A@B.com') == resolve_token('email', 'a@b.com')."""
     v = str(value).strip()
-    if tk == "email" or tk == "host" or tk == "queue" or tk == "assignee" or tk == "remote":
-        return v.lower().rstrip(".") if tk == "host" else v.lower()
+    if tk == "host":
+        return _canon_host(v) or v.lower().rstrip(".")
+    if tk == "email" and not v.isascii():
+        local, _, dom = v.lower().rpartition("@")
+        return f"{local}@{_canon_host(dom) or dom}"
+    if tk in ("email", "queue", "assignee", "remote", UNPARSED):
+        return v.lower()
     if tk == "url":
         p = _parse_url(v)
         return p["canon"] if p else v.lower()
@@ -277,7 +379,7 @@ def _norm_match(key: str, val: Any) -> tuple[str | None, str | None]:
         v = v.lstrip("@").rstrip(".")
         if (not v or re.search(r"[\s/@*?\[\]:]", v)) and not (key == "host" and re.fullmatch(r"[0-9a-f:.\[\]]+", v)):
             return None, f"{key} value {val!r} must be a bare host name (no scheme, path, port or wildcard)"
-        return v.strip("[]"), None
+        return _canon_host(v) or v.strip("[]"), None
     if key == "url_prefix":
         p = _parse_url(v, schemeless_ok=True)
         if not p:
@@ -434,12 +536,22 @@ def _norm_defaults(raw: Any) -> tuple[dict, list[str]]:
             errs.append(f"\x00warn defaults has unknown key {k!r}")
     # normalise
     out["internal_domains"] = [d.lower().lstrip("@.").rstrip(".") for d in out["internal_domains"]]
+    out["internal_domains"] = [d if d.isascii() else _canon_host(d) or d for d in out["internal_domains"]]
     out["internal_path_prefixes"] = [(_norm_path(p) or p) for p in out["internal_path_prefixes"]]
     out["internal_channel_globs"] = [g.lower() for g in out["internal_channel_globs"]]
     out["internal_handles"] = [_canon_channel(h) if h[:1] == "@" else "@" + h.lower().lstrip("@") for h in out["internal_handles"]]
     out["internal_handles"] = [h.lower() for h in out["internal_handles"]]
     out["internal_repo_owners"] = [o.lower() for o in out["internal_repo_owners"]]
     return out, errs
+
+
+def _under_prefix(ukey: str, v: str, kind: str) -> bool:
+    """`ukey` (host + path) lies under the url_prefix `v`.  The host always ends where the prefix's host ends, and an INTERNAL prefix
+    covers whole path segments only (/team is not /teamevil) unless it was written to stop inside one (it ends in a separator such as
+    /internal-).  An external / relay prefix stays a plain text prefix of the path: there the wider reading is the stricter one."""
+    if ukey == v or (ukey + "/") == v or ukey.startswith(v.rstrip("/") + "/"):
+        return True
+    return "/" in v and ukey.startswith(v) and (kind != "internal" or not v[-1].isalnum())
 
 
 def _in_domains(host: str, domains: Iterable[str]) -> bool:
@@ -575,7 +687,7 @@ class Registry:
                 elif key == "host":
                     spec = (2, len(v)) if host is not None and host == v else None
                 elif key == "url_prefix":
-                    spec = (3, len(v)) if ukey is not None and (ukey.startswith(v) or (ukey + "/").startswith(v)) else None
+                    spec = (3, len(v)) if ukey is not None and _under_prefix(ukey, v, e.kind) else None
                 elif key in ("channel", "queue", "repo"):
                     spec = (4, len(v)) if nv == v else None
                 elif key == "channel_glob":
@@ -604,7 +716,7 @@ class Registry:
             return internal if _in_domains(nv.rsplit("@", 1)[-1], d["internal_domains"]) else None
         if tk in ("url", "host"):
             h = _url_host(nv) if tk == "url" else nv
-            if h in _LOOPBACK or h.startswith("127.") or _in_domains(h, d["internal_domains"]):
+            if h in _LOOPBACK or (h.startswith("127.") and _IPV4.match(h)) or _in_domains(h, d["internal_domains"]):
                 return internal
             return None
         if tk in ("channel", "handle"):
@@ -841,23 +953,33 @@ class _Out:
     def add_email(self, e: str) -> None:
         self.add("email", e.lower())
 
+    def add_unparsed(self, s: str) -> None:
+        """A destination is there but cannot be read: say so (it resolves to unknown = external), never drop it."""
+        self.add(UNPARSED, " ".join(s[:200].split())[:80] or "?")
+
     def add_url(self, s: str, schemeless_ok: bool = True) -> bool:
         s = s.strip()
-        if re.match(r"^file://", s, re.I):
-            p = _norm_path(re.sub(r"^file://[^/]*", "", s, flags=re.I))
-            if p:
+        if re.match(r"^file:", s, re.I):
+            m = re.match(r"^file:(?://([^/]*))?(.*)", _browser_form(s), re.I | re.S)
+            if m.group(1) and m.group(1).lower() != "localhost":      # file://server/share is a network location
+                self.add_host(m.group(1))
+            paths = [p for p in dict.fromkeys((_norm_path(m.group(2)), _norm_path(unquote(m.group(2))))) if p]
+            for p in paths:
                 self.add("path", p)
-            return bool(p)
-        p = _parse_url(s, schemeless_ok)
-        if p:
+            return bool(paths)
+        got = _url_readings(s, schemeless_ok)
+        for p in got:
             self.add("url", p["canon"])
-            return True
-        return False
+        if not got and _names_a_host(s):
+            self.add_unparsed(s)
+        return bool(got)
 
     def add_host(self, h: str) -> None:
-        h = h.strip().strip("[]").lower().rstrip(".")
-        if h and re.fullmatch(r"[a-z0-9_\-.:]+", h):
-            self.add("host", h)
+        c = _canon_host(h)
+        if c:
+            self.add("host", c)
+        elif h.strip():
+            self.add_unparsed(h)
 
     def add_path(self, s: str) -> bool:
         s = s.strip()
@@ -869,14 +991,74 @@ class _Out:
         if p:
             self.add("path", p)
             return True
+        if "\x00" in s or s.startswith("\\\\"):         # no such path / a Windows share (\\\\server\\share)
+            self.add_unparsed(s)
         return False
+
+
+def _names_a_host(s: str) -> bool:
+    """`s` (not blank, no reading finds a host in it) still tries to name one: not a plain word ("none"), not a relative reference
+    (/docs, #top, ../a), not a data: / about: URL."""
+    t = _browser_form(s.strip())
+    return bool(re.search(r"[./:@%]|[^\x00-\x7f]", t)) and not re.match(r"/(?!/)|[?#]|\.{1,2}/|(?:data|about):", t, re.I)
+
+
+_ADDR = "\\s<>()\\[\\],;:\"|/\\\\"
+_ADDR_TAIL = re.compile(rf"[^{_ADDR}]*")
+_ADDR_DOM = re.compile(rf"[^{_ADDR}@]*")
+_ADDR_CHAR = re.compile(rf"[^{_ADDR}@]")
+
+
+def _emails(s: str, strict_key: bool) -> list[tuple[int, int, str, str]]:
+    """(start, end, token kind, value) of the addresses in `s`.  An address runs to the end of its domain (x@team.com.\u00e9vil.de is not
+    x@team.com); one the ASCII pattern cannot see is resolved, else unparsed.  `strict_key`: the field holds addresses, so every '@' counts;
+    in free text an '@' counts only between a name and a dotted domain."""
+    s = s.translate(_AT_SIGNS)
+    found: list[tuple[int, int, str, str]] = []
+    chars = list(s)
+
+    def odd(start: int, end: int, local: str, dom: str, text: str) -> None:
+        dom = dom.rstrip(".!?'*_\u2026")
+        host = _canon_host(dom) if dom else None
+        found.append((start, end, "email", f"{local.lower()}@{host}") if host else (start, end, UNPARSED, text))
+
+    for m in _EMAIL_RE.finditer(s):
+        end = _ADDR_TAIL.match(s, m.end()).end()
+        tail = s[m.end():end]
+        if "@" in tail:                                            # a@team.com@evil.example: the last '@' is the one that counts
+            found.append((m.start(), m.end(), "email", m.group(0).lower()))
+            odd(m.end(), end, m.group(0), tail.rsplit("@", 1)[-1], s[m.start():end])
+        elif re.search(r"[.\u3002\uff0e\uff61]\w", tail):
+            local, _, dom = m.group(0).rpartition("@")
+            odd(m.start(), end, local, dom + tail, s[m.start():end])
+        else:
+            end = m.end()
+            found.append((m.start(), end, "email", m.group(0).lower()))
+        chars[m.start():end] = " " * (end - m.start())
+    rest = "".join(chars)
+    for at in (m.start() for m in re.finditer("@", rest)):
+        start, dom = at, _ADDR_DOM.match(rest, at + 1).group(0)
+        while start and _ADDR_CHAR.match(rest[start - 1]):
+            start -= 1
+        local, end = rest[start:at], at + 1 + len(dom)
+        if strict_key and not local and _HANDLE_RE.fullmatch("@" + dom) and "." not in dom:
+            found.append((start, end, "handle", "@" + dom.lower()))
+        elif strict_key or (local and re.search(r"[^.\u3002\uff0e\uff61][.\u3002\uff0e\uff61][^\W\d_]", dom)):
+            odd(start, end, local, dom, rest[start:end])
+    found.sort(key=lambda x: x[0])
+    return found
+
+
+def _has_text(v: Any) -> bool:
+    """A value the scan did not look at may hold a destination: it is (or contains) something other than numbers, booleans and null."""
+    return isinstance(v, str) and bool(v.strip()) or isinstance(v, (dict, list, tuple)) and bool(v)
 
 
 # ---- key-name driven handlers ------------------------------------------------
 
 def _h_email(s, out):
-    for m in _EMAIL_RE.finditer(s):
-        out.add_email(m.group(0))
+    for _start, _end, kind, v in _emails(s, True):
+        out.add(kind, v)
 
 
 def _h_channel(s, out):
@@ -892,6 +1074,10 @@ def _h_channel(s, out):
             out.add("handle", piece.lower())
         elif re.fullmatch(r"[\w.\-]+", piece):
             out.add("channel", "#" + piece.lower())
+        elif "@" in piece.translate(_AT_SIGNS):
+            _h_email(piece, out)
+        elif re.search(r"\w", piece) and not out.add_url(piece, schemeless_ok=False):
+            out.add_unparsed(piece)
 
 
 def _h_url(s, out):
@@ -899,23 +1085,31 @@ def _h_url(s, out):
     if _EMAIL_FULL.match(s):
         out.add_email(s)
     else:
-        out.add_url(s)
+        for u in re.split(r"[\s,;|]+(?=[A-Za-z][A-Za-z0-9+.\-]{0,30}:[/\\])", s):      # a list of URLs in one string
+            out.add_url(u)
 
 
 def _h_host(s, out):
-    p = _parse_url(s.strip())
-    if p:
+    got = _url_readings(s)
+    for p in got:
         out.add_host(p["host"])
+    if not got and _names_a_host(s):
+        out.add_host(s)
 
 
 def _h_path(s, out):
-    out.add_path(s)
+    if _SCHEME_RE.match(s.strip()):       # "destination": "https://..."
+        out.add_url(s)
+    elif not out.add_path(s) and re.match(r"[^/\s:]+@[^/\s:]+:", s.strip()):     # user@host:/path
+        _xfer_dest(s.strip(), out)
 
 
 def _h_queue(s, out):
     v = s.strip().lower()
     if v and len(v) <= 256:
         out.add("queue", v)
+    elif v:
+        out.add_unparsed(v)
 
 
 _TASK_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*-\d+$")
@@ -931,12 +1125,16 @@ def _h_task_id(s, out):
 
 def _h_assignee(s, out):
     v = s.strip()
-    if not v or len(v) > 256:
+    if not v:
         return
-    if _EMAIL_FULL.match(v):
+    if len(v) > 256:
+        out.add_unparsed(v)
+    elif _EMAIL_FULL.match(v):
         out.add_email(v)
     elif v.startswith("@") and len(v) > 1:
         out.add("handle", v.lower())
+    elif "@" in v.translate(_AT_SIGNS):
+        _h_email(v, out)
     else:
         out.add("assignee", v.lower())
 
@@ -946,6 +1144,9 @@ def _h_table(s, out):
         t = _canon_table(s)
         if t:
             out.add("db_table", t)
+            return
+    if s.strip():
+        out.add_unparsed(s)
 
 
 _GIT_HOSTS = {"github.com", "gitlab.com", "bitbucket.org", "www.github.com", "www.gitlab.com"}
@@ -970,7 +1171,12 @@ def _h_repo(s, out):
                     if rr:
                         out.add("repo", rr)
         return
-    if m and m.group("user"):
+    if not (m and m.group("user")):
+        if s.startswith(("/", "~")):
+            out.add_path(s)
+        elif not s.startswith("."):
+            _loose_remote(s, out) if ":" in s or "@" in s else out.add_url(s) or out.add_unparsed(s)
+    else:
         out.add_host(m.group("host"))
         segs = [x for x in m.group("path").split("/") if x]
         if len(segs) >= 2 and m.group("host").lower() in _GIT_HOSTS:
@@ -1032,26 +1238,29 @@ _NO_DEST_TOOLS = {"read_file", "list_directory", "search_files", "delete_file"}
 
 # ---- generic text scanning ---------------------------------------------------
 
-_CHAN_RE = re.compile(r"(?<![\w&/#@])#([A-Za-z][\w\-]*)")
-_HANDLE_RE = re.compile(r"(?<![\w@.])@([A-Za-z](?:[\w.\-]*\w)?)")
+_CHAN_RE = re.compile(r"(?<![\w&/#@])#([^\W\d_][\w\-]*)")
+_HANDLE_RE = re.compile(r"(?<![\w@.])@([^\W\d_](?:[\w.\-]*\w)?)")
 _PATH_RE = re.compile(r"(?<![\w.:/~@%+\-])(~?(?:/[\w.~+%\-@]+)+/?)")
 
 
 def _scan_text(s: str, out: _Out) -> None:
     """Emails, URLs, #channels, @handles and absolute paths of a free string, in order of appearance."""
-    s = s[:MAX_TEXT]
+    s = _cut(s, out)
     found: list[tuple[int, str, str]] = []
     chars = list(s)
     for m in _TEXT_URL_RE.finditer(s):
         u = m.group(0).rstrip(".,;:!?")
         found.append((m.start(), "url", u))
+        cont = re.match(r"[\t\r\n]+([^\s/?#\\]*[.:@\u3002\uff0e\uff61][^\s/?#\\]*\w)", s[m.end():m.end() + 300])
+        if cont and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9+.\-]*:[/\\]*[^/?#\\]*", m.group(0)) and not re.match(r"[a-zA-Z][\w+.\-]*:[/\\]", s[m.end():].lstrip()):
+            found.append((m.start(), "url", m.group(0) + cont.group(1)))     # a line break inside the host: browsers drop it
         for i in range(m.start(), m.end()):
             chars[i] = " "
     s2 = "".join(chars)
     chars = list(s2)
-    for m in _EMAIL_RE.finditer(s2):
-        found.append((m.start(), "email", m.group(0)))
-        for i in range(m.start(), m.end()):
+    for start, end, kind, v in _emails(s2, False):
+        found.append((start, kind, v))
+        for i in range(start, end):
             chars[i] = " "
     s3 = "".join(chars)
     for m in _CHAN_RE.finditer(s3):
@@ -1064,8 +1273,6 @@ def _scan_text(s: str, out: _Out) -> None:
     for _, kind, v in found:
         if kind == "url":
             out.add_url(v, schemeless_ok=False)
-        elif kind == "email":
-            out.add_email(v)
         elif kind == "path":
             out.add_path(v)
         else:
@@ -1074,23 +1281,36 @@ def _scan_text(s: str, out: _Out) -> None:
 
 # ---- value walker ------------------------------------------------------------
 
+def _cut(s: str, out: _Out) -> str:
+    """At most MAX_TEXT characters; what is cut off counts as a destination that was not read."""
+    if len(s) > MAX_TEXT:
+        out.add_unparsed(f"(text longer than {MAX_TEXT} characters)")
+    return s[:MAX_TEXT]
+
+
 def _walk(key: str, value: Any, out: _Out, depth: int, special: dict | None = None, scan_text: bool = False) -> None:
     if depth > MAX_DEPTH:
+        if _has_text(value):
+            out.add_unparsed(f"(arguments nested deeper than {MAX_DEPTH})")
         return
     if isinstance(value, str):
         h = (special or {}).get(key) or _KEY_HANDLERS.get(key.lower())
         if h is not None:
-            h(value[:MAX_TEXT], out)
+            h(_cut(value, out), out)
         else:
             _scan_text(value, out)
     elif isinstance(value, dict):
         for n, (k, v) in enumerate(value.items()):
             if n >= MAX_ITEMS:
+                if any(_has_text(x) for x in value.values()):
+                    out.add_unparsed(f"(more than {MAX_ITEMS} entries)")
                 break
             _walk(str(k), v, out, depth + 1, None, scan_text)
     elif isinstance(value, (list, tuple)):
         for n, v in enumerate(value):
             if n >= MAX_ITEMS:
+                if any(_has_text(x) for x in value[MAX_ITEMS:]):
+                    out.add_unparsed(f"(more than {MAX_ITEMS} entries)")
                 break
             _walk(key, v, out, depth + 1, special, scan_text)
 
@@ -1306,6 +1526,11 @@ def _remote_spec(w: str):
     return None
 
 
+def _loose_remote(w: str, out: _Out) -> None:
+    """[user@]host[:path] with a host the ASCII pattern refuses (\u00e9vil.example, percent forms): resolved, else unparsed."""
+    out.add_host(re.split(r"[:/]", w.rsplit("@", 1)[-1], maxsplit=1)[0] or w)
+
+
 def _xfer_dest(w: str, out: _Out) -> None:
     if _SCHEME_RE.match(w):
         out.add_url(w, schemeless_ok=False)
@@ -1314,7 +1539,8 @@ def _xfer_dest(w: str, out: _Out) -> None:
     if m:
         out.add_host(m.group("host"))
         return
-    out.add_path(w)
+    if not out.add_path(w) and re.match(r"[^/]{2,}:", w):       # scp reads a colon before the first slash as host:path
+        _loose_remote(w, out)
 
 
 def _target_host(w: str, out: _Out) -> None:
@@ -1326,6 +1552,8 @@ def _target_host(w: str, out: _Out) -> None:
     m = re.match(r"^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9_][A-Za-z0-9_.\-]*)(?::.*)?$", w)
     if m:
         out.add_host(m.group(1))
+    elif _names_a_host(w):
+        _loose_remote(w, out)
 
 
 _CURL_SV = "XHdouAeFTbcxmwKErYyzCDUQP"
@@ -1347,9 +1575,15 @@ _MAIL_CMDS = {"mail", "mailx", "s-nail", "mutt", "sendmail", "msmtp", "heirloom-
 
 
 def _shell(cmd: str, out: _Out, depth: int = 0) -> None:
-    if depth > 3 or not isinstance(cmd, str):
+    if not isinstance(cmd, str):
         return
-    for words, redirs in _lex(cmd[:MAX_TEXT]):
+    if depth > 3:
+        out.add_unparsed(cmd)
+        return
+    segs = _lex(_cut(cmd, out))
+    if len(segs) >= MAX_SEGMENTS:
+        out.add_unparsed(f"(more than {MAX_SEGMENTS} commands)")
+    for words, redirs in segs:
         _segment(_unwrap(words), out, depth)
         for op, target in redirs:
             if op.startswith(">") or op.startswith("&>"):
@@ -1424,6 +1658,8 @@ def _segment(words: list[str], out: _Out, depth: int) -> None:
             a = re.sub(r"^--?(?:to|cc|bcc)=", "", a)
             if _EMAIL_FULL.match(a):
                 out.add_email(a)
+            elif not a.isascii() and "@" in a.translate(_AT_SIGNS):
+                _h_email(a, out)
     elif name in ("psql", "mysql", "mariadb"):
         if name == "psql":
             pos, opts = _parse_opts(args, "hpUdcfovFRPTL", {"host", "command", "output", "username", "dbname", "file", "port"})
@@ -1478,6 +1714,9 @@ def _git(args: list[str], out: _Out) -> None:
         return
     if remote.startswith(("/", "~")):
         out.add_path(remote)
+        return
+    if re.match(r"[^./][^/]*:", remote):
+        _loose_remote(remote, out)
         return
     if remote.startswith(".") or "/" in remote:
         return
@@ -1563,9 +1802,12 @@ _SQL_COPY = re.compile(rf"\bCOPY\b(?P<body>.*?)\b(?P<dir>TO|FROM)\b\s*(?P<prog>P
 
 def _sql(sql: Any, out: _Out, depth: int = 0) -> None:
     """Add the tables / files written by the statements of `sql` (reads add nothing)."""
-    if not isinstance(sql, str) or depth > 3:
+    if not isinstance(sql, str):
         return
-    masked, lits = _sql_mask(sql[:MAX_TEXT])
+    if depth > 3:
+        out.add_unparsed(sql)
+        return
+    masked, lits = _sql_mask(_cut(sql, out))
     for stmt in masked.split(";"):
         if not stmt.strip():
             continue
@@ -1617,7 +1859,7 @@ def destinations(tool: Any, args: Any, scan_text: bool = False) -> list[Token]:
     try:
         return _destinations(tool, args, scan_text)
     except RecursionError:     # pragma: no cover - defensive
-        return []
+        return [Token(UNPARSED, "(arguments too deep to read)")]
 
 
 def _destinations(tool: Any, args: Any, scan_text: bool) -> list[Token]:
