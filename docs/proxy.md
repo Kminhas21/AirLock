@@ -14,6 +14,7 @@ alert always holds the call, even an allow-listed one.
     "servers": {"fs": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/work"]}},
     "auto_approve": ["fs:read_text_file", "fs:list_directory"]}
    ```
+   A key given twice in one object is refused (JSON would silently keep the last, for example a second `"sandbox": null`).
    (optional per server: `prefix`, `env`, `cwd`, `trust_read_only_hint`; optional `backend`, default `ws://127.0.0.1:8080/proxy/ws`)
 4. Point your agent at the proxy instead of the server, passing the token through the MCP client's env:
    `{"command": "python", "args": ["-m", "sentinel_proxy", "--config", "/path/proxy.json"], "env": {"SENTINEL_WS_TOKEN": "<secret>"}}`
@@ -29,6 +30,10 @@ alert always holds the call, even an allow-listed one.
 - Use a call-based monitor. With `SENTINEL_MONITOR=rules` or the stub embedder no alerts can be raised, so auto-approve is DISABLED (those calls are held).
 - Monitor history is per proxy session: a restarted proxy starts with an empty denied history. Keep `session_id` stable, and note a second live proxy with
   the same id is rejected.
+- The values of a call's `secrets` are replaced by `[REDACTED]` in the result summary and errors sent to the hub and in the server's stderr, before the text is cut to
+  length; each line (of 4 characters or more) of a multi-line value such as a PEM key is replaced too. This is a text search for the value as you configured it: a
+  secret that a server prints JSON-escaped, URL-encoded, wrapped or already shortened is not found, and a common line of a multi-line value (`enabled: true`) is
+  redacted wherever it occurs. The result returned to the agent is not changed.
 - Token limit: it keeps out processes that cannot read your environment. Anything with full access to your account can read it.
 - Not covered: HTTP/SSE downstream servers, tools/list_changed. Several operators: `docs/identity.md`; hosting: `docs/DOCKER.md`. See DECISIONS D16.
 

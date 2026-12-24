@@ -88,7 +88,7 @@ OK, DEGRADED, UNAVAILABLE = "ok", "degraded", "unavailable"
 def health_status(*, monitor: object, requested_monitor: object, embedder: object, requested_embedder: object,
                   identity_usable: bool | None = None, event_log_ok: bool | None = None,
                   event_log_write_failed: bool = False, policy_usable: bool | None = None,
-                  tenant_policies_usable: bool | None = None,
+                  tenant_policies_usable: bool | None = None, registry_usable: bool | None = None,
                   credentials_configured: bool | None = None) -> tuple[str, list[str]]:
     """-> (status, reasons). ``None`` = not configured (never a problem). Reasons are short codes, safe for the public view;
     the unavailable ones come first.
@@ -104,6 +104,8 @@ def health_status(*, monitor: object, requested_monitor: object, embedder: objec
                               (200 on purpose: the local demo / replay backend on /ws is still useful)
       policy_unusable         SENTINEL_POLICY set but unusable: every proxied call is held for the human
       tenant_policy_unusable  a tenant's own policy_file is unusable: that tenant's calls are all held for the human
+      registry_unusable       SENTINEL_REGISTRY set but missing / invalid: every call the policy would allow is held for the human
+                              (whatever SENTINEL_MONITOR is; the registry monitor modes also show monitor_fallback)
       monitor_fallback        the ACTIVE proposal monitor is not the requested one (stub embedder, bad registry/frozen file)
       embedder_fallback       the ACTIVE embedder is not the requested one (MiniLM failed to load, unknown choice)
     """
@@ -120,6 +122,8 @@ def health_status(*, monitor: object, requested_monitor: object, embedder: objec
         soft.append("policy_unusable")
     if tenant_policies_usable is False:
         soft.append("tenant_policy_unusable")
+    if registry_usable is False:
+        soft.append("registry_unusable")
     if monitor != requested_monitor:
         soft.append("monitor_fallback")
     if embedder != requested_embedder:

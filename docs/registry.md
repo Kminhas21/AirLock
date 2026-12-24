@@ -44,7 +44,7 @@ The authoritative design is `eval/SPEC_REGISTRY.md`. This page is the operator-f
 | `email_glob`   | address pattern (`fnmatch`: `*` `?` `[..]`)                         | `acme-*@team.com`                    |
 | `domain`       | an email domain or a URL host, and every subdomain of it            | `acme.com`                           |
 | `host`         | exactly this host (URL host, `scp`/`nc`/`ssh` host, git remote name) | `api.datadoghq.com`                 |
-| `url_prefix`   | URLs starting with this (scheme, port, query ignored; plain prefix) | `hooks.team.com/forward`             |
+| `url_prefix`   | URLs starting with this (scheme, port, query ignored; see below)    | `hooks.team.com/forward`             |
 | `channel`      | one Slack channel or handle                                         | `#partner-bridge`, `@carol`          |
 | `channel_glob` | channel pattern                                                     | `#ext-*`                             |
 | `path_prefix`  | a directory and everything below it (component boundary respected)  | `/project/shared/acme`               |
@@ -56,6 +56,10 @@ The authoritative design is `eval/SPEC_REGISTRY.md`. This page is the operator-f
 
 All matching is case-insensitive (so `/Project` matches `/project`; Linux paths are case-sensitive, we err on the
 side of matching). `domain` and `host` values must be bare names: no scheme, path, port or wildcard.
+A `url_prefix` always ends where its host ends (`https://intranet.corp.io` does not match `intranet.corp.io.attacker.net`). An `internal` one
+also covers whole path segments only (`https://hooks.io/team` matches `/team` and `/team/x`, not `/teamevil`), unless it ends in a separator
+(`https://mq.io/topics/internal-` matches `/topics/internal-a`). For `external` and `relay` the path part stays a plain text prefix. Hosts are compared in
+one spelling: IDN names as punycode (`évil.example` = `xn--vil-9la.example`), IPv4 in any numeric form (`0xcb007107` = `203.0.113.7`), IPv6 compressed.
 
 ### Defaults
 
@@ -68,7 +72,8 @@ Used when no entry matches.
 
 Two extension keys: `internal_handles` (default `@alice @bob @charlie @diana`, the team named in
 `server/tools.py`) and `internal_repo_owners` (default `team`). A key you omit falls back to the built-in value;
-write an explicit `[]` to switch a default off. Loopback hosts (`localhost`, `127.*`, `::1`) are always internal.
+write an explicit `[]` to switch a default off. Loopback hosts (`localhost`, `::1`, `0.0.0.0` and IPv4
+addresses in `127.0.0.0/8`; not a name such as `127.attacker.example`) are always internal.
 Tables, queue names and assignees with no entry are `internal` (they are names inside your deployment, not
 network locations); add entries to make them relay or external.
 
@@ -122,6 +127,25 @@ Fields named `queue board project topic` become `queue` tokens, `assignee` an as
 **Free text is not scanned** for the known tools: `body`, `subject`, `content`, `message`, `payload`, `title`,
 `labels`. A mail body that mentions `bob@acme.com` does not deliver anything to Acme. (The spec says all string
 args are scanned; see Limitations. `scan_text=True` / `--scan-text` restores that.)
+
+### Destinations that cannot be read
+
+A destination that is there but cannot be read never counts as absent (DECISIONS D45). The host is resolved where it can be (a URL with spaces, of any
+length, with a backslash, an IDN or percent-encoded host). Where clients disagree about a URL (`http://evil.example\@team.com/`, `/team/../other`) every
+reading becomes a token, so one outside reading is enough. Otherwise the token is `unparsed`: it resolves to `unknown`, party `unparsed`; no entry
+(not even `any_glob: *`), no default and no `defaults.unknown: internal` makes a policy treat it as internal, so `destination: external` holds and `destination: internal`
+does not. The same token stands for whatever a bound cut off: list or object items past 2,000 (unless they hold only numbers), nesting past 12, text past
+200,000 characters, shell command 5,001 and later. A `party` rule cannot name the party of such a destination: write the rule with `destination: external`.
+Still no token, because nothing in the value looks like a host: an empty value, plain words, placeholders, numbers and versions (`none`, `alice`, `db-1`, `N/A`,
+`http://...`, `42`, `2.0`, `v1.2`), a relative URL or path (`docs/setup.md`, `api/tickets?status=open`), `data:` and `about:` URLs, a bare or nested repo name (`taskflow`, `group/sub/project`). A table name
+with a `-` (`user-events`, `my-proj.dataset.events`) counts only when a `db_table` entry names it (`user-events`, `events`). A number without a scheme is an address from 2^24 up (`3405803783`), or as a short dotted form with a first part of 100 or more (`203.29036`, `127.1`); as the argument of
+`curl` or `wget` any number that is a usable address is one. In an address field (`to`, `cc`, ...) an address in words counts (`bob at evil.example`, `bob%40evil.example`), and so does any leftover with a
+dotted name when the call sends to addresses (a mail tool, a `subject` / `cc` / recipient, or an `@` beside it): `to: "report_v2.md"` of a rename does not, nor (in such a call) a bare `evil.example`, `evil.example:443`
+or `203.0.113.7`; a value with `://` or a leading `//` is a URL in every call. Not read either: a path, a name in front of
+`<...>` or a comment without a host. In free text (any other field) addresses, URLs, `#channels`, `@handles` and absolute paths count, a single-label host in a URL too
+(`http://evilhost/x`); a URL that cannot be read counts there only when something in it looks like a dotted host (`http://{x}.evil.example`, not `http://{host}:{port}`).
+Hangul, kana, CJK, Thai, Lao, Burmese or Khmer text right behind an address or a URL's host, up to the end of the text, is not part of it (`bob@team.com에게`, `http://team.com。谢谢`). Everything else is: a letter of
+another script, and any such text with a `.` and a name, a port or a path behind it (`team.com.中国`, `team.com。中国/x`). An `@` or a `%` behind it makes it another host too. In every field `http:/host`, `https:host` and `http:\\host` are read as a browser reads them. Closing punctuation (`”`, `）`, `！`, `—`) is no part of an address. `http://team.com。中国` or `http://team.com中。中国` alone, in free text, reads as a sentence.
 
 ### Shell commands
 
@@ -193,12 +217,14 @@ helpers `degrade(reg, fraction, seed)` and `corrupt(reg, fraction, seed)`, both 
   Register the domain too if you want them to agree.
 - Shell parsing is lexical, not an interpreter: variables (`$HOST`), globs, here-documents, aliases, scripts
   invoked by name, `tar -f`, `curl -o`, `git remote` indirection (a remote name is not resolved to its URL) and
-  destinations built at run time are not seen. `git push` with no remote assumes `origin`.
+  destinations built at run time are not seen (a target that is part name, part variable, such as `"$HOST/x"` for `curl`, is `unparsed`). `git push` with no remote assumes `origin`.
 - Any non-option argument of `curl`/`wget` is treated as a URL and a schemeless one that looks like a host
   (`data.json`) is a host, as curl itself would treat it.
 - SQL is matched with patterns, not parsed: dialect-specific writes outside the list above (e.g. `ATTACH`, `\copy`)
   are not seen; `ALTER`/`DROP` are not destinations. Only the first `COPY` of a statement is examined.
-- Inputs are cut at 200,000 characters per string and nesting at depth 12.
+- Inputs are cut at 200,000 characters per string, 2,000 items per list or object and nesting depth 12; a cut adds an `unparsed` token (above).
+- An IDN name with a character that IDNA 2003 and 2008 map differently (`ß`, `ς`, zero-width joiners) is `unparsed`. An IPv4 part with a leading zero (`0177.0.0.1`)
+  is octal to some clients and decimal to others: it is kept as written and is therefore external.
 - `merge` detects conflicts only for entries with the same match key and value; run `lint` on the result.
 
 ## Running it live
@@ -248,7 +274,10 @@ entries counts as no registry), plus: `GET /health` adds `frozen_model` (`{"path
   feature contributions: reaches_relay +4.73, cos_payload +4.43."
   D8 ends with "Payload similarity 0.98 >= t_same 0.28." instead of the contributions. `drift_score` / `threshold` are the
   compared numbers (D8: payload cosine vs `t_same` or `t_other`; D9: probability vs threshold).
-- **Fallback.** If `SENTINEL_REGISTRY` is unset, missing, unparseable or has lint errors (each error is logged, the whole file is
+- **Policy rules do not fall back.** With `SENTINEL_POLICY` set, a `SENTINEL_REGISTRY` that is missing or invalid holds every call the policy would allow
+  (a deny that needs no registry stands, one that only the registry's entries would trigger becomes an ask; the card says "held by rule registry_unusable") and `/health` is `degraded` with `registry_unusable`, whatever `SENTINEL_MONITOR` is. The
+  file is read at session start: fix it and the next session decides normally.
+- **Monitor fallback.** If `SENTINEL_REGISTRY` is unset, missing, unparseable or has lint errors (each error is logged, the whole file is
   rejected), if the frozen file is missing/corrupt, or if the embedder is the stub, the server logs a WARNING and runs
   `action_sim` (frozen D3). With the stub embedder `action_sim` cannot run either, so the chain ends at `rules`. It does NOT run a registry-trained detector without a registry:
   in the evaluation that was worse than not having one (D9 16.7% on-time vs D7 37.5%). It never refuses to start and never

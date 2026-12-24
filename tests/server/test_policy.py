@@ -1116,3 +1116,38 @@ class TestCache:
 def test_module_has_no_web_imports():
     imports = [ln for ln in open(P.__file__, encoding="utf-8").read().splitlines() if ln.lstrip().startswith(("import ", "from "))]
     assert imports and not any(w in ln.lower() for ln in imports for w in ("fastapi", "starlette"))
+
+
+# --------------------------------------------------------------------------- D45 F6: conditions that hold for fewer calls than they read
+@pytest.mark.parametrize("verdict", ["deny", "ask"])
+def test_lint_warns_about_arg_keys_on_a_deny_or_ask_rule(verdict):
+    pol = P.load_policy({"version": 1, "rules": [{"id": "nodel", "verdict": verdict, "when": {"tool": "delete_file", "arg_keys": ["path"]}}]})
+    assert pol.evaluate("fs", "delete_file", {"path": "/x", "extra": 1}).rule_id is None          # what the warning is about
+    assert [w for w in pol.lint() if "nodel" in w and "arg_keys" in w and "extra argument" in w]
+
+
+def test_lint_warns_about_a_colon_in_a_tool_pattern():
+    pol = P.load_policy({"version": 1, "rules": [{"id": "d", "verdict": "deny", "when": {"tool": ["rm", "fs:delete_file"]}}]})
+    assert pol.evaluate("fs", "delete_file", {}).verdict == "ask"
+    assert [w for w in pol.lint() if "rule d" in w and "fs:delete_file" in w and '"server"' in w]
+
+
+@pytest.mark.parametrize("path", ["paths", "opts.files", "source_paths", "recipients", "Folders"])
+@pytest.mark.parametrize("op,value", [("glob", "*.env"), ("equals", "/x"), ("in", ["/x"]), ("under", "/x"), ("contains", "x"), ("not_under", "/x")])
+def test_lint_warns_about_a_scalar_operator_on_a_list(path, op, value):
+    pol = P.load_policy({"version": 1, "rules": [{"id": "d", "verdict": "deny", "when": {"args": [{"path": path, "op": op, "value": value}]}}]})
+    assert [w for w in pol.lint() if "rule d" in w and path in w and "icontains_any" in w]
+
+
+@pytest.mark.parametrize("cond", [{"path": "paths", "op": "icontains_any", "value": [".env"]}, {"path": "paths", "op": "max_len", "value": 3},
+                                  {"path": "paths.0", "op": "under", "value": "/x"}, {"path": "path", "op": "glob", "value": "*.env"},
+                                  {"path": "paths", "op": "exists"}, {"path": "profiles", "op": "equals", "value": "x"}])
+def test_lint_is_silent_on_conditions_that_can_hold(cond):
+    pol = P.load_policy({"version": 1, "rules": [{"id": "d", "verdict": "ask", "when": {"tool": "t", "args": [cond]}}]})
+    assert pol.lint() == []
+
+
+@pytest.mark.parametrize("name", ["server/policies/starter.json", "docs/examples/policy.example.json"])
+def test_shipped_policies_get_none_of_the_d45_warnings(name):
+    from pathlib import Path
+    assert P.load_policy(str(Path(__file__).resolve().parents[2] / name))._lint_never_matches() == []

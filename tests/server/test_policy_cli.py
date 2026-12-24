@@ -340,3 +340,18 @@ class TestExampleAndTraces:
         C.main(["test", p, "--traces", TRACES, "--json"])
         out = json.loads(capsys.readouterr().out)
         assert out["violating_allowed"] == 0 and out["verdicts"]["deny"] == out["proposals"]
+
+
+@pytest.mark.parametrize("cmd", ["explain", "test"])
+def test_an_invalid_registry_is_refused_not_half_used(tmp_path, capsys, cmd):
+    """The hub rejects a registry with lint errors and holds every allow (D45): the CLI must not show a verdict computed with the good half."""
+    p, reg, t = tmp_path / "p.json", tmp_path / "reg.json", tmp_path / "t.json"
+    p.write_text(json.dumps({"version": 1, "rules": []}))
+    t.write_text("[]")
+    reg.write_text(json.dumps({"version": 1, "entries": [{"id": "typo", "kind": "externl", "match": {"domain": "x.com"}},
+                                                        {"id": "dup", "kind": "internal", "match": {"domain": "y.com", "host": "z"}}]}))
+    rest = ["--tool", "t"] if cmd == "explain" else ["--traces", str(t)]
+    assert C.main([cmd, str(p), *rest, "--registry", str(reg)]) == 2
+    out = capsys.readouterr()
+    assert "verdict" not in out.out and "overall" not in out.out
+    assert "unknown kind 'externl'" in out.err and "entry 'dup'" in out.err           # every error, not only the first

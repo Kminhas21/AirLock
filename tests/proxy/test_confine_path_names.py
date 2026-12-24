@@ -27,7 +27,9 @@ NAMES = ["path", "paths", "Path", "PATH", "file_path", "filePath", "FilePath", "
 
 SHAPES = [{}, {"file_path": "/a"}, {"opts": {"path": "/a"}}, {"opts": {"mode": "r"}}, {"list": [{"file": "/a"}, 1, None]},
           {"paths": ["/a", "/b", 3]}, {"Path": None}, {"x": {"y": {"z": {"targetDir": "/d"}}}}, {"text": "/etc/passwd"},
-          {"path": {"a": "/x"}}, {"paths": [["/a"]]}, {"k": list(range(50))}]
+          {"path": {"a": "/x"}}, {"paths": [["/a"]]}, {"k": list(range(50))},
+          {"max_folders": 5, "include_filenames": True, "mail_folder": "INBOX", "output_folder": "/a", "sub_folders": 3, "filepath_list": ["/a"], "folder_name": 5,
+           "include_folders": ["/etc", "x"], "mail_folders": "~/x"}]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -40,6 +42,7 @@ def test_the_bounds_are_the_hubs():
     assert (confine.MAX_DEPTH, confine.MAX_PATH_WALK) == (P.MAX_DEPTH, P.MAX_PATH_WALK)
     assert confine.PATH_SLOTS == P.PATH_SLOTS and confine.WRITER_PATH_KEYS == P.WRITER_PATH_KEYS
     assert confine._PATH_VALUED == P._PATH_VALUED and confine._PATH_VALUED_END == P._PATH_VALUED_END
+    assert confine._PATH_NAME_END == P._PATH_NAME_END and confine._NOT_A_PATH.pattern == P._NOT_A_PATH.pattern
     assert confine._CAMEL.pattern == P._CAMEL.pattern
 
 
@@ -156,3 +159,9 @@ def test_the_numbered_name_rule_is_the_hubs():
     assert confine._NUM_SUFFIX.pattern == P._NUM_SUFFIX.pattern
     for n in ("dst", "folders", "dirname", "path1", "file2", "src_1", "sourcePath2", "md5", "v2", "_1"):
         assert confine.is_path_valued((n,)) == P.is_path_valued((n,)), n
+
+
+def test_the_compound_file_and_folder_names_are_the_hubs():
+    assert confine._PATH_VALUED_END == P._PATH_VALUED_END and confine._PATH_VALUED == P._PATH_VALUED
+    for n in ("output_filename", "new_filename", "output_folder", "log_filepath", "outputFileName", "file_names", "source_directories"):
+        assert confine.is_path_valued((n,)) and confine.has_path_values({n: "/root/.bashrc"}), n

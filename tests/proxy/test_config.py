@@ -153,3 +153,17 @@ def test_clean_note():
     long = clean_note("ab " * 5000)
     assert len(long) == 200 and long.endswith("…")
     assert clean_note("y" * 200) == "y" * 200 and len(clean_note("y" * 201)) == 200
+
+
+@pytest.mark.parametrize("text,key", [
+    ('{"servers": {"fs": {"command": "x", "sandbox": {"network": "none"}, "sandbox": null}}}', "sandbox"),
+    ('{"servers": {"fs": {"command": "x"}}, "servers": {"fs": {"command": "y"}}}', "servers"),
+    ('{"servers": {"fs": {"command": "x"}, "fs": {"command": "y"}}}', "fs"),
+])
+def test_a_duplicate_key_is_refused_at_any_level(tmp_path, text, key):
+    """D45 F7: json keeps the last of two equal keys, so a sandbox could be dropped without a word."""
+    f = tmp_path / "proxy.json"
+    f.write_text(text)
+    with pytest.raises(ConfigError) as e:
+        load_config_file(str(f))
+    assert f"duplicate key '{key}'" in str(e.value) and str(f) in str(e.value)

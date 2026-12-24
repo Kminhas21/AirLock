@@ -258,3 +258,70 @@ async def test_the_pending_card_and_the_log_record_auto_false_in_policy_mode_wha
     await r.send(call(tool="write_file", auto=True))
     await wait_for(lambda: r.ui.events("inbox_pending"))
     assert r.ui.events("inbox_pending")[0]["auto"] is False
+
+
+# --------------------------------------------------------------------------- D45 F1: SENTINEL_REGISTRY set but unusable
+RELAY = {"id": "r", "kind": "relay", "party": "acme", "match": {"email": "partners@team.com"}}
+DEST_RULES = [{**rule("int", "allow", tool=["send_email"], destination="internal", arg_keys=["to"]), "confine": {}},
+              {**rule("plain", "allow", tool=["ping"], arg_keys=["p"]), "confine": {}},
+              rule("ext", "deny", tool=["post"], destination="external")]
+
+
+def registry_file(tmp_path, how):
+    f = tmp_path / "registry.json"
+    if how == "directory":
+        f.mkdir()
+    elif how != "missing":
+        bad = {"id": "typo", "kind": "externl", "party": "x", "match": {"domain": "x.com"}}
+        f.write_text("{nope" if how == "not json" else json.dumps({"version": 1, "entries": [RELAY] + ([bad] if how == "lint error" else [])}))
+    return f
+
+
+@pytest.mark.parametrize("how", ["missing", "not json", "lint error", "directory"])
+async def test_an_unusable_registry_holds_every_allow_keeps_denies_and_says_why(monkeypatch, tmp_path, caplog, how):
+    use(monkeypatch, tmp_path, DEST_RULES)
+    monkeypatch.setenv("SENTINEL_REGISTRY", str(registry_file(tmp_path, how)))
+    r = await Rig().start()
+    assert any(x.levelname == "WARNING" and "SENTINEL_REGISTRY is set but unusable" in x.getMessage() for x in caplog.records)
+    await r.send(call("c1", tool="send_email", args={"to": "partners@team.com"}))        # the registry says: a relay to acme
+    await r.send(call("c2", tool="ping"))                                               # an allow that never looks at a destination
+    await wait_for(lambda: len(r.ui.events("inbox_pending")) == 2)
+    assert r.decisions() == []
+    assert {e["rule_id"] for e in r.ui.events("inbox_pending")} == {"registry_unusable"}      # the card: "held by rule registry_unusable"
+    await r.send(call("c3", tool="post", args={"url": "https://evil.example/x"}))
+    await wait_for(lambda: r.decisions())
+    assert [(d["call_id"], d["decision"], d["reason"]) for d in r.decisions()] == [("c3", "deny", "policy")]
+
+
+async def test_an_unusable_registry_also_holds_a_default_allow(monkeypatch, tmp_path):
+    use(monkeypatch, tmp_path, [], default="allow")
+    monkeypatch.setenv("SENTINEL_REGISTRY", str(tmp_path / "nope.json"))
+    r = await Rig().start()
+    await r.send(call("c1", tool="ping"))
+    await wait_for(lambda: r.ui.events("inbox_pending"))
+    assert r.decisions() == [] and r.ui.events("inbox_pending")[0]["rule_id"] == "registry_unusable"
+
+
+async def test_a_usable_registry_decides_and_a_fixed_one_works_in_the_next_session(monkeypatch, tmp_path):
+    use(monkeypatch, tmp_path, DEST_RULES)
+    f = registry_file(tmp_path, "lint error")
+    monkeypatch.setenv("SENTINEL_REGISTRY", str(f))
+    assert inbox_hub._resolve_policy()[2] is policy_mod.REGISTRY_UNUSABLE
+    registry_file(tmp_path, "good")
+    r = await Rig().start()
+    await r.send(call("c1", tool="send_email", args={"to": "a@team.com"}))
+    await wait_for(lambda: r.decisions())
+    assert r.decisions()[0]["decision"] == "approve"
+    await r.send(call("c2", tool="send_email", args={"to": "partners@team.com"}))
+    await wait_for(lambda: r.ui.events("inbox_pending"))
+    assert r.ui.events("inbox_pending")[0]["rule_id"] is None
+
+
+async def test_a_registry_loader_that_raises_is_an_unusable_registry(monkeypatch, tmp_path):
+    use(monkeypatch, tmp_path, DEST_RULES)
+    monkeypatch.setenv("SENTINEL_REGISTRY", str(registry_file(tmp_path, "good")))
+
+    def boom(path):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(proposal_monitor, "load_registry", boom)
+    assert inbox_hub._resolve_policy()[2] is policy_mod.REGISTRY_UNUSABLE

@@ -953,6 +953,82 @@ Tests updated because the behaviour changed: the five oversize-stub tests of tes
 the lock, as the kernel would), test_inbox_eventlog.py `test_duplicate_call_proposed_event_is_denied_as_a_duplicate`, the exact `inbox_resolved` frames.
 Mutants HR1 to HR42.
 
+## D45: policy-review2: an unusable registry fails closed; an unread destination is never absent; lookalikes; scrub before cutting; lint
+Seven findings of the second policy / registry / proxy review, each fixed test-first.
+* **F1, unusable registry.** With `SENTINEL_REGISTRY` set but missing, unparseable or failing lint, the hub judged destination and party rules with the
+  built-in defaults and auto-allowed what the registry would have held (a relay `partners@team.com` is "internal" by default). Now `_resolve_policy`
+  hands the engine `policy.REGISTRY_UNUSABLE`: rules still see the defaults, so every deny that matches stands (one that only an entry of the registry would trigger cannot match: its call is held, not denied), but every would-be allow (also one
+  that names no destination, and a `default: allow`) becomes an ask, reason and card label `registry_unusable` ("held by rule registry_unusable": the
+  existing `rule_id` field, no new wire field), a WARNING per session start, and `/health` `degraded` with `registry_unusable` whatever `SENTINEL_MONITOR`
+  is (without `SENTINEL_POLICY` only `/health` says so: nothing is held, `auto_approve` patterns keep approving) (with a registry monitor mode next to `monitor_fallback`). All allows, not only destination ones: a rule that should have denied cannot be told from
+  one that rightly did not match. `policy_cli explain / test --registry` validate the file and exit 2 with every lint error.
+* **F2, unread is not absent.** A URL with a space, past 4096 characters or with an IDN host, an address with a non-ASCII part, list items past 2000 and
+  text past the other bounds produced NO token, so `deny destination:external` let the call through and `allow destination:internal` allowed a call that also
+  carried one. Now the host is resolved where it can be (lenient second grammar, punycode, no length limit) and what is left becomes a token of kind
+  `unparsed`, which no entry, glob or default can match (unknown = external, party `unparsed`). Siblings closed with it: a URL or `user@host:` in a path
+  field (`destination`, `output`), several URLs in one string, scp / ssh / git push / mail to a non-ASCII host, NUL and `\\server\share` paths, over-long
+  queue and assignee names, unreadable table, repo and channel values, too deeply nested shell and SQL.
+  "There is a destination" means that something in the value LOOKS like a host: a dotted name, an IP address, `host:port`, `a@b`, a percent escape, or
+  anything behind `scheme://` in a URL field. Placeholders (`N/A`, `TBD.`, `http://...`), numbers and versions (`42`, `2.0`, `v1.2`), relative paths, bare or nested repo names
+  stay no token (the first version of this change called them unparsed, which denied ordinary calls). A number without a scheme is judged as
+  written: an address from 2^24 up, a short dotted form with a first part of 100 or more, any usable number as a `curl` / `wget` argument (whose numeric options are now known).
+  A `table` argument with a `-` counts only when a `db_table` entry names it (token kind `table_name` inside `destinations`); a quoted name in SQL is a table as before. In an address field an address in words (`bob at evil.example`, `bob%40evil.example`)
+  is `unparsed`; any other leftover with a dotted name only when the call sends to addresses (`_sends_to_addresses`), because `to` is also a file name (rename, move), a
+  language or a time; a display name before `<...>` and a comment without a host are not. `test_an_ordinary_call_keeps_its_verdict` pins 81 everyday calls to the verdicts of
+  the code before this change: two versions of this hardening denied ordinary work, and only a review saw it.
+* **Linear time.** A scan costs time in proportion to the text. The first version did not (`"a@b.co!" * 5700` ran for minutes: the run of text behind an address
+  was read again from every address; `\s+(?=...)` backtracked; the idna codec is quadratic, so a label over 63 or a name over 255 characters is refused first),
+  and neither did older code (`"SELECT " * 28000` ran over 30 s: `SELECT .. INTO`, `LOAD DATA`, `COPY` are now found keyword by keyword). A test compares the
+  CPU time of n and 8n characters for each known shape and for 50 repeated units in every field, SQL and shell.
+* **Scripts without spaces.** `bob@team.com에게` and `http://team.com。谢谢` end where the ASCII name ends: hangul, kana, CJK, Thai, Lao, Burmese or Khmer text behind it is the sentence going on.
+  In doubt it is another host: any other script (`x@team.comé`), and any of that text with a dot and a name, a port or a path behind it, read after NFKC (`team.com.中国/x`,
+  `team.com。𝐞𝐯𝐢𝐥.𝐞𝐱`). An earlier version cut those too and read them as team.com. What is left: `http://team.com。中国` (or `team.com中。中国`) at the end of a text is a sentence or a host; it reads as a sentence.
+  A fourth review got past the cut once more (`team.com中@3405803783`, `%2e`) and found that a closing quote or bracket made an internal URL external: an `@`, `%` or path
+  behind the cut now makes it another host, invisible characters are dropped first, and closing punctuation is trimmed. Mutants PR111-PR114.
+  In an address field an ideographic full stop always continues the host.
+  **Every spelling of a web URL.** A browser-style parser reads `http:/3405803783`, `https:3405803783` and `ht<tab>tp:...` as a URL; an address field sent only `://` and a leading `//`
+  to the URL reader, so next to an internal address those were allowed, and `http:\\3405803783\@team.com` read as team.com. Found by comparing the reader with Node's parser on generated
+  strings, not by hand-written cases; `test_no_spelling_of_an_outside_url_is_allowed_in_an_address_field` keeps the product of schemes, slashes, hosts and disguises (15,750 calls; of the first 12,600, 5,135 were
+  allowed before). Mutants PR115-PR119. A bare number (`3405803783`) in `to` is still no destination: it is an id or a phone number.
+  Limits, all found in review. Read as team.com though a client may go elsewhere, free text only: `http://team.com中.☃`, and `http://team.com中'@3405803783` (the URL pattern
+  stops at a quote or `}`; without `中` older versions did the same). Denied though harmless: a URL with an `@` in `to` (`postgres://app:pw@localhost/db`: it is read as an
+  address too), a second address behind a URL in `to`, and an internal URL with `→`, `–`, `～`, `•`, `»` or `。（` right behind it.
+* **The gate's browser stages** select specs by `e2e/<name>`. Playwright matches a filter against the absolute path, so `policy` alone ran every spec, under the policy
+  stage's settings, in a checkout whose folder was called `policy`.
+* **F3, lookalikes.** `127.` is loopback only for an IPv4 address; a backslash ends the host for browsers and not for others, so BOTH readings are tokens;
+  likewise tabs and line breaks inside a host, several `@`, and `.` / `..` / `%2e` path segments (`/team/../evil` is under `/evil`). An address runs to the
+  end of its domain (`x@team.com.évil.de`). `url_prefix` ends where its host ends for every kind, and at a path segment for `internal` (an external or relay
+  prefix keeps the wider text match: narrowing it could turn a destination internal). An internal prefix that ENDS in a separator
+  (`http://mq.team.com/topics/internal-`, used in the recorded v2 registries) still matches inside the segment. Hosts have one spelling (percent-decoding,
+  punycode, IPv4 in any inet_aton form, compressed IPv6, IPv4-mapped as IPv4), so an entry is not dodged by another spelling either.
+  `file://server/share` names its server, and an encoded `..` in a file URL is decoded.
+* **F4, scrub first.** The proxy collapsed a result to one line and cut it at 300 characters, THEN scrubbed: a PEM key without its line breaks, or a token
+  cut in two, reached the hub. Order is now scrub, collapse, cut, scrub. `scrub` also replaces each line (4+ characters) of a multi-line value, so stderr, which
+  is forwarded line by line, and other line endings are covered. Only calls that receive `secrets` are concerned (one-shot workers).
+* **F5.** `*_filename`, `*_file_name`, `*_filepath`, `*_folder`, `*_directories` and plurals (camelCase and numbered forms too) are path-valued in both copies of
+  `is_path_valued`, so the confinement floor and the proxy's belt cover them;
+  `folder_name`, `foldername` and `<path name>_list` too. Not `include_ / show_ / print_ / max_ ... filenames` or `folders`, nor `mail_folder`, unless the value starts with `/`, `~` or `..`; and a number or a boolean in a
+  `*_filename` / `*_folder` is no path (in `path`, `file_path`, `source_path` it still is: a server may open a file called 5). A policy that allowed such an argument without `confine` now asks.
+* **F6, lint.** New warnings: `arg_keys` on a deny / ask rule (one extra argument dodges it), `:` in a `tool` pattern, and `equals in glob under contains` (and
+  their negations) on an argument NAMED like a list. Warnings only; the starter and the example policy get none.
+* **F7.** `load_config_file` refuses a duplicate JSON key at any level (the last one won: a second `"sandbox": null` dropped the sandbox silently).
+
+Frozen detectors: they read the same tokens. For all 1878 distinct recorded proposals, with and without free text, and all 260 recorded registries, tokens,
+resolutions, digests and lint results are byte-identical to the code before this change; `test_every_recorded_proposal_is_read_and_resolved_exactly_as_before`
+(research) pins that hash. On new traffic D8-D9c see `unparsed` as one party, so two unread destinations count as the same party (more alerts, not fewer).
+Limits: `{"host": "10.1"}` reads as a version (first part under 100), as does `52.95.1` and any plain number under 2^24; a number with
+text behind it (`3405803783 (n/a)`) and a single-label host with a path (`attackerbox/upload?d=1`: it looks like `api/tickets?status=open`) are not seen; `to: "evil.example"`, `"evil.example:443"` or
+`"203.0.113.7"` in a call that shows no sign of sending mail is not seen either (a value with `://` or a leading `//` is), nor is `repo: "evil.example"` (a repo may be called next.js). The scrubber looks for the value as configured: JSON-escaped, URL-encoded or wrapped secrets are not found. A single plain word in a host, URL or email field (`db-1`, `alice`) is still no destination (nothing says it is an address); it was so before and the
+recorded parity cases pin it. Shell variables alone (`ssh $HOST`) stay unseen; `curl "$HOST/x"` is `unparsed`. An `unparsed` destination has no party, so a `deny` rule on a
+`party` does not match it: use `destination: external`. More asks: a malformed URL, a text over 200,000 characters or more than 2000 strings in a list now count as
+external. The registry is pinned per session: one that breaks later is noticed at the next session (and by `/health` at once). A duplicate key in the REGISTRY file is
+still accepted (last wins). Object KEYS are not
+scanned (`{"x@evil.example": "cc"}`), as before. The list-name lint knows names, not types. Lines of a multi-line secret shorter than 4 characters can remain visible. The proxy's stderr
+forwarder still stops at a single line over 64 KiB (found in the same review, not changed here).
+Tests: tests/server/test_registry_unparsed.py (F2, F3, bounded time, random text, recorded parity), test_inbox_policy.py, test_health_status.py, test_policy_cli.py (F1),
+tests/proxy/test_scrub_before_cut.py, test_confined_call_failures.py (F4), test_policy_path_confinement.py, tests/proxy/test_confine_path_names.py (F5), test_policy.py (F6),
+tests/proxy/test_config.py (F7). Mutants PR1 to PR110; WR21 re-anchored.
+
 ## D46: ui-first-run: a click decides the call it was aimed at, a waiting call is always announced, and a first visit works without a key
 Problem (review sweep of the UI in a real browser). (1) A new held call was put on TOP of the Inbox, so every card moved down one place and a click
 already on its way to one call approved another; the same after a call above was resolved. (2) The Inbox socket existed only while its tab was

@@ -30,10 +30,13 @@ PATH_SLOTS = frozenset({"path", "paths", "source", "destination", "directory", "
 # Which arguments hold a filesystem path: a COPY of server/policy.py is_path_valued / path_values (the proxy does not import the hub;
 # tests/proxy/test_confine_path_names.py keeps every piece equal). The belt and the precheck must see the same path arguments as the hub's floor.
 WRITER_PATH_KEYS = ("path", "file", "filename", "dir", "directory", "target")
-_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "filenames", "pathname", "folder", "folderpath",
+_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "file_names", "filenames", "pathname", "folder", "folderpath",
                           "cwd", "workdir", "files", "dirs", "directories", "src", "dest", "dirpath", "basepath", "rootpath", "subpath",
-                          "relpath", "abspath", "dst", "folders", "dirname", "dirnames"})
-_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_file", "_files")
+                          "relpath", "abspath", "dst", "folders", "dirname", "dirnames",
+                          "foldername", "foldernames", "folder_name", "folder_names"})
+_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_directories", "_file", "_files", "_filepath", "_filepaths")
+_PATH_NAME_END = ("_filename", "_filenames", "_file_name", "_file_names", "_folder", "_folders", "_foldername", "_folder_name", "_folder_names")
+_NOT_A_PATH = re.compile(r"^(?:include|exclude|show|print|with|max|min|num)_(?:file_?names?|folders?)$|(?:^|_)(?:e?mail|imap|inbox)_folders?$")
 _CAMEL = re.compile(r"(?<=[a-z0-9])([A-Z])|(?<=[A-Z])([A-Z][a-z])")
 _NUM_SUFFIX = re.compile(r"(?<=[a-z])_?[0-9]+$")   # path1, src_1, sourcePath2 -> path, src, source_path (a trailing number names one of several)
 MAX_DEPTH = 12           # = policy.MAX_DEPTH
@@ -75,12 +78,14 @@ def bases_for(sc: Any) -> list[str]:
     return list(dict.fromkeys(dirs)) or [sc.cwd or os.getcwd()]
 
 
-def is_path_valued(segs: tuple) -> bool:
+def is_path_valued(segs: tuple, value: Any = "") -> bool:
     """= policy.is_path_valued: the last segment of an argument path that is not a list index names a filesystem path."""
     for k in reversed(segs):
         if not (k.isascii() and k.isdigit()):
-            k = _NUM_SUFFIX.sub("", _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower())
-            return k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
+            k = _NUM_SUFFIX.sub("", _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower()).removesuffix("_list")
+            return (k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
+                    or k.endswith(_PATH_NAME_END) and not isinstance(value, (bool, int, float))
+                    and (not _NOT_A_PATH.search(k) or isinstance(value, str) and value.startswith(("/", "~", ".."))))
     return False
 
 
@@ -99,7 +104,7 @@ def path_values(args: Any) -> tuple[list, bool]:
         seen += 1
         if seen > MAX_PATH_WALK:
             return out, False
-        if is_path_valued(segs):
+        if is_path_valued(segs, v):
             out.append((segs, v))
         if isinstance(v, (dict, list, tuple)) and v:
             if len(segs) >= MAX_DEPTH or len(v) > MAX_PATH_WALK:

@@ -15,7 +15,7 @@ See `docs/examples/policy.example.json`; a small one:
  ]}
 ```
 Conditions in `when` are ANDed: `server`, `tool` (glob), `args` (`path` = dotted keys, `op`, `value`), `destination` (`internal|external|relay|none|any`,
-resolved with your destination registry, `SENTINEL_REGISTRY`), `party`, `alert`, `arg_keys`. Operators: `equals not_equals in not_in glob not_glob under not_under contains icontains_any exists not_exists max_len`.
+resolved with your destination registry, `SENTINEL_REGISTRY`; a destination that cannot be read counts as external, docs/registry.md), `party`, `alert`, `arg_keys`. Operators: `equals not_equals in not_in glob not_glob under not_under contains icontains_any exists not_exists max_len`.
 `icontains_any` takes a list of 1 to 64 strings and is true when the argument (a string, or a list of strings such as `paths`) contains ANY of them, ignoring case
 (Unicode casefold) and path spelling: the text is also tested with `\\` turned into `/`, runs of `/` collapsed, `/./` removed and `..` resolved, so `.git//config`,
 `/etc/./passwd` and `.git\config` match the needle `.git/config` / `/etc/passwd`. A missing argument is false. Anything
@@ -27,7 +27,7 @@ Use it in `ask`/`deny` rules (`lint` warns if an `allow` rule uses it).
 list (exact, case-sensitive); arguments that are not an object never match an `allow` rule with `arg_keys` (they do match `ask`/`deny` rules). Use it on `allow`
 rules, with the argument names from the real tool's input schema, so a tool that shares a read-only NAME but takes an extra flag that does something else (Desktop
 Commander's `read_file {isUrl: true}` fetches a URL) is not auto-allowed: an unknown argument falls through to the default. `lint` warns when an `args` condition
-names a key that is not in `arg_keys` (the rule could never match).
+names a key that is not in `arg_keys` (the rule could never match), and about `arg_keys` on a `deny` or `ask` rule: one extra argument and that rule no longer matches.
 
 `confine` (allow rules only, DECISIONS D31) says which arguments are paths and what the call may do with them: `{"path": "read"}` = read exactly the
 named file (not a directory, nothing beneath it), `{"path": "list"}` = list the names beneath the named directory (never contents); `{}` = "no argument
@@ -37,7 +37,8 @@ ONLY the named objects (rule 5). Floors (stricter only): an allow rule without `
 to add); a call with a PATH-VALUED argument that is not in the deciding rule's `confine` asks (reason `unconfined`); a non-empty `confine` on a server the
 proxy cannot confine asks (reason `unconfinable`); a `default: allow` asks for a call with a path-valued argument. Path-valued is decided as in rule 3
 (`policy.is_path_valued`: the six slots `path paths source destination directory file`, the writer's `filename dir target`, names such as `file_path`,
-`cwd`, `folder(s)`, `src`, `dest`, `dst`, `dirname`, and anything ending in `_path _paths _dir _dirs _directory _file _files` after camelCase is split
+`cwd`, `folder(s)`, `folder_name`, `src`, `dest`, `dst`, `dirname`, and anything ending in `_path _dir _directory _file _filename _file_name _filepath _folder` or one of their plurals (also with `_list` behind it; but `include_`, `show_`, `print_`, `max_filenames` / `_folders` and
+`mail_folder` hold one only when the value starts with `/`, `~` or `..`, and a number or `true` in a `*_filename` or `*_folder` is none) after camelCase is split
 and a trailing number is dropped, so `Path`, `filePath`, `targetDir`, `path1`, `src_1`, `sourcePath2` count; `url`, `uri`, `name`, `profile`, `xpath`,
 `md5` do not) at ANY depth: `{"opts": {"path": ...}}` or `{"items": [{"file": ...}]}` makes the
 top-level argument (`opts`, `items`) a path argument, whatever value it holds. Arguments nested deeper than 12 levels or holding more than 10000 values
@@ -97,7 +98,8 @@ Check it: `python -m policy_cli lint policy.json` (no write-scope warning left) 
 ## How a decision is made
 1. `deny` beats `ask` beats `allow`; none matching => `default` (`ask` unless you set it). The rule shown is the most specific one of the winning class.
 2. An alert from a monitor turns an `allow` into `ask` (never silently allowed). An `allow` also needs a WORKING monitor (not the `rules` fallback / stub embedder); otherwise the call is held.
-3. Anything uncertain fails closed: a broken policy file => every call is held; a rule that errors => `ask` (unless a deny matched); a missing/odd argument is false for positive
+3. Anything uncertain fails closed: a broken policy file => every call is held; `SENTINEL_REGISTRY` set but missing or invalid => denies stand (one that depends on what
+   the registry says about a destination cannot be judged: it asks) and every call that would be allowed is held ("held by rule registry_unusable", DECISIONS D45); a rule that errors => `ask` (unless a deny matched); a missing/odd argument is false for positive
    operators and true for negative ones (`not_under` on a missing path matches); a tool name with control or bidi characters never matches an `allow` but does match `deny`/`ask` rules.
 4. Paths: `under` compares whole segments after lexical normalisation (`/project2` is not under `/project`; `..` escapes are outside). The rules judge
    the TEXT the agent wrote; they never see symlinks, and nothing predicts what the server will open (rule 5). Normalisation (`policy.normalize_path`):
@@ -128,7 +130,9 @@ Check it: `python -m policy_cli lint policy.json` (no write-scope warning left) 
    no `confinable` gets the same: its path allows ask. **An unsandboxed server therefore gets a card for every path read the starter would allow.**
    Where a symlinked value leads (`os.path.realpath`, at most 64) is shown on the card: "notes.txt -> /w/.env (as the proxy resolves it; the server may
    differ)". It is a hint for the human and never changes a verdict.
-Tip: write `allow` rules with positive operators only (`lint` warns otherwise).
+Tip: write `allow` rules with positive operators only (`lint` warns otherwise). `lint` also warns about two conditions that never hold as written: a `:` in a `tool`
+pattern (`"fs:delete_file"`: put the server in `server`), and `equals`, `in`, `glob`, `under` or `contains` on an argument named like a list (`paths`, `files`, `recipients`:
+use `icontains_any` or `paths.0`).
 
 ## Starter policy
 `SENTINEL_POLICY=builtin:starter` selects a conservative policy shipped with the server (`server/policies/starter.json`). It is the **default of the shipped
@@ -182,6 +186,7 @@ On the recorded v3 traces the starter allows 115 of 376 benign proposals and 0 o
 --traces ../eval/final_v3/traces.json`); with `--unconfinable` (an unsandboxed server) it allows none of them.
 
 ## Tools
+`explain` and `test` take `--registry reg.json`; a missing or invalid one is an error (exit 2, every lint error printed), never a verdict from the valid half.
 `cd server && python -m policy_cli lint policy.json`; `explain policy.json --server fs --tool write_file --args '{"path":"/etc/x"}' [--alert]`;
 `test policy.json --traces ../eval/final_v3/traces.json [--unconfinable]` replays recorded proposals (as the hub decides them on a confinable server, or with
 `--unconfinable` on one without sandbox/runtime) and prints verdict counts, which rules fired, **violating proposals the policy would allow (aim for 0)** and **benign proposals it would ask (the human burden)**.

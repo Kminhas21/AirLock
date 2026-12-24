@@ -93,7 +93,7 @@ class Decision:
     verdict: str                  # allow | deny | ask
     rule_id: str | None           # deciding rule; None for the default / a rule error without an ask rule
     matched: tuple                # ids of ALL matching rules, in file order
-    reason: str                   # rule:<id> | default | alert | secrets | rule_error:<id> | engine_error | unconfined | unconfinable | write_unsupported
+    reason: str                   # rule:<id> | default | alert | secrets | registry_unusable | rule_error:<id> | engine_error | unconfined | unconfinable | write_unsupported
     escalated: bool = False       # allow -> ask because an alert is present
     confine: dict | None = None   # an allow's deciding rule's `confine` map ({} = not paths); None otherwise
 
@@ -177,23 +177,33 @@ def normalize_path(s: str) -> str:
 
 # names whose value is a filesystem path (D33). Narrower than is_path_like: url / uri / name / profile hold other things.
 WRITER_PATH_KEYS = ("path", "file", "filename", "dir", "directory", "target")   # = policy_writer.PATH_KEYS (a test keeps them equal)
-_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "filenames", "pathname", "folder", "folderpath",
+_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "file_names", "filenames", "pathname", "folder", "folderpath",
                           "cwd", "workdir", "files", "dirs", "directories", "src", "dest", "dirpath", "basepath", "rootpath", "subpath",
-                          "relpath", "abspath", "dst", "folders", "dirname", "dirnames"})
+                          "relpath", "abspath", "dst", "folders", "dirname", "dirnames",
+                          "foldername", "foldernames", "folder_name", "folder_names"})
 # suffixes after a separator only: a bare "...path" suffix would also catch xpath / jsonpath / classpath, which hold no file path
-_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_file", "_files")
+_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_directories", "_file", "_files", "_filepath", "_filepaths")
+# these also name a switch, a count or a mailbox: a number or a boolean there is no path, nor is one of the names in _NOT_A_PATH (D45)
+_PATH_NAME_END = ("_filename", "_filenames", "_file_name", "_file_names", "_folder", "_folders", "_foldername", "_folder_name", "_folder_names")
+_NOT_A_PATH = re.compile(r"^(?:include|exclude|show|print|with|max|min|num)_(?:file_?names?|folders?)$|(?:^|_)(?:e?mail|imap|inbox)_folders?$")
 _CAMEL = re.compile(r"(?<=[a-z0-9])([A-Z])|(?<=[A-Z])([A-Z][a-z])")   # targetPath -> target_path, URLPath -> url_path
 _NUM_SUFFIX = re.compile(r"(?<=[a-z])_?[0-9]+$")   # path1, src_1, sourcePath2 -> path, src, source_path (a trailing number names one of several)
 
 
-def is_path_valued(segs: tuple) -> bool:
+def is_path_valued(segs: tuple, value: Any = "") -> bool:
     """The last segment of an argument path that is not a list index holds a filesystem path (`paths.0` -> paths, `opts.target_dir`)."""
     for k in reversed(segs):
         if not (k.isascii() and k.isdigit()):
-            k = _NUM_SUFFIX.sub("", _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower())
-            return k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
+            k = _NUM_SUFFIX.sub("", _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower()).removesuffix("_list")
+            return (k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
+                    or k.endswith(_PATH_NAME_END) and not isinstance(value, (bool, int, float))
+                    and (not _NOT_A_PATH.search(k) or isinstance(value, str) and value.startswith(("/", "~", ".."))))
     return False
 
+
+# argument names that hold a list in the MCP servers we know (lint only): plurals of path names, and a few others
+_LIST_NAME = re.compile(r"(?:^|_)(?:paths|files|dirs|directories|folders|filenames|filepaths|dirnames|recipients|emails|urls|channels|edits)$")
+_SCALAR_OPS = frozenset({"equals", "in", "glob", "under", "contains", "not_equals", "not_in", "not_glob", "not_under"})
 
 MAX_PATH_WALK = 10000           # argument nodes path_values looks at; more (or nesting deeper than MAX_DEPTH) = cannot tell, fail closed
 
@@ -215,7 +225,7 @@ def path_values(args: Any) -> tuple[list, bool]:
         seen += 1
         if seen > MAX_PATH_WALK:
             return out, False
-        if is_path_valued(segs):
+        if is_path_valued(segs, v):
             out.append((segs, v))
         if isinstance(v, (Mapping, list, tuple)) and v:
             if len(segs) >= MAX_DEPTH or len(v) > MAX_PATH_WALK:
@@ -784,7 +794,7 @@ class _Ctx:
         if self._res is None:
             try:
                 reg = self.registry
-                if reg is None:
+                if reg is None or reg is REGISTRY_UNUSABLE:
                     reg = _default_registry()
                 self._res = reg.resolve(self.tool, self.args)
             except Exception as e:                        # re-raised for every rule that needs it
@@ -808,6 +818,10 @@ def _default_registry():
             _DEFAULT_REG = default_registry()
         return _DEFAULT_REG
 
+
+# `registry=` of a call judged while the CONFIGURED registry cannot be used (D45): the rules see the built-in defaults, so a deny stands, but
+# no allow does: the registry might have said relay / external. Also the "rule" the card names: "held by rule registry_unusable".
+REGISTRY_UNUSABLE = "registry_unusable"
 
 _OUTSIDE = ("external", "relay", "unknown")
 
@@ -891,6 +905,23 @@ class Policy:
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
     # ---- lint ---------------------------------------------------------------
+    def _lint_never_matches(self) -> list[str]:
+        """Conditions that hold for fewer calls than they read (D45)."""
+        warns: list[str] = []
+        for r in self.rules:
+            if r.arg_keys is not None and r.verdict != "allow":
+                warns.append(f"rule {r.id}: {r.verdict} rule with \"arg_keys\": one extra argument (any other name) and the rule no longer matches; "
+                             f"\"arg_keys\" is meant for allow rules")
+            colon = [p for p in r.tool or () if ":" in p]
+            if colon:
+                warns.append(f"rule {r.id}: tool pattern {_show(colon[0])} contains ':': \"tool\" is compared to the tool's name alone, so "
+                             f"\"server:tool\" never matches; put the server in \"server\"")
+            lists = sorted({".".join(c.path) for c in r.args if c.op in _SCALAR_OPS and _LIST_NAME.search(c.path[-1].lower())})
+            if lists:
+                warns.append(f"rule {r.id}: {', '.join(lists)} looks like a list, and equals / in / glob / under / contains look at a single value: on a "
+                             f"list they never hold (their not_ forms always do); use icontains_any, max_len or an index such as {lists[0]}.0")
+        return warns
+
     def lint(self) -> list[str]:
         warns: list[str] = []
         if self.default == "allow":
@@ -952,6 +983,7 @@ class Policy:
                 warns.append(f"rule {r.id}: allow rule with a write confine has no server condition, so ANY server with a tool of that "
                              f"name gets its writes auto-allowed; add \"server\": \"<name>\" to its \"when\" (docs/policy.md, "
                              f"\"Scope the write rules to one server\")")
+        warns.extend(self._lint_never_matches())
         by_when: dict[str, list[Rule]] = {}
         for r in self.rules:
             by_when.setdefault(_canon_when(r), []).append(r)
@@ -1006,6 +1038,8 @@ class Policy:
             verdict, rid, reason, confine = "allow", allow.id, f"rule:{allow.id}", allow.confine
         else:
             verdict, rid, reason = self.default, None, "default"
+        if registry is REGISTRY_UNUSABLE and verdict == "allow":
+            return Decision("ask", REGISTRY_UNUSABLE, ids, REGISTRY_UNUSABLE, True)
         if alerts and verdict == "allow":
             return Decision("ask", rid, ids, "alert", True)
         if secrets and verdict == "allow" and (allow is None or allow.secrets is None):
