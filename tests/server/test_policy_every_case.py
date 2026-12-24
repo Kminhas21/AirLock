@@ -18,7 +18,7 @@ FACTS = list(itertools.product(("allow", "ask", "deny"), BOOL, BOOL, BOOL, BOOL,
 
 
 def decide(monkeypatch, default, deny, ask, allow, error, unusable, alerts, secrets, secrets_ok):
-    allow_rule = {**RULES["allow"], "when": {"tool": "t", "secrets": True}} if secrets_ok else RULES["allow"]
+    allow_rule = {**RULES["allow"], "when": {**RULES["allow"]["when"], "secrets": True}} if secrets_ok else RULES["allow"]
     rules = [r for on, r in ((deny, RULES["deny"]), (ask, RULES["ask"]), (allow, allow_rule), (error, RULES["error"])) if on]
     policy = P.load_policy({"version": 1, "default": default, "rules": rules})
     real = P._rule_matches
@@ -49,18 +49,41 @@ def test_every_combination_of_facts_gets_the_documented_verdict(monkeypatch):
     assert wrong == []
 
 
+def test_the_reason_the_rule_and_the_confinement_go_with_the_verdict(monkeypatch):
+    monkeypatch.setitem(RULES, "allow", {**RULES["allow"], "when": {"tool": "t", "arg_keys": ["path"]}, "confine": {"path": "read"}})
+    for f in FACTS:
+        default, deny, ask, allow, error, unusable, alerts, secrets, secrets_ok = f
+        d = decide(monkeypatch, *f)
+        allow = allow and (secrets or not secrets_ok)
+        if deny:
+            want = ("d", "rule:d")
+        elif error:
+            want = ("a" if ask else None, "rule_error:err")
+        elif ask:
+            want = ("a", "rule:a")
+        elif allow or default == "allow":
+            rid = "ok" if allow else None
+            want = (("registry_unusable",) * 2 if unusable else (rid, "alert") if alerts else (rid, "secrets") if secrets and not (allow and secrets_ok)
+                    else (rid, "rule:ok" if allow else "default"))
+        else:
+            want = (None, "default")
+        assert (d.rule_id, d.reason) == want, f
+        assert d.confine == ({"path": "read"} if d.verdict == "allow" and allow else None), f
+        assert d.escalated == (not deny and not error and not ask and (allow or default == "allow") and d.verdict == "ask"), f
+
+
 @pytest.mark.parametrize("fact", ["deny", "ask", "error", "unusable", "alerts"])
 def test_one_more_reason_for_care_never_loosens_a_decision(monkeypatch, fact):
     names = ["default", "deny", "ask", "allow", "error", "unusable", "alerts", "secrets", "secrets_ok"]
     i = names.index(fact)
     looser = [f for f in FACTS if not f[i]
               if RANK[decide(monkeypatch, *f[:i], True, *f[i + 1:]).verdict] > RANK[decide(monkeypatch, *f).verdict]
-              if not (fact in ("ask", "error") and f[0] == "deny" and not f[1])]      # a rule that asks speaks before a default deny, on purpose
+              if not (fact in ("ask", "error") and f[0] == "deny" and decide(monkeypatch, *f).reason == "default")]      # a rule that asks speaks before a default deny, on purpose
     assert looser == []
 
 
 ARGS = {"none": {}, "plain": {"n": 1}, "path": {"path": "/a"}, "two": {"path": "/a", "dest": "/b"}, "list": {"paths": ["/a", "/b"]},
-        "object": {"path": {"path": "/a"}}, "deep": {"path": [["/a"]]}, "too-big": {f"k{i}": 1 for i in range(P.MAX_PATH_WALK + 1)}}
+        "object": {"path": {"path": "/a"}}, "nested": {"opts": {"path": "/a"}}, "deep": {"path": [["/a"]]}, "too-big": {f"k{i}": 1 for i in range(P.MAX_PATH_WALK + 1)}}
 CONFINE = (None, {}, {"path": "read"}, {"path": "write"}, {"path": "read", "dest": "write"}, {"paths": "read"})
 
 

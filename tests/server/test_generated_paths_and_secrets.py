@@ -157,3 +157,13 @@ def test_what_the_event_log_stores_is_json_and_storing_it_again_changes_nothing(
         assert eventlog.sanitize_payload(once) == once, a
         for k in ("api_key", "Password"):
             assert once["args"].get(k, eventlog.REDACTED) == eventlog.REDACTED
+        deep = {"token": "v-hidden"}
+        for _i in range(rng.randrange(6)):
+            deep = rng.choice([{"x": deep}, [deep]])
+        assert "v-hidden" not in json.dumps(eventlog.sanitize_payload({"args": deep})), deep
+
+
+def test_a_line_of_a_multi_line_secret_is_not_left_either():
+    key = "-----BEGIN KEY-----\nMIIabcdefghijklmnop\r\nqrstuvwxyz0123456789\n-----END KEY-----"
+    out = C.scrub("line 1: MIIabcdefghijklmnop\nqrstuvwxyz0123456789 end", [key])
+    assert out == "line 1: [REDACTED]\n[REDACTED] end"

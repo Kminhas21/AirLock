@@ -130,10 +130,10 @@ A hand-written test covers the case somebody thought of. These state a rule and 
 
 | File | Rule |
 |---|---|
-| `test_policy_every_case.py` | all 768 combinations of what a verdict depends on give the documented verdict; one more reason for care never loosens it |
+| `test_policy_every_case.py` | all 768 combinations of what a verdict depends on give the documented verdict, rule, reason and confinement; one more reason for care never loosens it |
 | `test_registry_unparsed.py` (`no_spelling`) | no spelling of an outside URL is allowed, alone or next to an internal address |
-| `test_hub_random_orders.py` | in any order of call, approve, deny, cancel and disconnect: one proposal and one decision per call, the first answer wins, nobody approves what they were not shown, nothing crosses tenants, the log verifies |
-| `test_eventlog_random_use.py` | the log equals a plain list after appends, repeats, restarts, crashes and a second writer; one changed value is noticed |
+| `test_hub_random_orders.py` | in any order of call, approve, deny, cancel and disconnect: one proposal and one decision per call, the first answer wins, the agent is told once and the same as the log, nobody approves what they were not shown, an alert or a credential is never auto-approved, a decision the disk refuses is never an approval, nothing crosses two tenants with the same ids |
+| `test_eventlog_random_use.py` | the log equals a plain list after appends, repeats, restarts, crashes and a second writer; an edited, deleted, swapped or cut-off record is noticed; with a key also a rewrite that recomputes every public hash |
 | `test_generated_paths_and_secrets.py` | a path ends where the kernel would end; policy and proxy find the same path arguments; a new deny or ask rule never loosens a decision; no secret stays in scrubbed text |
 
 A few seconds in every run; the `full` tier repeats them with many more seeds. By hand: `RANDOM_ORDER_SEEDS=5000 GENERATED_CASES=50000 python -m pytest tests/server/test_hub_random_orders.py ...`.
