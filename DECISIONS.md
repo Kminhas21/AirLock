@@ -1089,3 +1089,13 @@ Limits: English only; the proxy must run on the agent's computer from a copy of 
 Tests: vitest (tour: every step's target exists in the source; connectAgent; Guide); e2e/onboarding.spec.ts (keyboard only, phone
 size, the call stays clickable during the tour); e2e/inbox-onboarding.spec.ts (the snippets read from the page start a real proxy whose call is
 approved); live workflow O7. Mutants OB1-OB3.
+
+## D49: generated checks: state the rule, try every case or many random ones
+Prompted by a look at proof-checked languages (Rattle): the tool does not read Python, but its question does ("for ALL inputs?"). Comparing the address
+reader with a browser's parser on generated strings found an allow that four reviews and 7,500 tests had missed (D45), so the same is now done for the
+verdict logic (all 768 combinations), the hub's order of events, the event log, paths and secrets (table in docs/TESTING_REALITY.md).
+* **No new dependency.** Plain `random.Random(seed)`: it repeats exactly and costs the mutation check nothing. Price: no automatic shrinking; the assertion prints seed and steps.
+* **The hub's schedule is part of the seed.** `asyncio.to_thread` and every send are replaced by versions that give way a random number of times, so a race repeats. Not covered: real threads, real sockets, several processes (tests/load does those), and time (a gate timeout, an identity reload).
+* **No bug found in the hub, the log, the paths or the scrubbing**: 1,500 orders, 400 log histories and 30,000 inputs per rule at the time of writing. Evidence, not a proof.
+* Each rule was seen failing: 19 sabotages (a second answer wins, a cancel is lost, broadcast across tenants, the reply sent before the log, an alert ignored, the short secret replaced first, ...).
+  Two rules were too weak at first and one was wrong (it counted a cancel sent before its call); only the sabotages and the deep run showed it.

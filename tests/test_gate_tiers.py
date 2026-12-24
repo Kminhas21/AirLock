@@ -25,7 +25,7 @@ PR = ["backend pytest, slow", "reality: hostile", "reality: real MCP servers", "
       "reality: live workflows", "live coverage proven", "browser e2e", "browser replay parity: action_sim", "browser inbox (",
       "browser inbox policy", "browser operator UI", "browser boundary", "browser identity"]
 PR_ONLY = ["mutation selection preflight", "mutation check, changed files only"]                 # full runs the whole mutation check instead
-FULL = ["mutation check (tests must catch"]
+FULL = ["generated checks, deep", "mutation check (tests must catch"]
 FULL_OPT_IN = ["docker:", "user journeys", "claude code:"]        # full and weekly, only with RUN_DOCKER_TESTS / RUN_JOURNEY_TESTS / RUN_CLAUDE_TESTS
 WEEKLY = ["backend pytest, research", "browser replay parity: learned", "browser replay parity: registry (", "browser replay parity: registry_learned (",
           "browser replay parity: registry_learned_e", "browser replay parity: union", "replay registry is current", "v3 replay registry is current",
