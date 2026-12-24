@@ -216,3 +216,67 @@ def test_a_lock_file_created_by_root_belongs_to_the_logs_owner(tmp_path, monkeyp
     EL.lock_log(path).close()
     st = os.stat(path)
     assert seen == [(st.st_uid, st.st_gid)]
+
+
+# ------------------------------------------------------------------ H5 / H9: the notifier's circuit breaker
+def _channel(url="https://a.example.com/hook", name="oncall"):
+    return notify.validate_channel(name, {"type": "webhook", "format": "json", "url": url})
+
+
+async def _nosleep(_):
+    pass
+
+
+def _notifier(handler, **kw):
+    n = notify.Notifier(sleep=_nosleep, **kw)
+    n.handler = handler
+
+    async def once(channel, body, headers):
+        return await n.handler(channel)
+    n._once = once
+    return n
+
+
+async def _down(ch):
+    raise notify._Fail("connect")
+
+
+async def _up(ch):
+    return 200
+
+
+async def test_one_tenants_dead_webhook_does_not_silence_anothers_same_named_channel():
+    async def handler(ch):
+        return await (_down if "dead" in ch.url else _up)(ch)
+    n = _notifier(handler)
+    dead, live = _channel("https://dead.example.com/x"), _channel("https://live.example.com/x")
+    for _ in range(6):
+        last = await n.send(dead, {"tenant": "a"})
+    assert last.reason == "circuit_open"
+    assert (await n.send(live, {"tenant": "b"})).ok
+    assert (await n.send(live, {"tenant": "a"})).ok                      # tenant a repaired its url: a new channel, not the broken one
+    assert n.circuit_state(dead, "a") == "open" and n.circuit_state(live, "b") == "closed"
+
+
+async def test_the_same_channel_config_in_two_tenants_has_two_breakers():
+    n = _notifier(_down)
+    ch = _channel()
+    for _ in range(6):
+        await n.send(ch, {"tenant": "a"})
+    n.handler = _up
+    assert (await n.send(ch, {"tenant": "a"})).reason == "circuit_open"
+    assert (await n.send(ch, {"tenant": "b"})).ok
+
+
+async def test_a_cancelled_probe_does_not_kill_the_channel():
+    n = _notifier(_down, failure_threshold=1, open_s=0)
+    ch, ev = _channel(), {"tenant": "a"}
+    await n.send(ch, ev)
+
+    async def hang(_):
+        await asyncio.Event().wait()
+    n.handler = hang
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(n.send(ch, ev), 0.05)                    # what the hub's own 30 s bound does to a hung DNS lookup
+    n.handler = _up
+    assert (await n.send(ch, ev)).ok
