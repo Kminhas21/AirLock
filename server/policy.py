@@ -196,7 +196,8 @@ def is_path_valued(segs: tuple, value: Any = "") -> bool:
         if not (k.isascii() and k.isdigit()):
             k = _NUM_SUFFIX.sub("", _CAMEL.sub(lambda m: "_" + (m.group(1) or m.group(2)), k).lower()).removesuffix("_list")
             return (k in PATH_SLOTS or k in WRITER_PATH_KEYS or k in _PATH_VALUED or k.endswith(_PATH_VALUED_END)
-                    or k.endswith(_PATH_NAME_END) and not isinstance(value, (bool, int, float)) and not _NOT_A_PATH.search(k))
+                    or k.endswith(_PATH_NAME_END) and not isinstance(value, (bool, int, float))
+                    and (not _NOT_A_PATH.search(k) or isinstance(value, str) and value.startswith(("/", "~"))))
     return False
 
 

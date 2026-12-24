@@ -38,7 +38,7 @@ to add); a call with a PATH-VALUED argument that is not in the deciding rule's `
 proxy cannot confine asks (reason `unconfinable`); a `default: allow` asks for a call with a path-valued argument. Path-valued is decided as in rule 3
 (`policy.is_path_valued`: the six slots `path paths source destination directory file`, the writer's `filename dir target`, names such as `file_path`,
 `cwd`, `folder(s)`, `folder_name`, `src`, `dest`, `dst`, `dirname`, and anything ending in `_path _dir _directory _file _filename _file_name _filepath _folder` or one of their plurals (also with `_list` behind it; but `include_`, `show_`, `print_`, `max_filenames` / `_folders` and
-`mail_folder` hold no path, and a number or `true` in a `*_filename` or `*_folder` is none) after camelCase is split
+`mail_folder` hold one only when the value starts with `/` or `~`, and a number or `true` in a `*_filename` or `*_folder` is none) after camelCase is split
 and a trailing number is dropped, so `Path`, `filePath`, `targetDir`, `path1`, `src_1`, `sourcePath2` count; `url`, `uri`, `name`, `profile`, `xpath`,
 `md5` do not) at ANY depth: `{"opts": {"path": ...}}` or `{"items": [{"file": ...}]}` makes the
 top-level argument (`opts`, `items`) a path argument, whatever value it holds. Arguments nested deeper than 12 levels or holding more than 10000 values

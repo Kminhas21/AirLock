@@ -28,7 +28,8 @@ NAMES = ["path", "paths", "Path", "PATH", "file_path", "filePath", "FilePath", "
 SHAPES = [{}, {"file_path": "/a"}, {"opts": {"path": "/a"}}, {"opts": {"mode": "r"}}, {"list": [{"file": "/a"}, 1, None]},
           {"paths": ["/a", "/b", 3]}, {"Path": None}, {"x": {"y": {"z": {"targetDir": "/d"}}}}, {"text": "/etc/passwd"},
           {"path": {"a": "/x"}}, {"paths": [["/a"]]}, {"k": list(range(50))},
-          {"max_folders": 5, "include_filenames": True, "mail_folder": "INBOX", "output_folder": "/a", "sub_folders": 3, "filepath_list": ["/a"], "folder_name": 5}]
+          {"max_folders": 5, "include_filenames": True, "mail_folder": "INBOX", "output_folder": "/a", "sub_folders": 3, "filepath_list": ["/a"], "folder_name": 5,
+           "include_folders": ["/etc", "x"], "mail_folders": "~/x"}]
 
 
 @pytest.mark.parametrize("name", NAMES)

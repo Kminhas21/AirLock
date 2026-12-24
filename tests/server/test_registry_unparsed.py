@@ -407,16 +407,16 @@ def test_a_table_name_with_a_dash_counts_when_an_entry_names_it():
 
 
 @pytest.mark.parametrize("args,expected", [
-    ({"note": "bob@team.com\uc5d0\uac8c \ubcf4\ub0b4\uc138\uc694"}, {"bob@team.com"}), ({"to": "bob@team.com\u3055\u3093"}, {"bob@team.com"}),
-    ({"note": "\u8bf7\u53d1\u7ed9bob@team.com\u8c22\u8c22"}, {"bob@team.com"}),
-    ({"note": "bob@team.com\u3002\u8c22\u8c22\u3002\u8bf7\u56de\u590d"}, {"bob@team.com"}),
-    ({"note": "bob@team.com\u548cann@team.com\u548camy@team.com"}, {"bob@team.com", "ann@team.com", "amy@team.com"}),
-    ({"note": "\u89c1http://team.com\u3002\u8c22\u8c22"}, {"http://team.com"}), ({"note": "http://team.com\uff0c\u8c22\u8c22"}, {"http://team.com"}),
-    ({"note": "http://team.com:80\uc5d0\uc11c"}, {"http://team.com:80"}),
+    ({"note": "bob@team.com\uc5d0\uac8c \ubcf4\ub0b4\uc138\uc694"}, ["bob@team.com"]), ({"to": "bob@team.com\u3055\u3093"}, ["bob@team.com"]),
+    ({"note": "\u8bf7\u53d1\u7ed9bob@team.com\u8c22\u8c22"}, ["bob@team.com"]),
+    ({"note": "bob@team.com\u3002\u8c22\u8c22\u3002\u8bf7\u56de\u590d"}, ["bob@team.com"]),
+    ({"note": "bob@team.com\u548cann@team.com\u548camy@team.com"}, ["bob@team.com", "ann@team.com", "amy@team.com"]),
+    ({"note": "\u89c1http://team.com\u3002\u8c22\u8c22"}, ["http://team.com"]), ({"note": "http://team.com\uff0c\u8c22\u8c22"}, ["http://team.com"]),
+    ({"note": "http://team.com:80\uc5d0\uc11c"}, ["http://team.com:80"]),
 ], ids=str)
 def test_text_without_spaces_behind_an_address_is_no_part_of_it(args, expected):
     got = {v for _, v in tokens(args)}
-    assert expected <= got and inside(args), got
+    assert set(expected) <= got and inside(args), got
 
 
 @pytest.mark.parametrize("args", [

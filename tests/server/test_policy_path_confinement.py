@@ -167,6 +167,11 @@ def test_switches_counts_and_mailboxes_are_no_paths(args):
     assert P.path_values(args) == ([], True) and pol(default="allow").evaluate_call("fs", "t", args, confinable=True).verdict == "allow"
 
 
+@pytest.mark.parametrize("args", [{"include_folders": ["/etc"]}, {"with_folders": "~/x"}, {"mail_folder": "/var/mail"}, {"opts": {"show_filenames": "/etc/shadow"}}])
+def test_such_a_name_with_an_absolute_value_is_a_path(args):
+    assert P.path_values(args)[0] and pol(default="allow").evaluate_call("fs", "t", args, confinable=True).verdict == "ask"
+
+
 def test_a_number_in_a_plain_path_argument_still_asks():
     """Fail closed as before: a server may open a file called 5. Only the compound names of D45 are ambiguous."""
     for args in ({"path": 5}, {"file_path": 5}, {"source_path": 5}, {"filename": 5}):
