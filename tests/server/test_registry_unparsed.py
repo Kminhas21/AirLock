@@ -603,7 +603,7 @@ def test_a_url_in_to_does_not_hide_the_address_behind_it():
 
 SEPARATORS = ["", "/", "//", "///", "\\", "\\\\", "/\\", "\t//", "/\n/"]
 OUTSIDE_HOSTS = ["3405803783", "0xcb007107", "203.0.113.7", "evil.example", "0313.0.0161.07"]      # all but one name 203.0.113.7
-DISGUISES = ["", "/", "/@team.com", "\\@team.com", "?@team.com", "#@team.com", ":80/x", "/<bob@team.com>"]
+DISGUISES = ["", "/", "/@team.com", "\\@team.com", "?@team.com", "#@team.com", ":80/x", "/<bob@team.com>", "\x00", "\x1b "]
 
 
 @pytest.mark.parametrize("scheme", ["http:", "https:", "HTTPS:", "ftp:", "ws:", "ht\ttp:", "\x01http:"])

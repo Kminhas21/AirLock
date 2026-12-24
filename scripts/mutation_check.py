@@ -1113,6 +1113,8 @@ MUTANTS = [
      '|(?:https?|wss?|ftp):\\S)", s, re.I)', ')", s, re.I)', 1),
     ("PR118 registry: `to` sends only '://' to the URL reader", "server/registry.py",
      ' or _WEB_SCHEME.search(_join_scheme(s)):', ':', 1),
+    ("PR119 registry: a control character at the end hides a URL without '//'", "server/registry.py",
+     's = s.strip().strip(_C0)', 's = s.strip()', 1),
     ("PR102 registry: 'at' followed by any word is an address in words (5pm at latest)", "server/registry.py",
      '[{_DOTS}][^\\W\\d_]{{2}}", re.I)',
      '[{_DOTS}]\\w", re.I)', 1),
