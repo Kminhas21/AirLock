@@ -281,6 +281,12 @@ def test_random_text_never_raises_and_every_url_token_resolves_to_itself():
                     assert R._canon(t.kind, t.value) == t.value, (key, s, t)
 
 
+@pytest.mark.parametrize("url", ["-team.com\\@// \x00#", "httpteam.com//[\x01\xdf\x01#.", "http://evil.example/\x01#x", "http://evil.example/a\x1b?b"])
+def test_a_control_character_in_a_path_gives_one_spelling(url):
+    got = [t for t in R.destinations("post", {"url": url}) if t.kind == "url"]
+    assert got and all(R._canon("url", t.value) == t.value and t.value.isprintable() for t in got), got
+
+
 @pytest.mark.parametrize("sql,tables", [
     ('SELECT a INTO "x y" FROM t', ["x y"]), ("SELECT a INTO [b] FROM t; SELECT 1 INTO TEMP c", ["b", "c"]), ("SELECT a FROM t INTO x", []),
     ("LOAD DATA INFILE 'f' INTO TABLE a; LOAD DATA INFILE 'g' INTO TABLE `b`", ["a", "b"]), ("COPY t FROM STDIN", ["t"]), ("COPY (SELECT 1) TO STDOUT", []),
