@@ -66,8 +66,8 @@ test("operators sign in, viewers are read-only, unanswered calls escalate, appro
   await expect(card).toBeVisible({ timeout: 60_000 });
   await expect(card.locator('[data-testid="inbox-agent"]')).toContainText("ci-acme");
   await expect(page.locator('[data-testid="inbox-readonly"]')).toBeVisible();
-  await expect(card.locator('[data-testid="inbox-approve"]')).toBeDisabled();
-  await expect(card.locator('[data-testid="inbox-deny"]')).toBeDisabled();
+  await expect(card.locator('[data-testid="inbox-approve"]')).toHaveJSProperty("disabled", true);
+  await expect(card.locator('[data-testid="inbox-deny"]')).toHaveJSProperty("disabled", true);
   // nobody answers: the card escalates (level 1 after 2 s) and shows its age
   await expect(card.locator('[data-testid="inbox-escalated"]')).toBeVisible({ timeout: 20_000 });
   await expect(card.locator('[data-testid="inbox-age"]')).toBeVisible();

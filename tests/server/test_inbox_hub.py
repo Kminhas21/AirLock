@@ -167,7 +167,7 @@ async def test_approve_flow_orders_monitor_reply_broadcast():
     assert r.monitor.proposals == [("", "write_file", {"p": 1}, "c1")]
     assert r.monitor.decisions == [("write_file", {"p": 1}, "approve")]
     await wait_for(lambda: r.ui.events("inbox_resolved"))
-    assert r.ui.events("inbox_resolved")[0] == {"event": "inbox_resolved", "session_id": "s1", "call_id": "c1",
+    assert r.ui.events("inbox_resolved")[0] == {"event": "inbox_resolved", "session_id": "s1", "call_id": "c1", "server": "fs", "tool": "write_file",
                                                 "decision": "approve", "reason": "human"}
 
 
@@ -621,7 +621,7 @@ async def test_cancel_resolves_without_decision_or_monitor_teaching():
     await wait_for(lambda: r.ui.events("inbox_pending"))
     assert await r.send(cancel(reason="cancelled")) is True
     await wait_for(lambda: r.ui.events("inbox_resolved"))
-    assert r.ui.events("inbox_resolved")[0] == {"event": "inbox_resolved", "session_id": "s1", "call_id": "c1",
+    assert r.ui.events("inbox_resolved")[0] == {"event": "inbox_resolved", "session_id": "s1", "call_id": "c1", "server": "fs", "tool": "write_file",
                                                 "decision": "deny", "reason": "cancelled"}
     await settle()
     assert r.decisions() == [] and r.monitor.decisions == []

@@ -2,11 +2,17 @@
 
 import { create } from "zustand";
 import type { ConnectionStatus } from "../lib/reconnect";
-import { DEFAULT_CAPABILITIES, initialInboxState, reduceInbox, type AuthState, type InboxState } from "../lib/inboxRoute";
+import { callKey, DEFAULT_CAPABILITIES, initialInboxState, reduceInbox, type AuthState, type InboxState, type PendingCall } from "../lib/inboxRoute";
 
 /** How long an inbox_forbidden notice stays visible. */
 export const FORBIDDEN_TTL_MS = 5000;
 let forbiddenTimer: ReturnType<typeof setTimeout> | null = null;
+
+function keepDrafts(drafts: Record<string, string>, pending: PendingCall[]): Record<string, string> {
+  if (Object.keys(drafts).length === 0) return drafts;
+  const live = new Set(pending.map((p) => callKey(p.session_id, p.call_id)));
+  return Object.fromEntries(Object.entries(drafts).filter(([k]) => live.has(k)));
+}
 
 export interface InboxStore extends InboxState {
   connection: ConnectionStatus;
@@ -14,6 +20,9 @@ export interface InboxStore extends InboxState {
   snapshotReceived: boolean;
   /** callKey()s whose last decision click could not be sent (socket not open). Cleared by the next snapshot. */
   notSent: Record<string, true>;
+  /** callKey() -> the deny reason typed so far (survives a tab switch; dropped with its call). */
+  drafts: Record<string, string>;
+  setDraft: (key: string, note: string) => void;
   handleEvent: (event: unknown) => void;
   clearRuleResult: () => void;
   clearForbidden: () => void;
@@ -29,6 +38,8 @@ export const useInboxStore = create<InboxStore>((set) => ({
   connection: "disconnected",
   snapshotReceived: false,
   notSent: {},
+  drafts: {},
+  setDraft: (key, note) => set((s) => ({ drafts: { ...s.drafts, [key]: note } })),
   handleEvent: (event) =>
     set((s) => {
       const cur: InboxState = { sessions: s.sessions, pending: s.pending, resolved: s.resolved, capabilities: s.capabilities, ruleResult: s.ruleResult, principal: s.principal, auth: s.auth, forbidden: s.forbidden };
@@ -51,6 +62,7 @@ export const useInboxStore = create<InboxStore>((set) => ({
         principal: next.principal,
         auth: next.auth,
         forbidden: next.forbidden,
+        drafts: next.pending === cur.pending ? s.drafts : keepDrafts(s.drafts, next.pending),
         ...(isSnapshot ? { snapshotReceived: true, notSent: {} } : {}),
       };
     }),
@@ -68,5 +80,5 @@ export const useInboxStore = create<InboxStore>((set) => ({
       else delete rest[key];
       return { notSent: rest };
     }),
-  reset: () => set({ ...initialInboxState, snapshotReceived: false, notSent: {} }),
+  reset: () => set({ ...initialInboxState, snapshotReceived: false, notSent: {}, drafts: {} }),
 }));

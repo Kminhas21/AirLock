@@ -406,7 +406,7 @@
    "tier": "push"
   },
   "EK12 event log: open() auto-migrates a keyed v1 log whose tail no checkpoint MAC vouches for": {
-   "hash": "76214d0bbdbd8bd24309fdb85e7145de2c5d7382d53ab0529563c33c35e0fb8d",
+   "hash": "96a030bbe5629f4aa59947b7d8dbfe25a3941bc7a58bd6829470dd400704b824",
    "killers": [
     "tests/server/test_eventlog_keyed.py"
    ],
@@ -578,6 +578,150 @@
    ],
    "kind": "single",
    "runner": "vitest",
+   "tier": "push"
+  },
+  "FR1 a new call is put on top again (the card under the cursor moves)": {
+   "hash": "bfc0d5192bfb52b6c0ffd9eade8c56a33582510dab4db72985a946051d20a0e8",
+   "killers": [
+    "frontend/src/lib/inboxRoute.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR10 /health CORS ignores SENTINEL_ALLOWED_ORIGINS": {
+   "hash": "743f09f72a00a32b7d4e6e700e3f54df66523a659f64b48990b60e5e8d46c581",
+   "killers": [
+    "tests/server/test_first_run.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "FR11 a button that just appeared counts as settled (a new call takes a cancelled one's click)": {
+   "hash": "f5e86e1a479c1f687651481d48be440de0daa622f3ca9ccf6f674b875bc6e9f1",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR12 scroll clamping by the browser counts as the operator's own scrolling": {
+   "hash": "c7e2bf2c319c31086e3607acb670d15bacd8d44d8e69539063a63053c957c4f4",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR13 Approve stays on for a number the browser cannot hold": {
+   "hash": "2735d8d774f794953325f8fcf37f4c8ad42b65d5d9999e6a729b2debaf5bb0aa",
+   "killers": [
+    "frontend/src/components/Inbox.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR14 the card shows the number the browser rounded": {
+   "hash": "7393defd936cafd4d0234e11dc63791952569e5ffd64ea55f17a2b44d61ac022",
+   "killers": [
+    "frontend/src/components/Inbox.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR15 time while the page was frozen counts as standing still": {
+   "hash": "03e17e4c9c48bc483a24387a9c2804152918ccc56dfbfc82864630e2c676c671",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR16 a revocation this socket heard first is forgotten while it closes": {
+   "hash": "619c12686887ea0a91647281082cbaeebf1d38df4b6dcad8d55aa95118170b83",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR2 a mouse click on a button that has not settled is accepted": {
+   "hash": "bea668642cbbc01e27ef2a8899f1d2bac7486e5e4cf8a07200fba64dae3e1211",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR3 a move of a deciding button is not noticed": {
+   "hash": "e99ac18324560b7221f016201025036b386407e35f9cee920f93eedf7f1a66e3",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR4 auth_error keeps the refused operator's calls and history": {
+   "hash": "b34968414c2aa5e3f4197410538ea25c6fa6450ffe8f35d633adf8b2a8ad8417",
+   "killers": [
+    "frontend/src/lib/inboxRoute.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR5 an alert that came before its call no longer marks it": {
+   "hash": "aa25d3132228776d4547483629cb920a441e185fa1a005747d4ed3d9d33c1355",
+   "killers": [
+    "frontend/src/stores/sessionStore.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR6 a revocation seen first by the Inbox closes the Session socket as a lost connection": {
+   "hash": "9de640274863dcf2b31513548c6895cbba3cc63036ebfe3feb2c54e4a8ce73cf",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR7 a live run is offered by default on a server without a model": {
+   "hash": "8d9e18baf6220f6e0fa1ffcf5cef5f34cb716dda7ffe2e124edfb81af318ff6b",
+   "killers": [
+    "frontend/src/components/TaskInput.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR8 a standing ALLOW is offered while arguments are hidden": {
+   "hash": "6e126f779ef3f54fe6db056ab7bf8658734d222f51cd234f1bceefb65d4f150e",
+   "killers": [
+    "frontend/src/components/Inbox.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR9 /health claims a live agent on a server without a model": {
+   "hash": "3796b80e21f8c52cb58238618238b56aff05a67490a56317cd7748bd68474e50",
+   "killers": [
+    "tests/server/test_first_run.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
    "tier": "push"
   },
   "FSC1 the policy_shared rule result is shown as an unknown failure": {
@@ -1059,6 +1203,384 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "HR1 a call the Inbox cannot show exactly is held and shown altered instead of denied": {
+   "hash": "0b4c11b9880a0d36b57fc1744178bd3b561af020a69302aa7d42a50fdca86fdf",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR10 event log: a payload of thousands of small fields is stored over the size bound": {
+   "hash": "3b5a6ab42229931a5028b8200cf2fb9b3b5169ab65ada8ce7fe0941ae8dbcbf2",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR11 event log: huge args use up the node budget of the fields after them (tenant, alerts)": {
+   "hash": "54b4e80bb017ab786d82ce96eee86f85f8b8d2486cdfe57826f0918e2fb21a71",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR12 policy-test claims a call whose arguments were not stored would have been allowed": {
+   "hash": "ca6809f6ac39dae75081fe89762454c413cbc15b703e9d576648d2286c045039",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR13 replay feeds a digest stub to the monitor as if it were the arguments": {
+   "hash": "f8d7784f24eff37cb0359042aacb84518c3a8720b33a5bc3a09d19b578f8873d",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR14 event log: the writer lock is never taken (rotate, migrate or a second hub damage a live log)": {
+   "hash": "39b1f0bcb84650a1d085ff23a2f98b236a7542d14eabc69d17d801ceffcbcee3",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR15 rotate does not take the writer lock": {
+   "hash": "3abd0c95c2f31a8b8dac5589db4483d38827587388beab796c8694fc8c5b7521",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR16 migrate does not take the writer lock": {
+   "hash": "508c5b360f1bee41d7ff852236db2c45de53af812153985fe332abbde9d10a6a",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR17 event log: close() keeps the writer lock": {
+   "hash": "9b01665a02da78918b8494a27b363b6159cd4244018a76447c8cd07ecb35cc52",
+   "killers": [
+    "tests/server/test_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR18 event log: a store that failed to open keeps the writer lock": {
+   "hash": "580b6e94d84fa2481eeb753c326d472ec3aa39eab728f893f629f54046269057",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR19 event log: the lock is per spelling of the path (a symlink to the log is a second log)": {
+   "hash": "c5666ce1e8ab04c0ba94238e3941e581b2de5be4cc87782a1bf3071130161e41",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR2 a lone surrogate counts as displayable (the UTF-8 send then closes every UI)": {
+   "hash": "089e0d404d9e4fed454685677b3cb4058f48099d0dbf765d4ea4aadf6dd481a6",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR20 event log: a lock file created by root locks the hub's own user out": {
+   "hash": "2ebc9ed117fb7d9e5e859d28b7dd42514937df52f6abe16029c786584608d6ed",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR21 notifier: the circuit breaker is keyed by channel name (one tenant's dead webhook silences another's)": {
+   "hash": "9e442a2d77166c2ba0bf574ce8b4ebc19a2d4dd48d843787676e71cfcb2653a0",
+   "killers": [
+    "tests/server/test_notify.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR22 notifier: two tenants with the same channel share a breaker": {
+   "hash": "52bc843fd4269f1bbb792e5fbce85b8221c6d878aa04384da83881b7e62ec4cd",
+   "killers": [
+    "tests/server/test_notify.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR23 notifier: a cancelled half-open probe is never released (the channel is dead until a restart)": {
+   "hash": "24c6177d9b65baa1f6a5665c74c430e1ff2bfe7d6108727a1307e361d2884d69",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR24 notification channels are cached across identity reloads": {
+   "hash": "6a8e746316a7ca715ebe6fbb6c23831abe69d71f4d0935ffdf5efe8d7ce205e4",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR25 an identity outage loses the notification channels": {
+   "hash": "106481a23f46ef778776acf3c35ec4c580984cc698a513be2b1b46bab1616eb1",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR26 a snapshot sends the full gate timeout, not the time left": {
+   "hash": "7280817c0cd069cb3b735986c23449217d2da6213b45900a2ccbe785aade8e80",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR27 a snapshot can send deadline_s 0 (the Inbox reads it as 300 s)": {
+   "hash": "dc4c23968273362a39285a2d105793bef12d59047b7083d544ef5965ab00f706",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR28 a call id the log already knows gets no answer": {
+   "hash": "aa4bc5e684c2e028cdf0ffedbf0c0ebe0c558b5b50eba53f3cd37fddf31787c7",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR29 a result for a refused duplicate is filed under the earlier call": {
+   "hash": "97d7a12b595bb6ba9554c2894bf0626a71745ba4b2c44fec9d316fbe1ca9310d",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR3 NaN / Infinity count as displayable (the browser drops the snapshot)": {
+   "hash": "ce09e9baa27e2f900414b743855650420c59ae746424480b6e0c25267aaf6680",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR30 inbox_resolved of a policy / auto decided call does not name it": {
+   "hash": "bc84effdec325322ebb286f6faf98aa84cc0f40a7c0c7bcb29924ce203683f9d",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR31 an integer that is Infinity in the browser is held (shown as null)": {
+   "hash": "091a788be0004c8580e7a139b88bc8a2f9659ef3cdc6e9f3d4aed48c362f1777",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR32 an integer the browser rounds comes without its exact text": {
+   "hash": "392abe0188de05dafe86b63e289a53e554e8e49b5245c72388fc111732491869",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR33 args_text is never sent": {
+   "hash": "58b82cc6a73ce3b0f85cd910f91c7f855a1c365dfc47a8f330fab2e7bd373c64",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR34 args_text of huge arguments is indented without a bound": {
+   "hash": "c6e800aaa74973f6c0f8da87ec09075d8e03bc08e427ceb62edf7115b5a68d48",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR35 repairing one odd string rewrites the arguments of every pending call in the snapshot": {
+   "hash": "b0e02042a178b3404d021570b35a59427dce3bb0b44e1fc58e0a40f703aa141c",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR36 repairing an odd string of a live card rewrites its arguments": {
+   "hash": "4b085fac461efc40a49a3049e7b5f30fde591e120a7238afd3443a396d93e9d4",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR37 a boundary may name a server with a lone surrogate": {
+   "hash": "1095bf4c7595b67f099b0fec1bee6ba4fedcc44214f2f3cc6278d6d6fc0f7a60",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR38 a preview gives every argument its own node budget (seconds on the event loop)": {
+   "hash": "933e225b226d007bb6c6bd2ec46141a5993e764f719c4e5c763fded0eaa6a209",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR39 a preview of oversize arguments reveals their small fields": {
+   "hash": "3bcf9db2057411b9601c5ecddc10d93cd81a4ef52821279b4ec1043908ada38c",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR4 a call id with a lone surrogate is accepted (its deny can never be sent)": {
+   "hash": "31a0fc131651b204567ea4d8735d03a4d33378422b786d30ad5dd19c9715c767",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR40 a hub started while another has the log stays unusable until a restart": {
+   "hash": "c47f9f6a79493e4001b8bbaccbf30f8665a04579585c2cedaf36f1b94fcf0af7",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR41 a hub stopped while it waits for the log can take it afterwards": {
+   "hash": "ef4cf6fedbae5229181c66c2c3330170826737681795fc9689cfa4da4d605ac1",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR42 a hard-linked event log is not warned about": {
+   "hash": "cd02d6f7aaef96c7e492c8b13de65e03cd762fd9066d7152c85d866de6215f79",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR5 a hello may declare names with a lone surrogate": {
+   "hash": "136127aa5a5becefe240e4a5373c71d2553836d1f1726fff64a52cbd250d2c24",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR6 a broadcast is not checked before the UIs": {
+   "hash": "0f9d0b54651834fc474f5c8310002a790ddf7cf3ea24dd87cb87be61c82eaf59",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR7 a snapshot is not checked before its UI (one old log record closes every new Inbox)": {
+   "hash": "d4fc15a0eec0f4d7c1e52388e7e779c8fc23beb3f047f2f474ef452e591c2b33",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR8 a call nested deeper than the browser can render is held": {
+   "hash": "bfe4582bd54869526b0f79cad7fd07df8b5c0b483b5c780c9b16d8474f4b98a5",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR9 event log: an oversize payload is replaced whole (server, tool, tenant and alerts are lost)": {
+   "hash": "e3513248d98cdb49f5ebb07fc3b866521c6b9a47ee89a9fdfebb79a8135b5693",
+   "killers": [
+    "tests/server/test_eventlog.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "HT1 event log: a restart denial no longer carries the proposal's tenant (missing from that tenant's history)": {
    "hash": "ea01b480596ef2a9dbf14605e6d4dfef55e699860e663537acafbd2a211f2d16",
    "killers": [
@@ -1309,6 +1831,33 @@
    ],
    "kind": "single",
    "runner": "pytest",
+   "tier": "push"
+  },
+  "OB1 the snippet carries the page's shared token": {
+   "hash": "09e9936df211870617cb46d155ffcdf8a9e5541a8cf2a3d8b5c7a0a794a3025a",
+   "killers": [
+    "frontend/src/lib/connectAgent.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "OB2 the tour points at lists a signed-out operator cannot see": {
+   "hash": "bd41ef2bfef9a2fb3ccee00e6a60e2c139392ee624f0fc218a31d9126e4cac61",
+   "killers": [
+    "frontend/src/lib/tour.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "OB3 a browser that refuses storage breaks the page": {
+   "hash": "c8e5a590316999ffc4f48273da96e759af2be53c0d0bdd07be18034538203a9d",
+   "killers": [
+    "frontend/src/lib/tour.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
    "tier": "push"
   },
   "PC1 the hub's path walk stops at the top level (a nested opts.path is no path to the floor)": {
@@ -3472,7 +4021,7 @@
    "tier": "push"
   },
   "WR21 a confined worker's result summary is not scrubbed of the call's secrets": {
-   "hash": "fe9f5f194b0ebdd927eb977e56ed2bd283f83ca92adfaffe32ddffcb15780e64",
+   "hash": "eb0e31ad78fb72e838c51094f624a85a7d410bd27c96b67e3cac6e0603d1959b",
    "killers": [
     "tests/proxy/test_boundary.py"
    ],
@@ -4651,6 +5200,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "83449e15e54cb07ea11f9f42969caa02af2ee1851489f2ede728d421bf023075",
+ "mutants_hash": "2550d4b41ded3b2a45c66f1d8937f04759cf696a333f4ab6ea89160ad95cb65f",
  "schema": 1
 }

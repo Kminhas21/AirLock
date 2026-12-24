@@ -14,19 +14,22 @@ export interface CredentialStore {
   get(): string | null;
   /** Returns false (and stores nothing) for an empty/blank credential. */
   set(credential: string): boolean;
-  clear(): void;
-  /** Called after every successful set() and every clear(); returns the unsubscribe function. */
-  subscribe(listener: () => void): () => void;
+  /** `why`: "rejected" when a server refused it, else the operator signed out. */
+  clear(why?: "signed_out" | "rejected"): void;
+  /** Called after every successful set() and every clear(), with what happened; returns the unsubscribe function. */
+  subscribe(listener: (change: CredentialChange) => void): () => void;
 }
+
+export type CredentialChange = "set" | "signed_out" | "rejected";
 
 export function createCredentialStore(storage: StorageLike | null): CredentialStore {
   let memory: string | null = null;
   let loaded = false;
-  const listeners = new Set<() => void>();
-  const notify = () => {
+  const listeners = new Set<(change: CredentialChange) => void>();
+  const notify = (change: CredentialChange) => {
     for (const l of [...listeners]) {
       try {
-        l();
+        l(change);
       } catch {
         /* one broken listener must not stop the others */
       }
@@ -55,10 +58,10 @@ export function createCredentialStore(storage: StorageLike | null): CredentialSt
       } catch {
         /* memory only */
       }
-      notify();
+      notify("set");
       return true;
     },
-    clear() {
+    clear(why = "signed_out") {
       memory = null;
       loaded = true;
       try {
@@ -66,7 +69,7 @@ export function createCredentialStore(storage: StorageLike | null): CredentialSt
       } catch {
         /* nothing to clear */
       }
-      notify();
+      notify(why);
     },
     subscribe(listener) {
       listeners.add(listener);

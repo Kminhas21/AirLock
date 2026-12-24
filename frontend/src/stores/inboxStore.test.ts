@@ -99,6 +99,19 @@ describe("inboxStore", () => {
     expect(st().auth.status).toBe("none");
   });
 
+  it("deny-reason drafts live as long as their call", () => {
+    const st = () => useInboxStore.getState();
+    st().reset();
+    st().handleEvent(pending);
+    const [c] = st().pending;
+    const key = `${c.session_id}/${c.call_id}`;
+    st().setDraft(key, "why");
+    st().handleEvent({ event: "inbox_session", session_id: "zz", servers: [], state: "open" });
+    expect(st().drafts).toEqual({ [key]: "why" });
+    st().handleEvent({ event: "inbox_resolved", session_id: c.session_id, call_id: c.call_id, decision: "deny", reason: "human" });
+    expect(st().drafts).toEqual({});
+  });
+
   it("setConnection and reset", () => {
     useInboxStore.getState().setConnection("connected");
     expect(useInboxStore.getState().connection).toBe("connected");

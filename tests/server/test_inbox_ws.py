@@ -218,8 +218,8 @@ def test_cancel_over_the_wire(client):
         assert ui.receive_json()["event"] == "inbox_pending"
         proxy.send_json({"event": "proxy_cancel", "call_id": "c1", "reason": "timeout"})
         r = ui.receive_json()
-        assert r == {"event": "inbox_resolved", "session_id": "e2e", "call_id": "c1", "decision": "deny",
-                     "reason": "timeout"}
+        assert r == {"event": "inbox_resolved", "session_id": "e2e", "call_id": "c1", "server": "fs", "tool": "write_file",
+                     "decision": "deny", "reason": "timeout"}
         ui.send_json({"event": "inbox_decision", "session_id": "e2e", "call_id": "c1", "decision": "approve"})
         proxy.send_json({"event": "proxy_cancel", "call_id": 5})        # malformed: connection stays up
         proxy.send_json(call("c2"))

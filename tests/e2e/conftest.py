@@ -17,6 +17,8 @@ def _legacy_rules_on_stub(monkeypatch):
     monkeypatch.delenv("SENTINEL_MONITOR_MODEL", raising=False)
     live_drift._reset_embedder_cache()
     proposal_monitor._reset_factory_cache()
+    proposal_monitor._reset_errors()
     yield
     live_drift._reset_embedder_cache()
     proposal_monitor._reset_factory_cache()
+    proposal_monitor._reset_errors()

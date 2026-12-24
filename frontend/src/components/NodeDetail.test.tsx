@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 // zustand's server snapshot is the INITIAL state, so a static render cannot see setState(): swap the hook for a plain selector over a fixed state
-const state: Record<string, unknown> = { nodes: [], selectedNodeId: null, driftPoints: [], setSelectedNode: () => {} };
+const state: Record<string, unknown> = { nodes: [], selectedNodeId: null, driftPoints: [], alerts: [], setSelectedNode: () => {} };
 vi.mock("../stores/sessionStore", () => ({ useSessionStore: (sel: (s: Record<string, unknown>) => unknown) => sel(state) }));
 
 import { NodeDetail } from "./NodeDetail";
@@ -70,5 +70,16 @@ describe("NodeDetail shows agent-controlled text safely", () => {
   it("an enormous result is bounded", () => {
     const html = render({ result: "x".repeat(200_000) });
     expect(html.length).toBeLessThan(40_000);
+  });
+
+  it("is a labelled modal dialog, and keeps the alert of its call (the banner may be gone)", () => {
+    state.alerts = [{ linked_node_id: "n1", severity: "critical", message: "denied before\u202e" }, { linked_node_id: "other", severity: "warning", message: "not mine" }];
+    const html = render({ toolName: "t" });
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('aria-label="Step details"');
+    expect(html.match(/data-testid="detail-alert"/g)).toHaveLength(1);
+    expect(html).toContain("denied before</span>");
+    state.alerts = [];
   });
 });

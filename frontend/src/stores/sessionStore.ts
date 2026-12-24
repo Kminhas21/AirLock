@@ -166,7 +166,8 @@ export const useSessionStore = create<SessionState>((set) => ({
           riskLevel: e.risk_level,
           reasoningContext: e.reasoning_context,
           isPending: true,
-          isAlertTarget: false,
+          // the server raises an alert BEFORE the call it is about is shown: mark the node when it arrives
+          isAlertTarget: state.alerts.some((a) => a.linked_node_id === e.node_id),
         },
       };
 

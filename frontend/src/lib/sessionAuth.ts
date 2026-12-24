@@ -74,7 +74,7 @@ export function createSessionAuth(legacyMode: boolean, creds: CredentialStore): 
         const reason = typeof d.reason === "string" && KNOWN.has(d.reason) ? (d.reason as SessionRefusal) : "unauthorized";
         // a rejected credential must not be retried (throttle) nor kept; a viewer's valid credential stays for the Inbox.
         // Only the credential THIS connection sent: one signed in meanwhile (socket opened without it) was never judged.
-        if (reason === "unauthorized" && sentCredential && creds.get() === usedCredential) creds.clear();
+        if (reason === "unauthorized" && sentCredential && creds.get() === usedCredential) creds.clear("rejected");
         // after auth_ok: this connection WAS signed in; the server stopped it because the operator was revoked or changed
         errorReason = authOk !== null ? "revoked" : reason;
         return true;

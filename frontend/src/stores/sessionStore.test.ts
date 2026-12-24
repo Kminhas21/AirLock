@@ -72,4 +72,14 @@ describe("sessionStore: a session stopped by a revocation (ws-revocation)", () =
     expect(useSessionStore.getState().isRunning).toBe(false);
     expect(useSessionStore.getState().connectionLost).toBe(false);
   });
+
+  it("an alert that arrives before its call marks that call (the live order: alert, then tool_pending)", () => {
+    const st = () => useSessionStore.getState();
+    st().reset();
+    st().handleAlignmentAlertEvent({ event: "alignment_alert", severity: "critical", trigger: "t", message: "m", linked_node_id: "n2", drift_score: 1, threshold: 1 } as never);
+    const pend = (id: string) => ({ event: "tool_pending", node_id: id, parent_id: null, node_type: "tool_call", tool_name: "x", tool_params: {}, risk_level: "high", reasoning_context: "" }) as never;
+    st().handleToolPendingEvent(pend("n1"));
+    st().handleToolPendingEvent(pend("n2"));
+    expect(st().nodes.map((n) => n.data.isAlertTarget)).toEqual([false, true]);
+  });
 });

@@ -8,6 +8,8 @@ import { pointThreshold } from "../lib/drift";
 import { countUnsafe, panelView, singleLine } from "../lib/safeText";
 import { AgentText } from "./AgentText";
 import { useSessionStore } from "../stores/sessionStore";
+import { useDialog } from "../hooks/useDialog";
+import { stripUnsafe } from "../lib/safeText";
 
 export function NodeDetail() {
   const selectedNodeId = useSessionStore((s) => s.selectedNodeId);
@@ -15,11 +17,13 @@ export function NodeDetail() {
   const driftPoints = useSessionStore((s) => s.driftPoints);
   const setSelectedNode = useSessionStore((s) => s.setSelectedNode);
 
-  if (!selectedNodeId) return null;
+  const alerts = useSessionStore((s) => s.alerts);
 
   // Find the selected node's data
-  const node = nodes.find((n) => n.id === selectedNodeId);
-  if (!node) return null;
+  const node = selectedNodeId ? nodes.find((n) => n.id === selectedNodeId) : undefined;
+  const dialogRef = useDialog(node !== undefined, () => setSelectedNode(null));
+  if (!selectedNodeId || !node) return null;
+  const nodeAlerts = alerts.filter((a) => a.linked_node_id === selectedNodeId);
 
   const data = node.data;
 
@@ -42,17 +46,35 @@ export function NodeDetail() {
 
   return (
     <div className="node-detail-overlay" onClick={() => setSelectedNode(null)}>
-      <div className="node-detail-drawer" id="node-detail-drawer" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="node-detail-drawer"
+        id="node-detail-drawer"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Step details"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="detail-header">
           <h3 className="detail-title">{singleLine(selectedNodeId)}</h3>
           <button
             className="detail-close"
+            data-autofocus
             onClick={() => setSelectedNode(null)}
           >
             Close
           </button>
         </div>
+
+        {nodeAlerts.map((a, i) => (
+          <div className={`alert-banner inbox-alert ${a.severity === "critical" ? "critical" : "warning"}`} data-testid="detail-alert" key={i}>
+            <div className="alert-content">
+              <span className="alert-label">{a.severity === "critical" ? "CRITICAL ALERT" : "WARNING"}</span>
+              <span className="alert-message">{stripUnsafe(a.message)}</span>
+            </div>
+          </div>
+        ))}
 
         {/* Node type badge */}
         <div className="detail-row">

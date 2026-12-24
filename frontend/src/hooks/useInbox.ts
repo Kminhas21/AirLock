@@ -1,4 +1,5 @@
-// useInbox.ts — connects to the backend /inbox/ws socket and feeds the inbox store.
+// useInbox.ts — connects to the backend /inbox/ws socket and feeds the inbox store. Mounted ONCE by App for as long as the page is
+// open, whatever tab shows: a call that waits for a human must be visible (tab badge, page title) from every tab.
 // Same reconnect machinery as useWebSocket (lib/backoff + lib/reconnect); the inbox socket never "ends a session",
 // so every drop is a real failure: back off and show "disconnected" until the next snapshot arrives.
 //
@@ -20,7 +21,7 @@ const LEGACY_TOKEN = import.meta.env.VITE_SENTINEL_WS_TOKEN;
 /** Legacy build-time token mode: no sign-in UI, no auth frame. */
 export const LEGACY_MODE = Boolean(LEGACY_TOKEN);
 
-const INBOX_URL = buildInboxUrl({
+export const INBOX_URL = buildInboxUrl({
   url: import.meta.env.VITE_SENTINEL_INBOX_WS_URL || sameOriginWsUrl("/inbox/ws", import.meta.env.PROD, typeof window !== "undefined" ? window.location : null) || undefined,
   token: LEGACY_TOKEN,
 });
@@ -43,6 +44,7 @@ export function useInbox(url: string = INBOX_URL) {
     if (!shouldOpenSocket(LEGACY_MODE, credentials.get() !== null)) {
       // identity mode, nobody signed in: show the Sign in panel right away (the hub would only wait out its first-frame window)
       authRequiredRef.current = true;
+      useInboxStore.getState().reset();
       useInboxStore.getState().setAuthRequired(null);
       setConnection("disconnected");
       return;
@@ -73,7 +75,7 @@ export function useInbox(url: string = INBOX_URL) {
       if (name === "inbox_snapshot") snapshotSeenRef.current = true;
       if (name === "auth_error" && !LEGACY_MODE) {
         // a rejected credential must not be retried (throttle) nor kept
-        credentials.clear();
+        credentials.clear("rejected");
         authRequiredRef.current = true;
       }
       handleEvent(data);
@@ -84,8 +86,9 @@ export function useInbox(url: string = INBOX_URL) {
         if (!authRequiredRef.current) {
           // closed with 1008 before any snapshot: sign-in needed; if we had sent a credential it was refused
           const hadCredential = credentials.get() !== null;
-          credentials.clear();
+          credentials.clear("rejected");
           authRequiredRef.current = true;
+          useInboxStore.getState().reset(); // the tab badge must not go on counting calls nobody here may see
           useInboxStore.getState().setAuthRequired(hadCredential ? "unauthorized" : null);
         }
         setConnection("disconnected");
@@ -122,7 +125,7 @@ export function useInbox(url: string = INBOX_URL) {
     (credential: string) => {
       if (!credentials.set(credential)) return;
       authRequiredRef.current = false;
-      useInboxStore.setState({ auth: { status: "none", reason: null } });
+      useInboxStore.getState().reset(); // nothing of whoever was here before
       dropSocket();
       backoffRef.current.reset();
       connectRef.current();

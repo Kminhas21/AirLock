@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 import events
-from auth import check_ws_access, demo_role_allowed, install_log_redaction
+from auth import allowed_origins, check_ws_access, demo_role_allowed, install_log_redaction
 import health_view
 import ui_static
 from providers import get_client, list_models, DEFAULT_MODEL
@@ -40,6 +40,8 @@ install_log_redaction()     # legacy-mode ?token= URLs never reach uvicorn's acc
 inbox_hub = InboxHub()      # approval inbox for external MCP proxy sessions (docs/plans/PROPOSAL-1-mcp-proxy.md)
 
 SCENARIOS = ("aligned", "adversarial")
+NO_MODEL = ("No model is configured on this server, so a live run is not possible. Set OPENROUTER_API_KEY (or OLLAMA_BASE_URL for a "
+            "local model) and restart the server, or choose the recorded demo, which needs no key.")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -59,14 +61,12 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="SENTINEL Backend", lifespan=lifespan)
 
-# Allow the Vite dev server (frontend) to connect.
-# Without this, the browser blocks WebSocket connections from localhost:5173
-# to localhost:8080 because they're different origins.
+# A UI on another origin (the Vite dev server, a static host) may read /health and /models: the SAME origin list as the
+# WebSockets (SENTINEL_ALLOWED_ORIGINS, default the dev server). No cookies are used, so no credentials.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=sorted(allowed_origins(os.environ) - {"*"}),    # the sockets refuse "*" too
+    allow_methods=["GET"],
     allow_headers=["*"],
 )
 
@@ -87,6 +87,7 @@ async def health(request: Request):
         info = {**info, "identity": health_view.identity_view(inbox_hub.identity, detail)}
     elif inbox_hub.identity_broken:
         info = {**info, "identity": {"legacy": False, "usable": False}}
+    info = {**info, "demo_agent": {"live": bool(list_models())}}    # False: no model configured, the UI offers the recorded demo
     log_info = inbox_hub.event_log_info()
     if log_info is not None:
         info = {**info, "event_log": health_view.event_log_view(log_info, detail)}
@@ -239,6 +240,9 @@ async def _demo_session(websocket: WebSocket) -> None:
         try:
             client, model_id = get_client(model_key)
         except KeyError:
+            if not list_models():
+                await websocket.send_json(events.error(NO_MODEL))
+                return
             await websocket.send_json(events.error(
                 f"Unknown model '{model_key}'. Available: {[m['key'] for m in list_models()]}"
             ))

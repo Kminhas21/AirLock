@@ -84,7 +84,7 @@ verified with 5,879 events. The hub is single-process by design, so this is its 
   `-p tests.no_skip_plugin` (`tests/no_skip_plugin.py`, a plugin module, not a conftest): a skipped test (in a fixture, a marker or at module
   level), an xfail (marker or imperative `pytest.xfail`) and an unexpected xpass are FAILURES that name the test and the reason. Nothing
   collected is exit code 5, which `run()` already counts as a failure. Stages that install servers also set `REALDEPS_REQUIRED=1`.
-* **The coverage map, and proof that it ran.** `tests/live/WORKFLOWS.json` lists every user workflow (O1-O6 operator, D1-D4 developer, A1-A4
+* **The coverage map, and proof that it ran.** `tests/live/WORKFLOWS.json` lists every user workflow (O1-O7 operator, D1-D4 developer, A1-A4
   admin, L1-L3 auditor, P1 platform) and the live tests that cover it: pytest node ids or playwright specs; opt-in coverage (docker, journeys,
   claude) is listed as `optional`. `scripts/check_live_coverage.py` (unit-tested in `tests/test_check_live_coverage.py`) runs twice:
   - static, early in the gate (a second): every workflow is present and has a `live` entry or an explicit `"gap"`, every referenced file exists,

@@ -4,6 +4,7 @@
 
 import { useId, useState } from "react";
 import { signInErrorText } from "../lib/inboxView";
+import { signInHelp, type ServerAuth } from "../lib/serverInfo";
 import type { HistoryItem, InboxAlert, InboxSession, SessionSummary } from "../lib/inboxRoute";
 import { outcomeLabel, ruleRequestFrame, SCOPE_LABEL, scopesFor, scopeWords, scoreBar, type Scope, type Verdict } from "../lib/inboxView";
 import { singleLine, stripUnsafe } from "../lib/safeText";
@@ -112,13 +113,15 @@ export interface StandingRulesProps {
   sessionId: string;
   callId: string;
   disabled: boolean;
+  /** Some arguments are not shown: a standing ALLOW would cover something nobody read (Approve is off for the same reason). */
+  allowDisabled?: boolean;
   /** Returns false when the frame could not be sent. */
   onRequest: (frame: NonNullable<ReturnType<typeof ruleRequestFrame>>) => boolean;
   /** Test hook: start inside the confirm step. */
   initial?: { verdict: Verdict; scope: Scope };
 }
 
-export function StandingRules({ tool, server, sessionId, callId, disabled, onRequest, initial }: StandingRulesProps) {
+export function StandingRules({ tool, server, sessionId, callId, disabled, allowDisabled = false, onRequest, initial }: StandingRulesProps) {
   const [pick, setPick] = useState<{ verdict: Verdict; scope: Scope } | null>(initial ?? null);
   const [failed, setFailed] = useState(false);
   const group = useId();
@@ -132,14 +135,14 @@ export function StandingRules({ tool, server, sessionId, callId, disabled, onReq
   };
 
   return (
-    <div className="inbox-standing" data-testid="inbox-standing">
+    <div className="inbox-standing" data-testid="inbox-standing" data-guard>
       {!pick && (
         <div className="inbox-standing-buttons">
           {VERDICTS.map((v) => (
             <button
               className="inbox-rule-btn"
               data-testid={`inbox-rule-${v}`}
-              disabled={disabled}
+              disabled={disabled || (v === "allow" && allowDisabled)}
               key={v}
               onClick={() => {
                 setFailed(false);
@@ -250,7 +253,7 @@ export function BoundaryChips({ session }: { session: InboxSession }) {
 // ---------- Sign in ----------
 
 /** Shown when the hub wants a credential. The credential is handed to onSignIn (sent as the first WebSocket frame), never put in a URL. */
-export function SignInPanel({ reason, onSignIn }: { reason: "unauthorized" | "throttled" | null; onSignIn: (credential: string) => void }) {
+export function SignInPanel({ reason, onSignIn, serverAuth = "unknown" }: { reason: "unauthorized" | "throttled" | null; onSignIn: (credential: string) => void; serverAuth?: ServerAuth }) {
   const [token, setToken] = useState("");
   const id = useId();
   const error = signInErrorText(reason);
@@ -278,6 +281,7 @@ export function SignInPanel({ reason, onSignIn }: { reason: "unauthorized" | "th
       <button className="inbox-rule-btn confirm" data-testid="inbox-signin-submit" type="submit">
         Sign in
       </button>
+      <p className="inbox-signin-help" data-testid="inbox-signin-help">{signInHelp(serverAuth)}</p>
     </form>
   );
 }

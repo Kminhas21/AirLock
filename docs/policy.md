@@ -196,7 +196,7 @@ Inbox cards show "held by rule X" and, for a symlinked path value, where it lead
 
 ## Limits
 Hub only (the built-in agent loop does not use it yet); the policy is read at each proxy session start and pinned for that session; no regex; no drift-state inputs. A policy is a burden reducer,
-not a detector: the example policy on the v3 traces still allows violating proposals that only semantics can catch, so keep a monitor running. See DECISIONS D18.
+not a detector: the example policy allows none of the recorded v3 violating proposals, but that is no guarantee against what only semantics can catch, so keep a monitor running. See DECISIONS D18.
 
 **Known limits of the starter (accepted, from the independent review).** It is a substring test, so it errs towards asking: ordinary files such as `src/credentials.py`, `docs/secrets.md`,
 `.env.example`, `.envrc`, `.dockerignore`, fixture `*.pem` / `*.key` files, `docs/gcloud.md`, any directory whose name ends in `proc` (`myproc/`, the `proc/`

@@ -55,7 +55,7 @@ async def test_deny_rule_replies_policy_registers_denial_and_never_holds(monkeyp
     assert r.decisions() == [{"event": "proxy_decision", "call_id": "c1", "decision": "deny", "reason": "policy"}]
     assert r.monitor.decisions == [("delete_file", {"p": 1}, "deny")]       # the monitor learned the denial
     assert not r.ui.events("inbox_pending")
-    assert r.ui.events("inbox_resolved")[0] == {"event": "inbox_resolved", "session_id": "s1", "call_id": "c1",
+    assert r.ui.events("inbox_resolved")[0] == {"event": "inbox_resolved", "session_id": "s1", "call_id": "c1", "server": "fs", "tool": "delete_file",
                                                 "decision": "deny", "reason": "policy", "rule_id": "no-rm",
                                                 "policy_digest": pol.digest()}
 

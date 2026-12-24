@@ -465,28 +465,29 @@ class TestRedaction:
         s = EventStore(path, clock=Clock())
         s.open()
         big = {"items": [f"value-{i}-" + "q" * 100 for i in range(1000)]}
-        canon = json.dumps(big, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+        canon = json.dumps(big["items"], sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
         assert len(canon) > 65536
         ev = s.append("call_proposed", session_id="s", call_id="c", payload=big)
-        assert ev.payload == {"_truncated": True, "_orig_bytes": len(canon), "_orig_sha256": hashlib.sha256(canon).hexdigest()}
+        assert ev.payload == {"items": {"_truncated": True, "_orig_bytes": len(canon), "_orig_sha256": hashlib.sha256(canon).hexdigest()},
+                              "_truncated": ["items"]}
         s.close()
         assert report(path).ok
 
     def test_stub_digest_is_of_the_redacted_form(self, tmp_path):
         s = EventStore(str(tmp_path / "e.db"))
         s.open()
-        big = {"password": "P" * 100000, "x": ["y" * 100] * 800}
+        big = {"x": {"password": "P" * 100000, "x": ["y" * 100] * 800}}
         red = {"password": "[REDACTED]", "x": ["y" * 100] * 800}
         canon = json.dumps(red, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
         ev = s.append("call_proposed", session_id="s", call_id="c", payload=big)
-        assert ev.payload["_orig_sha256"] == hashlib.sha256(canon).hexdigest()
+        assert ev.payload["x"]["_orig_sha256"] == hashlib.sha256(canon).hexdigest()
         s.close()
 
     def test_max_payload_bytes_option(self, tmp_path):
         s = EventStore(str(tmp_path / "e.db"), max_payload_bytes=200)
         s.open()
         assert s.append("proxy_hello", session_id="s", payload={"a": "x" * 50}).payload == {"a": "x" * 50}
-        assert s.append("proxy_hello", session_id="s", payload={"a": "x" * 500}).payload["_truncated"] is True
+        assert s.append("proxy_hello", session_id="s", payload={"a": "x" * 500}).payload["_truncated"] == ["a"]
         s.close()
 
     def test_exact_limit_not_truncated(self, tmp_path):
@@ -500,7 +501,7 @@ class TestRedaction:
         assert len(json.dumps(chunks, sort_keys=True, separators=(",", ":"))) == 65536
         assert "_truncated" not in s.append("proxy_hello", session_id="s", payload=chunks).payload
         chunks["pad"] += "p"
-        assert s.append("proxy_hello", session_id="s", payload=chunks).payload.get("_truncated") is True
+        assert s.append("proxy_hello", session_id="s", payload=chunks).payload.get("_truncated") == ["k000"]
         s.close()
 
     @pytest.mark.parametrize("payload", [5, "x", [1], b"x", object(), True])
@@ -532,7 +533,7 @@ class TestRedaction:
                 raise RuntimeError("no")
         t0 = time.time()
         ev0 = s.append("proxy_hello", session_id="s", payload={"cyc": cyc})            # self-referencing: bounded, then stubbed
-        assert ev0.payload.get("_truncated") is True and time.time() - t0 < 5
+        assert ev0.payload.get("_truncated") == ["cyc"] and time.time() - t0 < 5
         payload = {"deep": deep, "nan": float("nan"), "inf": float("-inf"), "big": 10 ** 5000, "bytes": b"\xff" * 10,
                    "set": {1, 2}, "weird": Weird(), "tuple": (1, 2), 5: "intkey", ("a",): "tuplekey",
                    "lone": "𐏿", "nul": "a\x00b", "bidi": "‮"}

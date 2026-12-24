@@ -2,6 +2,7 @@
 
 Real MiniLM (skipped if the model cache is absent). Fake model client; the human is the test policy.
 """
+from unittest.mock import ANY
 import asyncio
 import json
 import threading
@@ -193,7 +194,8 @@ def test_stub_embedder_falls_back_to_rules_and_health_says_so(client, monkeypatc
         == ["circumvention_detected"]
     assert any("stub" in r.getMessage().lower() for r in caplog.records if r.levelname == "WARNING")
     monkeypatch.setenv("SENTINEL_WS_TOKEN", "tk")            # credentials configured: the fallback is the only reason
-    assert client.get("/health").json() == {"status": "degraded", "reasons": ["monitor_fallback"], "monitor": "rules", "requested_monitor": "action_sim", "registry": None, "embedder": "stub", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None}
+    assert client.get("/health").json() == {"status": "degraded", "reasons": ["monitor_fallback"], "monitor": "rules", "requested_monitor": "action_sim", "registry": None, "embedder": "stub", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None,
+                        "demo_agent": ANY}   # depends on the machine's keys: tests/server/test_first_run.py
 
 
 def test_startup_warms_the_models_in_the_background(monkeypatch):

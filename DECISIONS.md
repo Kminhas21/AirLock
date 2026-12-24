@@ -903,6 +903,56 @@ downgrade close a running `/ws` with auth_error + 1008 and stop the session, unr
 tests/e2e/test_identity_end_to_end.py `test_revoking_an_operator_stops_their_open_demo_agent_session` (real backend, `identity_cli
 revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / SessionSignIn vitest. Mutants WV1-WV11, FWV1-FWV3.
 
+## D44: hub-review2: frames no browser can parse, bulky log records, the log's writer lock, notification channels, the time left on a card
+Ten findings of a second review of the approval hub, each reproduced by a failing test first (tests/server/test_hub_review2.py).
+* **H1 / H2, one call could blind every operator.** Python's `json` accepts more than a browser can be sent: a lone surrogate (`"\ud800"`) made the
+  UTF-8 encoding of the frame fail, which CLOSED every Inbox of the tenant and every new one (the call was in the snapshot); `NaN`, `Infinity` or
+  `1e999` made `JSON.parse` drop the live card and the whole snapshot. Decision: the human approves what the browser shows and the proxy runs what
+  the agent sent, so a call that cannot be shown EXACTLY is denied `invalid` (the proxy knows the reason; the hub's log says why) before the monitor,
+  the policy, the log or a UI sees it (`_check_args`): a lone surrogate in the tool name or the arguments, NaN / Infinity, an integer beyond
+  1.8e308 (Infinity in the browser, shown as `null`), more than 64 levels of nesting (the browser cannot render it; near 10,000 levels a snapshot could
+  not even be encoded). An unusable `call_id` closes the link (no reply could name it, and the proxy denies its calls when the link goes); such names in a
+  hello are `bad_hello`, in its boundary they make the boundary malformed (absent). Considered: refusing such frames in `parse_frame`: it would close
+  the link and deny every other call in flight, and could not name the offending one.
+  **Integers beyond 2^53** are legitimate (ids), but the browser rounds them: 9007199254740993 was approved as ...992. `args` stays as sent, and
+  `inbox_pending` and the snapshot's pending entries carry `args_text`: the exact arguments as JSON text (indented by 2; on one line when that would pass 200,000
+  characters), present ONLY when an integer in the arguments is beyond +-(2^53 - 1). A UI shows `args_text`, when present, in place of its own rendering of `args`.
+  **Everything else is display only** (links, alerts, old log records, scores the server computes): `_for_ui`, the last step before a broadcast or a
+  snapshot, sends the payload untouched when it is standard JSON and otherwise repairs the display fields one by one (U+FFFD / "nan"); `args` and `args_text`
+  of a pending call are never rewritten (follow-up review: repairing the whole frame cut other sessions' arguments nested over 100 levels to "[DEPTH]" with
+  Approve still enabled). An operator's note cut in the middle of an emoji still denies.
+* **H3, bulky calls lost their identity in the audit log.** A payload over 64 KB was replaced WHOLE by a digest stub, so padding the arguments removed server,
+  tool, tenant and alerts from the record (and the restart denial from its tenant's history). Now the largest top-level fields become stubs, one at a
+  time, until the record fits (`_truncated`: the list of replaced fields, written by the hub, so an agent cannot fake it); the whole stub remains only for thousands of
+  small fields. The node budget is per field: arguments with over 100,000 nodes used up the share of the fields after them, the tenant included. Old records verify and read as before.
+  Previews (`args_preview`: history, webhooks) keep the old rule, one node budget and the whole stub: they run on the event loop and must not show more than before.
+  `policy-test` counts a call with cut arguments as `ask` where the policy says allow; `replay` skips it (as before); `show` says what was cut.
+* **H4, rotate / migrate under a running hub.** Only a writer in mid-transaction was noticed; an idle hub went on writing into the archived file. A store
+  opened for writing now holds `flock` on `<db>.lock` until it is closed; `rotate` (until its new log is complete) and `migrate` take the same lock
+  and refuse with exit 1. A second hub on one log is refused as well: its start-up denied the first one's held calls (`restart`), whose real decisions were then
+  dropped as duplicates. It tries again every 2 s and takes the log when the other hub has closed it (a rolling restart needs no second restart;
+  until then every session is refused and `/health` is 503). A separate file, because closing any descriptor of the database drops SQLite's own POSIX locks in that process. The kernel
+  releases it on a crash; the file is never deleted (deleting it would let two processes lock two files). Read-only commands never touch it, so they work beside
+  the hub. (In a directory they cannot write to, that is the only case: SQLite cannot open a cleanly closed WAL database there without creating its
+  `-shm` file; this was so before, copy the log and its `.anchor` elsewhere to read it.) Containers sharing a volume on one host share the lock. Run as root, a CLI gives a lock file it creates to the log's owner.
+* **H5 / H9, circuit breaker.** Keyed by channel NAME: tenant A's dead `oncall` webhook silenced tenant B's. The key is now the tenant and the whole channel
+  configuration (a corrected url starts closed). A half-open probe that was cancelled (the hub's own 30 s bound) stayed "probing" for ever; it is released on every way out.
+* **H6, cached channels.** The hub kept the first channel object it built, so an edited or removed webhook stayed in use until a restart. The cache now belongs
+  to one identity store and is dropped when the store differs, checked on every (synchronous) lookup, so nothing in flight can put an old one back. During an
+  outage of the file the last usable store names the channels.
+* **H7, `deadline_s`** is the time left of the timeout the call was held with, at least 0.1 (the UI reads 0 as "unknown", 300 s). Before, a reloaded page showed the full timeout again.
+* **H8, a reused call id** (same session id and call id as an earlier connection, known only to the log) got no answer; now deny `duplicate`, and its
+  `proxy_result` is ignored instead of being filed under the earlier call.
+* **H10, `inbox_resolved` carries `server` and `tool`**: a call decided by the policy or auto-approved never had an `inbox_pending`, so the UI could not name it.
+Limits: a log reached through a second HARD link has a second lock file: the hub warns when it opens a log with more than one link, but does not refuse it
+(hard links are also how `cp -al` backups are made, and refusing would take the hub down). A cut `args` or `writes` keeps only size and digest. A hub from before this
+change takes no lock, so `rotate` / `migrate` do not notice an idle one. No flock (Windows): no lock; a file system that refuses flock: the log does not open.
+A notification already being sent when the identity file changes finishes. The notifier's 8 send slots are shared by all tenants: until their breaker opens, many
+notifications to one hanging webhook can make another tenant's fail as `busy` (not changed here).
+Tests updated because the behaviour changed: the five oversize-stub tests of test_eventlog.py, the crash simulation of test_eventlog_keyed.py (releases
+the lock, as the kernel would), test_inbox_eventlog.py `test_duplicate_call_proposed_event_is_denied_as_a_duplicate`, the exact `inbox_resolved` frames.
+Mutants HR1 to HR42.
+
 ## D45: policy-review2: an unusable registry fails closed; an unread destination is never absent; lookalikes; scrub before cutting; lint
 Seven findings of the second policy / registry / proxy review, each fixed test-first.
 * **F1, unusable registry.** With `SENTINEL_REGISTRY` set but missing, unparseable or failing lint, the hub judged destination and party rules with the
@@ -967,3 +1017,64 @@ forwarder still stops at a single line over 64 KiB (found in the same review, no
 Tests: tests/server/test_registry_unparsed.py (F2, F3, bounded time, random text, recorded parity), test_inbox_policy.py, test_health_status.py, test_policy_cli.py (F1),
 tests/proxy/test_scrub_before_cut.py, test_confined_call_failures.py (F4), test_policy_path_confinement.py, tests/proxy/test_confine_path_names.py (F5), test_policy.py (F6),
 tests/proxy/test_config.py (F7). Mutants PR1 to PR110; WR21 re-anchored.
+
+## D46: ui-first-run: a click decides the call it was aimed at, a waiting call is always announced, and a first visit works without a key
+Problem (review sweep of the UI in a real browser). (1) A new held call was put on TOP of the Inbox, so every card moved down one place and a click
+already on its way to one call approved another; the same after a call above was resolved. (2) The Inbox socket existed only while its tab was
+open: a call could wait, and time out, with nothing on the Session tab. (3) The live server sends `alignment_alert` BEFORE the `tool_pending` it
+is about, so the step was never marked, and the banner vanished after 8 s while the call still waited. (4) At 800 px and below, everything
+under the first screen was unreachable. (5) A disconnected Inbox said "No pending tool calls". (6) After `auth_error` the previous operator's
+history stayed on screen for the next one. (7) The details panel left the keyboard behind it: Tab + Enter approved a hidden call. (8) Run without
+an API key failed with "Unknown model ... Available: []", and the recorded demo that needs no key was not in the UI.
+Decision. Order: oldest first, new calls below. ONE rule for every deciding button (Approve, Deny, standing rules and their Confirm, the graph's
+Approve / Deny; `[data-guard]`), whatever moved it: a mouse or touch click counts only when the button has been at the same place on SCREEN for
+600 ms when pressed (lib/clickGuard.ts: a capture-phase listener on the document, fed by a MutationObserver, a 50 ms sampler and a sample at the click itself). A
+button that just appeared has not. The first version marked only Inbox cards that moved within the list; the adversarial review got four wrong
+decisions past it in a real browser: a new call taking the exact place of a cancelled one (the agent controls both), a card slid by the browser
+clamping the scroll, a standing-rule Confirm (one stray click wrote an ALLOW into the policy), and the graph, which centres each waiting call on the
+same pixels. Exempt: a pure scroll (the offset changed, the size of nothing around
+the button did), and keyboard / assistive-technology clicks (`detail` 0), which follow focus. The second review beat the second version too: it
+excused moves for 300 ms after any wheel or key, and a clamp in that window approved the wrong call; and it judged a click at release, so a slow
+press outwaited it. Now geometry decides, the button must have settled when it was PRESSED, a page that was hidden starts over, and time while the page was
+frozen does not count (seen in the gate: a chart froze it for 0.5 s, and the graph was centred right after).
+App owns both sockets for the life of the page; tab badges, `document.title` and one polite live region count what waits. With both
+sockets open, a revocation can reach the Inbox socket first and drop the shared credential: `clear("rejected")` lets a signed-in Session socket
+wait for the server's own verdict (D43 "revoked") instead of closing itself as a lost connection; a sign-out still closes it at once.
+Sign-out, sign-in and `auth_error` empty the Inbox store, and sign-in / sign-out the Session tab's last run and form
+(after a revocation the stopped run stays with its reason until then). "Unknown while disconnected" until a snapshot. "Always allow" is off while arguments are truncated, as Approve.
+Both are also off when the browser cannot show the arguments exactly (a number that
+overflows, nesting it cannot print): the card says so. An integer the browser would round is shown from the hub's `args_text` (D44). Deny notes and the run form live above the tabs. The graph centres the waiting call at >= 80 % instead of fitting everything.
+Server: `/health` (public view) gains `demo_agent: {live: bool}` (is any model configured; no names, no key material); the no-model error names
+the two settings and the recorded demo; `/health` CORS follows SENTINEL_ALLOWED_ORIGINS (it was a fixed localhost list), GET only.
+Limits: the 600 ms rule protects against a click already in flight, not against approving without reading; a button that kept moving would keep
+refusing the mouse (the keyboard still works), which fails closed. For the same reason a click within 0.6 s of scrolling a list in which calls
+keep arriving is usually refused once (a scroll is only exempt while no size changes); without scrolling, or on a quiet list, the first click counts. A server whose `/health` cannot be read
+is treated as "unknown": live is offered and the old error path applies. The recorded demo does not react to decisions, and says so.
+Tests: vitest (inboxRoute, clickGuard, viewTabs, graphView, serverInfo, sessionSocket, stores, TaskInput, Inbox, NodeDetail);
+tests/server/test_first_run.py; browser: e2e/first-run.spec.ts (stage "browser e2e"), e2e/inbox-safety.spec.ts (stage "browser inbox"),
+e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR16.
+
+## D47: docs-reality: the documented first run works, and documented settings reach the process
+Problem: an audit of the docs against the running code found the README quick start crashing (`server/requirements.txt` lacked numpy and scikit-learn,
+which `main.py` imports), no path from the README to a first approval, docs saying the server downloads MiniLM (it loads local files only), a
+denied-effect walkthrough that used one proxy session per call, and `docker-compose.yml` silently dropping settings the docs tell you to set.
+Decision: `server/requirements.txt` declares what the server imports at startup. Compose passes the settings of `.env.example`
+(and the log level, health detail, monitor threshold, identity re-check) as `${NAME:-}`; empty means unset. Not passed: variables a webhook names in
+`secret_env` (docs/DOCKER.md says how). `SENTINEL_POLICY_WRITABLE` needs the policy in the data volume. Not run here: a real `docker compose up`.
+The README says what the product is and gives one path to a first approval; the settings and monitor reference moved to `docs/configuration.md`.
+COURSE, HANDOFF and PROPOSALS keep their text with a scope note and corrected false statements.
+Tests: tests/test_requirements_declared.py (imports recorded while `main` is imported, against what that requirements file installs),
+tests/docker/test_static.py (every `.env.example` setting reaches the hub), tests/server/test_empty_settings.py, tests/server/test_docs_t08.py (now reads
+docs/configuration.md).
+
+## D48: onboarding: a first visit explains itself, in the page
+Problem: nothing in the UI said what the product is, where a call to approve would appear, or how to connect an agent; that was only in the docs.
+Decision: three pieces. (1) A welcome line on the first visit: a tour, the recorded demo, or "Not now". (2) A guided tour (lib/tour.ts, 7 steps; 5
+when the Inbox shows only its sign-in form): it switches tabs itself and rings the element it explains. (3) "Connect an agent" in the Inbox: the
+two snippets a user needs, with this server's address. The tour is a panel in the page flow, not a popup over it: a popup could hide the Approve
+button of a call with a deadline. For the same reason it never opens by itself. `Guide` reopens it. "Seen" is one localStorage flag; storage
+that throws means the welcome shows again, nothing else. Snippets carry placeholders, never the page's own token (the Inbox URL's query is dropped).
+Limits: English only; the proxy must run on the agent's computer from a copy of this repository (there is no package to install).
+Tests: vitest (tour: every step's target exists in the source; connectAgent; Guide); e2e/onboarding.spec.ts (keyboard only, phone
+size, the call stays clickable during the tour); e2e/inbox-onboarding.spec.ts (the snippets read from the page start a real proxy whose call is
+approved); live workflow O7. Mutants OB1-OB3.

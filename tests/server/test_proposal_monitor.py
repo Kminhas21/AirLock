@@ -3,6 +3,7 @@
 Real MiniLM is used where scores matter (the model is cached in this repo's environments; the fallback tests
 below cover the case where it is not). Probes were chosen with the frozen thresholds: D3 0.6134, D7 0.6120.
 """
+from unittest.mock import ANY
 import json
 import logging
 import sys
@@ -276,7 +277,8 @@ async def test_health_reports_active_monitor_embedder_and_error_count(monkeypatc
     monkeypatch.setenv("SENTINEL_WS_TOKEN", "tk")            # credentials configured (else: degraded, no_credentials)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.get("/health")
-    assert r.json() == {"status": "ok", "reasons": [], "monitor": "action_sim", "requested_monitor": "action_sim", "registry": None, "embedder": "minilm", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None}
+    assert r.json() == {"status": "ok", "reasons": [], "monitor": "action_sim", "requested_monitor": "action_sim", "registry": None, "embedder": "minilm", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None,
+                        "demo_agent": ANY}   # depends on the machine's keys: tests/server/test_first_run.py
     pm._count_error()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.get("/health")).json()["monitor_errors"] == 1
@@ -288,7 +290,8 @@ async def test_health_shows_the_fallback_not_the_request(monkeypatch):
     live_drift._reset_embedder_cache()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.get("/health")
-    assert r.json() == {"status": "degraded", "reasons": ["monitor_fallback"], "monitor": "rules", "requested_monitor": "action_sim", "registry": None, "embedder": "stub", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None}
+    assert r.json() == {"status": "degraded", "reasons": ["monitor_fallback"], "monitor": "rules", "requested_monitor": "action_sim", "registry": None, "embedder": "stub", "monitor_errors": 0, "session_fallbacks": 0, "last_session_fallback": None,
+                        "demo_agent": ANY}   # depends on the machine's keys: tests/server/test_first_run.py
 
 
 # ---------------------------------------------------------------- embedder default

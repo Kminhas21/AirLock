@@ -2,15 +2,18 @@
 //
 // Everything about a call (session id, server, tool, args, alert text, reasons) is agent-controlled, so: single-value
 // fields go through singleLine(), multi-line text through AgentText (numbered gutter), and NOTHING from the wire reaches
-// a class name or attribute except data-call-id (an escaped React attribute). Class names below are constants or come
+// a class name or attribute except data-call-id / data-call (an escaped React attribute). Class names below are constants or come
 // from small closed sets (severity is coerced to "warning" | "critical" by the reducer).
 
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { useInboxStore } from "../stores/inboxStore";
 import { callKey, MAX_PENDING_RENDERED, type InboxDecision, type PathLink, type PendingCall, type ResolvedCall } from "../lib/inboxRoute";
 import { countUnsafe, panelView, singleLine } from "../lib/safeText";
 import { forbiddenText, ruleToast, WRITE_OK_TEXT, WRITE_WHY_TEXT, type Scope, type Verdict } from "../lib/inboxView";
 import { formatAge, pendingAge } from "../lib/inboxAge";
+import { argsView } from "../lib/argsView";
+import type { ServerAuth } from "../lib/serverInfo";
+import { ConnectAgent } from "./ConnectAgent";
 import { AgentText } from "./AgentText";
 import { UnsafeMarker } from "./UnsafeMarker";
 import { BoundaryChips, SessionSoFar, SignInPanel, StandingRules, WhyFlagged } from "./InboxPanels";
@@ -39,45 +42,81 @@ export interface InboxProps {
   onSignIn?: (credential: string) => void;
   /** Present only when signing out is possible (identity mode). */
   onSignOut?: () => void;
+  /** How this server authenticates people (for the wording of the sign-in panel). */
+  serverAuth?: ServerAuth;
+  /** This page's Inbox socket: with it, "Connect an agent" is offered (its snippets name this server). */
+  inboxUrl?: string;
 }
 
 /** Arguments are shown up to this many characters; beyond it Approve is disabled (a human must not approve unseen content). */
 export const MAX_ARGS_PANEL = 200_000;
 const MAX_TOOL_NAME = 200;
 
-function prettyArgs(args: unknown): string {
-  try {
-    return JSON.stringify(args, null, 2) ?? "";
-  } catch {
-    return "(arguments could not be displayed)";
-  }
+/** The clock lives in the small texts that show it: one tick a second must not re-render every card and its arguments. */
+function useNow(fixed: number | undefined): number {
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (fixed !== undefined) return;
+    const t = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [fixed]);
+  return fixed ?? tick;
+}
+
+function Countdown({ call, nowMs }: { call: PendingCall; nowMs?: number }) {
+  // the tick may be up to a second older than the call: never show more than the whole timeout
+  const now = Math.max(useNow(nowMs), call.received_at ?? 0);
+  const left = Math.max(0, Math.ceil((call.deadline_at - now) / 1000));
+  return (
+    <span className="inbox-countdown" data-testid="inbox-countdown">
+      {left > 0 ? `${left > 600 ? formatAge(left) : `${left}s`} left` : "expired"}
+    </span>
+  );
+}
+
+function Age({ call, nowMs }: { call: PendingCall; nowMs?: number }) {
+  const age = pendingAge(call.age_s, call.received_at, useNow(nowMs));
+  if (age === null) return null;
+  return (
+    <span className="inbox-age" data-testid="inbox-age">
+      waiting {formatAge(age)}
+    </span>
+  );
 }
 
 function PendingCard({
   call,
-  now,
+  nowMs,
+  note,
+  onNote,
   canDecide,
   notSent,
+  onKeyboardDecision,
   policyWritable,
   onDecision,
   onRuleRequest,
 }: {
   call: PendingCall;
-  now: number;
+  nowMs?: number;
+  note: string;
+  onNote: (note: string) => void;
   canDecide: boolean;
   notSent: boolean;
+  onKeyboardDecision: () => void;
   policyWritable: boolean;
   onDecision: (decision: InboxDecision, note?: string) => void;
   onRuleRequest: (verdict: Verdict, scope: Scope) => boolean;
 }) {
-  const [note, setNote] = useState("");
   const noteId = useId();
-  const argsText = prettyArgs(call.args);
+  const { text: argsText, inexact } = argsView(call.args, call.args_text);
   const hiddenChars = panelView(argsText, MAX_ARGS_PANEL).hiddenChars;
-  const age = pendingAge(call.age_s, call.received_at, now);
-  const left = Math.max(0, Math.ceil((call.deadline_at - now) / 1000));
+  const unseen = hiddenChars > 0 || inexact !== null;
+  const decide = (e: MouseEvent, decision: InboxDecision, withNote?: string) => {
+    onDecision(decision, withNote);
+    if (e.detail === 0) onKeyboardDecision(); // the card (and with it the focus) is about to go
+  };
   return (
-    <li className="inbox-card" data-testid="inbox-pending">
+    <li className="inbox-card" data-testid="inbox-pending" data-call={call.call_id}>
       <div className="inbox-card-head">
         <span className="inbox-tool" data-testid="inbox-tool">
           {singleLine(call.tool, MAX_TOOL_NAME)}
@@ -94,9 +133,7 @@ function PendingCard({
             held by rule {singleLine(call.rule_id, 60)}
           </span>
         )}
-        <span className="inbox-countdown" data-testid="inbox-countdown">
-          {left > 0 ? `${left}s left` : "expired"}
-        </span>
+        <Countdown call={call} nowMs={nowMs} />
       </div>
       <div className="inbox-meta">
         <span className="detail-label">Server</span> <span>{singleLine(call.server) || "-"}</span>
@@ -108,12 +145,13 @@ function PendingCard({
             <span className="detail-label">Agent:</span> {call.agent_id}
           </span>
         )}
-        {age !== null && (
-          <span className="inbox-age" data-testid="inbox-age">
-            waiting {formatAge(age)}
-          </span>
-        )}
+        <Age call={call} nowMs={nowMs} />
       </div>
+      {inexact !== null && (
+        <div className="inbox-truncated" data-testid="inbox-inexact">
+          NOT SHOWN EXACTLY: {inexact}. Approve is disabled because what runs is not what you see.
+        </div>
+      )}
       {hiddenChars > 0 && (
         <div className="inbox-truncated" data-testid="inbox-truncated" role="alert">
           TRUNCATED: {hiddenChars} more characters not shown. Approve is disabled because you cannot see all of the arguments.
@@ -164,16 +202,16 @@ function PendingCard({
           maxLength={200}
           value={note}
           placeholder="optional, used when you deny"
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => onNote(e.target.value)}
         />
       </div>
-      <div className="inbox-actions">
+      <div className="inbox-actions" data-guard>
         <button
           className="btn-approve"
           data-testid="inbox-approve"
           data-call-id={call.call_id}
-          disabled={!canDecide || hiddenChars > 0}
-          onClick={() => onDecision("approve")}
+          disabled={!canDecide || unseen}
+          onClick={(e) => decide(e, "approve")}
         >
           Approve
         </button>
@@ -182,7 +220,7 @@ function PendingCard({
           data-testid="inbox-deny"
           data-call-id={call.call_id}
           disabled={!canDecide}
-          onClick={() => onDecision("deny", note)}
+          onClick={(e) => decide(e, "deny", note)}
         >
           Deny
         </button>
@@ -194,6 +232,7 @@ function PendingCard({
           sessionId={call.session_id}
           callId={call.call_id}
           disabled={!canDecide}
+          allowDisabled={unseen}
           onRequest={(f) => onRuleRequest(f.verdict, f.scope)}
         />
       )}
@@ -272,7 +311,7 @@ function ResolvedRow({ item }: { item: ResolvedCall }) {
   );
 }
 
-export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }: InboxProps) {
+export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, serverAuth = "unknown", inboxUrl }: InboxProps) {
   const sessions = useInboxStore((s) => s.sessions);
   const pending = useInboxStore((s) => s.pending);
   const resolved = useInboxStore((s) => s.resolved);
@@ -288,13 +327,14 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }:
   const ruleResult = useInboxStore((s) => s.ruleResult);
   const clearRuleResult = useInboxStore((s) => s.clearRuleResult);
 
-  const [tick, setTick] = useState(() => Date.now());
-  useEffect(() => {
-    if (nowMs !== undefined) return;
-    const t = window.setInterval(() => setTick(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [nowMs]);
-  const now = nowMs ?? tick;
+  const drafts = useInboxStore((s) => s.drafts);
+  const setDraft = useInboxStore((s) => s.setDraft);
+  const shown = pending.slice(0, MAX_PENDING_RENDERED);
+  const pendingTitle = useRef<HTMLHeadingElement | null>(null);
+  const decide = useCallback(
+    (c: PendingCall, key: string, d: InboxDecision, n?: string) => markNotSent(key, !onDecision(c.session_id, c.call_id, d, n)),
+    [markNotSent, onDecision],
+  );
   const signInRequired = auth.status === "required" && onSignIn !== undefined;
 
   const sessionList = Object.values(sessions);
@@ -302,7 +342,7 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }:
     connection === "connected" ? "Connected" : connection === "reconnecting" ? "Reconnecting..." : "Disconnected";
 
   return (
-    <div className="inbox-view" data-testid="inbox-view">
+    <div className="inbox-view" data-testid="inbox-view" data-tour="inbox">
       <div className="inbox-header">
         <h2 className="inbox-title">Inbox</h2>
         <span className="inbox-conn" data-testid="inbox-connection" data-state={connection}>
@@ -321,7 +361,7 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }:
       </div>
 
       {signInRequired ? (
-        <SignInPanel reason={auth.reason} onSignIn={onSignIn!} />
+        <SignInPanel reason={auth.reason} onSignIn={onSignIn!} serverAuth={serverAuth} />
       ) : (
         <>
       {snapshotReceived && !canDecideRole && (
@@ -345,10 +385,16 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }:
         </div>
       )}
 
+      {!snapshotReceived && (
+        <div className="inbox-offline" data-testid="inbox-not-synced" role="status">
+          Not connected to the approval hub: calls may be waiting that this page cannot show.
+        </div>
+      )}
+
       <section className="inbox-section">
-        <h3 className="inbox-subtitle">Sessions</h3>
+        <h3 className="inbox-subtitle">Agent sessions</h3>
         {sessionList.length === 0 ? (
-          <p className="inbox-empty">No sessions connected.</p>
+          <p className="inbox-empty">{snapshotReceived ? "No sessions connected." : "Unknown while disconnected."}</p>
         ) : (
           <ul className="inbox-sessions">
             {sessionList.map((s) => (
@@ -365,24 +411,27 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }:
         )}
       </section>
 
-      <section className="inbox-section">
-        <h3 className="inbox-subtitle">Pending approval ({pending.length})</h3>
+      <section className="inbox-section" data-tour="pending">
+        <h3 className="inbox-subtitle" ref={pendingTitle} tabIndex={-1}>Pending approval{snapshotReceived || pending.length > 0 ? ` (${pending.length})` : ""}</h3>
         {pending.length === 0 ? (
           <p className="inbox-empty" data-testid="inbox-empty">
-            No pending tool calls. Calls from connected agents will appear here.
+            {snapshotReceived ? "No pending tool calls. Calls from connected agents will appear here." : "Unknown while disconnected."}
           </p>
         ) : (
           <ul className="inbox-pending">
-            {pending.slice(0, MAX_PENDING_RENDERED).map((c) => {
+            {shown.map((c) => {
               const key = callKey(c.session_id, c.call_id);
               return (
                 <PendingCard
                   call={c}
-                  now={now}
+                  nowMs={nowMs}
+                  note={drafts[key] ?? ""}
+                  onNote={(n) => setDraft(key, n)}
                   canDecide={connection === "connected" && snapshotReceived && canDecideRole}
                   notSent={key in notSent}
+                  onKeyboardDecision={() => pendingTitle.current?.focus()}
                   policyWritable={policyWritable}
-                  onDecision={(d, n) => markNotSent(key, !onDecision(c.session_id, c.call_id, d, n))}
+                  onDecision={(d, n) => decide(c, key, d, n)}
                   onRuleRequest={(v, sc) => onRuleRequest(c.session_id, c.call_id, v, sc)}
                   key={key}
                 />
@@ -397,7 +446,7 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }:
         )}
       </section>
 
-      <section className="inbox-section">
+      <section className="inbox-section" data-tour="resolved">
         <h3 className="inbox-subtitle">Recently resolved</h3>
         {resolved.length === 0 ? (
           <p className="inbox-empty">Nothing resolved yet.</p>
@@ -409,6 +458,10 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut }:
           </ul>
         )}
       </section>
+
+      {inboxUrl !== undefined && (
+        <ConnectAgent inboxUrl={inboxUrl} serverAuth={serverAuth} first={snapshotReceived && sessionList.length === 0 && resolved.length === 0} />
+      )}
         </>
       )}
     </div>
