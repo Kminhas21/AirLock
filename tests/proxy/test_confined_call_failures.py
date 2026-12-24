@@ -393,7 +393,7 @@ async def test_startup_refuses_a_required_sandbox_whose_worker_reports_no_status
 
 async def test_a_worker_error_and_result_are_scrubbed_before_they_are_cut(w, monkeypatch):
     """D45 F4: a multi-line secret in an MCP error message (agent and hub), through the real call path."""
-    pem = "-----BEGIN KEY-----\nMIIEvQIBADANsecret\nabcdefSECRETLINE2\n-----END KEY-----"
+    pem = "MIIEvQIBADANsecret" + "Q" * 60 + "\nabcdefSECRETLINE2"
     monkeypatch.setenv("HOST_API_KEY", pem)
     c = cfg(w, "per_call", secrets={"API_KEY": {"from_env": "HOST_API_KEY", "tools": ["pid", "echo_secret"]}})
     p, stack = await running(c, Link(POLICY_READ))
@@ -401,7 +401,7 @@ async def test_a_worker_error_and_result_are_scrubbed_before_they_are_cut(w, mon
 
     @asynccontextmanager
     async def raising(sc, **kw):
-        raise MCPError(-32602, "bad key " + pem + " " + "x" * 600)
+        raise MCPError(-32602, "bad key " + pem + " " + "x" * 340 + " " + pem)       # the second one lies across the 500-character cut
         yield                                                          # pragma: no cover
     try:
         await p.call("echo_secret", {"path": str(w / "a.txt")})
