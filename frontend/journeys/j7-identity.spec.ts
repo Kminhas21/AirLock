@@ -28,7 +28,7 @@ test("W7 team: sign-in, viewer read-only, escalation, tenant isolation, who deci
   await expect(page.locator('[data-testid="inbox-identity"]')).toHaveText(/vera.*acme.*viewer/, { timeout: 15_000 });
   const card = page.locator('[data-testid="inbox-pending"]').first();
   await expect(card).toBeVisible({ timeout: 60_000 });
-  await expect(card.locator('[data-testid="inbox-approve"]')).toBeDisabled();
+  await expect(card.locator('[data-testid="inbox-approve"]')).toHaveJSProperty("disabled", true);
   await shot(page, "viewer-sees-the-call-but-cannot-decide");
   await expect(card.locator('[data-testid="inbox-escalated"]')).toBeVisible({ timeout: 20_000 });
   await shot(page, "unanswered-call-escalated");

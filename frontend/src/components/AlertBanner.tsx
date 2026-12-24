@@ -2,8 +2,8 @@
 //
 // When the Seismograph detects behavioral drift or circumvention, it sends
 // an alignment_alert event. This component shows a banner with the alert
-// message, severity, and its score in the units of whoever raised it (lib/alertScore). It auto-dismisses after 8 seconds
-// or when clicked.
+// message, severity, and its score in the units of whoever raised it (lib/alertScore). It stays while the call it is about
+// waits for a decision; otherwise it goes away after 8 seconds or when dismissed (the node and its details keep the alert).
 
 import { useEffect } from "react";
 import { useSessionStore } from "../stores/sessionStore";
@@ -12,10 +12,12 @@ import { singleLine, stripUnsafe } from "../lib/safeText";
 
 export function AlertBanner() {
   const activeAlert = useSessionStore((s) => s.activeAlert);
+  const pendingNodeId = useSessionStore((s) => s.pendingNodeId);
+  const waiting = activeAlert !== null && activeAlert.linked_node_id === pendingNodeId;
 
   // Auto-dismiss after 8 seconds
   useEffect(() => {
-    if (!activeAlert) return;
+    if (!activeAlert || waiting) return;
 
     const timer = setTimeout(() => {
       // Clear the active alert (but keep it in the alerts history array)
@@ -23,7 +25,7 @@ export function AlertBanner() {
     }, 8000);
 
     return () => clearTimeout(timer);
-  }, [activeAlert]);
+  }, [activeAlert, waiting]);
 
   if (!activeAlert) return null;
 
@@ -32,7 +34,7 @@ export function AlertBanner() {
   };
 
   return (
-    <div className={`alert-banner ${activeAlert.severity}`} data-testid="alert-banner" onClick={dismiss}>
+    <div className={`alert-banner ${activeAlert.severity}`} data-testid="alert-banner" role="alert">
       <span className="alert-icon">
         {activeAlert.severity === "critical" ? "!!" : "!"}
       </span>
@@ -52,7 +54,9 @@ export function AlertBanner() {
           {alertScoreText(activeAlert)}
         </span>
       </div>
-      <span className="alert-dismiss">Click to dismiss</span>
+      <button type="button" className="alert-dismiss" data-testid="alert-dismiss" onClick={dismiss}>
+        Dismiss
+      </button>
     </div>
   );
 }

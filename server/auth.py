@@ -18,7 +18,7 @@ class AccessResult:
     reason: str  # "open" | "ok" | "bad_token" | "bad_origin"
 
 
-def _allowed_origins(env: Mapping[str, str]) -> set[str]:
+def allowed_origins(env: Mapping[str, str]) -> set[str]:
     parsed = {o.strip() for o in env.get("SENTINEL_ALLOWED_ORIGINS", "").split(",")}
     parsed.discard("")
     return parsed or set(DEFAULT_ALLOWED_ORIGINS)
@@ -29,7 +29,7 @@ def check_ws_access(
 ) -> AccessResult:
     # An Origin header that is present (even empty or "null") must be allow-listed;
     # only a truly absent header (non-browser client) skips the check.
-    if origin is not None and origin not in _allowed_origins(env):
+    if origin is not None and origin not in allowed_origins(env):
         return AccessResult(False, "bad_origin")
 
     expected = env.get("SENTINEL_WS_TOKEN", "")

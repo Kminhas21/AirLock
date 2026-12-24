@@ -174,7 +174,7 @@ async def test_session_keeps_its_policy_when_the_file_changes(monkeypatch, tmp_p
     proxy2 = FakePeer()
     s2 = await r.hub.proxy_hello(proxy2, hello("s2"))
     await r.hub.handle_proxy_frame(s2, call("n1", tool="read_file"))
-    await wait_for(lambda: proxy2.events("proxy_decision"))
+    await wait_for(lambda: proxy2.events("proxy_decision") and any(e["session_id"] == "s2" for e in r.ui.events("inbox_resolved")))
     assert proxy2.events("proxy_decision")[0]["decision"] == "deny"
     new = [e for e in r.ui.events("inbox_resolved") if e["session_id"] == "s2"][0]
     assert new["rule_id"] == "reads2" and new["policy_digest"] != pol1.digest()

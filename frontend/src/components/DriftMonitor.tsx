@@ -151,7 +151,7 @@ export function DriftMonitor() {
       : 5;
 
   return (
-    <div className="panel drift-monitor-panel">
+    <div className="panel drift-monitor-panel" data-tour="drift">
       <h2 className="panel-title">
         Drift Monitor
         {currentDriftScore > 0 && (

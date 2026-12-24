@@ -952,3 +952,64 @@ notifications to one hanging webhook can make another tenant's fail as `busy` (n
 Tests updated because the behaviour changed: the five oversize-stub tests of test_eventlog.py, the crash simulation of test_eventlog_keyed.py (releases
 the lock, as the kernel would), test_inbox_eventlog.py `test_duplicate_call_proposed_event_is_denied_as_a_duplicate`, the exact `inbox_resolved` frames.
 Mutants HR1 to HR42.
+
+## D46: ui-first-run: a click decides the call it was aimed at, a waiting call is always announced, and a first visit works without a key
+Problem (review sweep of the UI in a real browser). (1) A new held call was put on TOP of the Inbox, so every card moved down one place and a click
+already on its way to one call approved another; the same after a call above was resolved. (2) The Inbox socket existed only while its tab was
+open: a call could wait, and time out, with nothing on the Session tab. (3) The live server sends `alignment_alert` BEFORE the `tool_pending` it
+is about, so the step was never marked, and the banner vanished after 8 s while the call still waited. (4) At 800 px and below, everything
+under the first screen was unreachable. (5) A disconnected Inbox said "No pending tool calls". (6) After `auth_error` the previous operator's
+history stayed on screen for the next one. (7) The details panel left the keyboard behind it: Tab + Enter approved a hidden call. (8) Run without
+an API key failed with "Unknown model ... Available: []", and the recorded demo that needs no key was not in the UI.
+Decision. Order: oldest first, new calls below. ONE rule for every deciding button (Approve, Deny, standing rules and their Confirm, the graph's
+Approve / Deny; `[data-guard]`), whatever moved it: a mouse or touch click counts only when the button has been at the same place on SCREEN for
+600 ms when pressed (lib/clickGuard.ts: a capture-phase listener on the document, fed by a MutationObserver, a 50 ms sampler and a sample at the click itself). A
+button that just appeared has not. The first version marked only Inbox cards that moved within the list; the adversarial review got four wrong
+decisions past it in a real browser: a new call taking the exact place of a cancelled one (the agent controls both), a card slid by the browser
+clamping the scroll, a standing-rule Confirm (one stray click wrote an ALLOW into the policy), and the graph, which centres each waiting call on the
+same pixels. Exempt: a pure scroll (the offset changed, the size of nothing around
+the button did), and keyboard / assistive-technology clicks (`detail` 0), which follow focus. The second review beat the second version too: it
+excused moves for 300 ms after any wheel or key, and a clamp in that window approved the wrong call; and it judged a click at release, so a slow
+press outwaited it. Now geometry decides, the button must have settled when it was PRESSED, a page that was hidden starts over, and time while the page was
+frozen does not count (seen in the gate: a chart froze it for 0.5 s, and the graph was centred right after).
+App owns both sockets for the life of the page; tab badges, `document.title` and one polite live region count what waits. With both
+sockets open, a revocation can reach the Inbox socket first and drop the shared credential: `clear("rejected")` lets a signed-in Session socket
+wait for the server's own verdict (D43 "revoked") instead of closing itself as a lost connection; a sign-out still closes it at once.
+Sign-out, sign-in and `auth_error` empty the Inbox store, and sign-in / sign-out the Session tab's last run and form
+(after a revocation the stopped run stays with its reason until then). "Unknown while disconnected" until a snapshot. "Always allow" is off while arguments are truncated, as Approve.
+Both are also off when the browser cannot show the arguments exactly (a number that
+overflows, nesting it cannot print): the card says so. An integer the browser would round is shown from the hub's `args_text` (D44). Deny notes and the run form live above the tabs. The graph centres the waiting call at >= 80 % instead of fitting everything.
+Server: `/health` (public view) gains `demo_agent: {live: bool}` (is any model configured; no names, no key material); the no-model error names
+the two settings and the recorded demo; `/health` CORS follows SENTINEL_ALLOWED_ORIGINS (it was a fixed localhost list), GET only.
+Limits: the 600 ms rule protects against a click already in flight, not against approving without reading; a button that kept moving would keep
+refusing the mouse (the keyboard still works), which fails closed. For the same reason a click within 0.6 s of scrolling a list in which calls
+keep arriving is usually refused once (a scroll is only exempt while no size changes); without scrolling, or on a quiet list, the first click counts. A server whose `/health` cannot be read
+is treated as "unknown": live is offered and the old error path applies. The recorded demo does not react to decisions, and says so.
+Tests: vitest (inboxRoute, clickGuard, viewTabs, graphView, serverInfo, sessionSocket, stores, TaskInput, Inbox, NodeDetail);
+tests/server/test_first_run.py; browser: e2e/first-run.spec.ts (stage "browser e2e"), e2e/inbox-safety.spec.ts (stage "browser inbox"),
+e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR16.
+
+## D47: docs-reality: the documented first run works, and documented settings reach the process
+Problem: an audit of the docs against the running code found the README quick start crashing (`server/requirements.txt` lacked numpy and scikit-learn,
+which `main.py` imports), no path from the README to a first approval, docs saying the server downloads MiniLM (it loads local files only), a
+denied-effect walkthrough that used one proxy session per call, and `docker-compose.yml` silently dropping settings the docs tell you to set.
+Decision: `server/requirements.txt` declares what the server imports at startup. Compose passes the settings of `.env.example`
+(and the log level, health detail, monitor threshold, identity re-check) as `${NAME:-}`; empty means unset. Not passed: variables a webhook names in
+`secret_env` (docs/DOCKER.md says how). `SENTINEL_POLICY_WRITABLE` needs the policy in the data volume. Not run here: a real `docker compose up`.
+The README says what the product is and gives one path to a first approval; the settings and monitor reference moved to `docs/configuration.md`.
+COURSE, HANDOFF and PROPOSALS keep their text with a scope note and corrected false statements.
+Tests: tests/test_requirements_declared.py (imports recorded while `main` is imported, against what that requirements file installs),
+tests/docker/test_static.py (every `.env.example` setting reaches the hub), tests/server/test_empty_settings.py, tests/server/test_docs_t08.py (now reads
+docs/configuration.md).
+
+## D48: onboarding: a first visit explains itself, in the page
+Problem: nothing in the UI said what the product is, where a call to approve would appear, or how to connect an agent; that was only in the docs.
+Decision: three pieces. (1) A welcome line on the first visit: a tour, the recorded demo, or "Not now". (2) A guided tour (lib/tour.ts, 7 steps; 5
+when the Inbox shows only its sign-in form): it switches tabs itself and rings the element it explains. (3) "Connect an agent" in the Inbox: the
+two snippets a user needs, with this server's address. The tour is a panel in the page flow, not a popup over it: a popup could hide the Approve
+button of a call with a deadline. For the same reason it never opens by itself. `Guide` reopens it. "Seen" is one localStorage flag; storage
+that throws means the welcome shows again, nothing else. Snippets carry placeholders, never the page's own token (the Inbox URL's query is dropped).
+Limits: English only; the proxy must run on the agent's computer from a copy of this repository (there is no package to install).
+Tests: vitest (tour: every step's target exists in the source; connectAgent; Guide); e2e/onboarding.spec.ts (keyboard only, phone
+size, the call stays clickable during the tour); e2e/inbox-onboarding.spec.ts (the snippets read from the page start a real proxy whose call is
+approved); live workflow O7. Mutants OB1-OB3.

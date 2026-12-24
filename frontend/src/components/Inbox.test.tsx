@@ -44,6 +44,7 @@ beforeEach(() => {
   state.connection = "connected";
   state.snapshotReceived = true;
   state.notSent = {};
+  state.drafts = {};
   state.capabilities = { policy_writable: false, can_decide: true };
   state.principal = null;
   state.auth = { status: "none", reason: null };
@@ -101,6 +102,54 @@ describe("Inbox", () => {
     state.pending = [call()];
     state.snapshotReceived = false;
     expect(render().match(/disabled=""/g)).toHaveLength(2);
+  });
+
+  it("a disconnected Inbox says it does not know, never that nothing is pending", () => {
+    state.connection = "disconnected";
+    state.snapshotReceived = false;
+    const html = render();
+    expect(html).toContain('data-testid="inbox-not-synced"');
+    expect(html).not.toContain("No pending tool calls");
+    expect(html).not.toContain("Pending approval (0)");
+    state.snapshotReceived = true;
+    expect(render()).not.toContain("inbox-not-synced");
+  });
+
+  it("arguments the browser cannot show exactly: says so, Approve off, Deny on", () => {
+    state.pending = [call({ args: JSON.parse('{"amount":1e999}') })];
+    const html = render();
+    expect(html).toContain('data-testid="inbox-inexact"');
+    expect(html.match(/<button[^>]*inbox-approve[^>]*>/)![0]).toContain("disabled");
+    expect(html.match(/<button[^>]*inbox-deny[^>]*>/)![0]).not.toContain("disabled");
+    state.pending = [call({ args: { amount: 9007199254740992 }, args_text: '{"amount": 9007199254740993}' })];
+    const rounded = render();
+    expect(rounded).toContain("9007199254740993");
+    expect(rounded).not.toContain("inbox-inexact");
+  });
+
+  it("a long wait counts down in hours, not in thousands of seconds", () => {
+    state.pending = [call({ received_at: Date.now(), deadline_at: Date.now() + 7_200_000 })];
+    expect(render()).toMatch(/(2h 00m|1h 59m) left/);
+  });
+
+  it("a countdown never shows more than the whole timeout when the clock tick is older than the call", () => {
+    state.pending = [call({ received_at: NOW + 900, deadline_at: NOW + 900 + 300_000 })];
+    expect(render()).toContain("300s left");
+  });
+
+  it("a standing ALLOW is off while arguments are hidden; deny and ask stay available", () => {
+    state.capabilities = { policy_writable: true, can_decide: true };
+    state.pending = [call({ args: { blob: "x".repeat(MAX_ARGS_PANEL + 1000) } })];
+    const btn = (v: string) => render().match(new RegExp(`<button[^>]*inbox-rule-${v}[^>]*>`))![0];
+    expect(btn("allow")).toContain("disabled");
+    expect(btn("deny")).not.toContain("disabled");
+    expect(btn("ask")).not.toContain("disabled");
+  });
+
+  it("the deny reason typed so far comes from the store (it survives a tab switch)", () => {
+    state.pending = [call({ call_id: "a" })];
+    state.drafts = { "proxy-ab12cd/a": "use the staging bucket" };
+    expect(render()).toContain('value="use the staging bucket"');
   });
 
   it("tool names show up to 200 chars", () => {

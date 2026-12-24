@@ -1,5 +1,8 @@
 # From demo to an actual agent-monitoring system: proposals
 
+> **Historical proposals**, written before the product existed; "today" below means then. Items 1, 2, 3, 5, 6 and 8 have since been built in some form: see
+> `docs/proxy.md`, `docs/policy.md`, `docs/eventlog.md`, `docs/boundary.md`, `docs/identity.md` and `docs/operator-ui.md`.
+
 Grounded in what the live browser run showed (see DECISIONS.md D4/D4b/D5). Ordered by how much each one
 changes whether the tool is *real*. Effort: S (days) / M (weeks) / L (months).
 

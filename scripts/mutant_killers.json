@@ -580,6 +580,150 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FR1 a new call is put on top again (the card under the cursor moves)": {
+   "hash": "bfc0d5192bfb52b6c0ffd9eade8c56a33582510dab4db72985a946051d20a0e8",
+   "killers": [
+    "frontend/src/lib/inboxRoute.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR10 /health CORS ignores SENTINEL_ALLOWED_ORIGINS": {
+   "hash": "743f09f72a00a32b7d4e6e700e3f54df66523a659f64b48990b60e5e8d46c581",
+   "killers": [
+    "tests/server/test_first_run.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "FR11 a button that just appeared counts as settled (a new call takes a cancelled one's click)": {
+   "hash": "f5e86e1a479c1f687651481d48be440de0daa622f3ca9ccf6f674b875bc6e9f1",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR12 scroll clamping by the browser counts as the operator's own scrolling": {
+   "hash": "c7e2bf2c319c31086e3607acb670d15bacd8d44d8e69539063a63053c957c4f4",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR13 Approve stays on for a number the browser cannot hold": {
+   "hash": "2735d8d774f794953325f8fcf37f4c8ad42b65d5d9999e6a729b2debaf5bb0aa",
+   "killers": [
+    "frontend/src/components/Inbox.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR14 the card shows the number the browser rounded": {
+   "hash": "7393defd936cafd4d0234e11dc63791952569e5ffd64ea55f17a2b44d61ac022",
+   "killers": [
+    "frontend/src/components/Inbox.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR15 time while the page was frozen counts as standing still": {
+   "hash": "03e17e4c9c48bc483a24387a9c2804152918ccc56dfbfc82864630e2c676c671",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR16 a revocation this socket heard first is forgotten while it closes": {
+   "hash": "619c12686887ea0a91647281082cbaeebf1d38df4b6dcad8d55aa95118170b83",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR2 a mouse click on a button that has not settled is accepted": {
+   "hash": "bea668642cbbc01e27ef2a8899f1d2bac7486e5e4cf8a07200fba64dae3e1211",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR3 a move of a deciding button is not noticed": {
+   "hash": "e99ac18324560b7221f016201025036b386407e35f9cee920f93eedf7f1a66e3",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR4 auth_error keeps the refused operator's calls and history": {
+   "hash": "b34968414c2aa5e3f4197410538ea25c6fa6450ffe8f35d633adf8b2a8ad8417",
+   "killers": [
+    "frontend/src/lib/inboxRoute.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR5 an alert that came before its call no longer marks it": {
+   "hash": "aa25d3132228776d4547483629cb920a441e185fa1a005747d4ed3d9d33c1355",
+   "killers": [
+    "frontend/src/stores/sessionStore.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR6 a revocation seen first by the Inbox closes the Session socket as a lost connection": {
+   "hash": "9de640274863dcf2b31513548c6895cbba3cc63036ebfe3feb2c54e4a8ce73cf",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR7 a live run is offered by default on a server without a model": {
+   "hash": "8d9e18baf6220f6e0fa1ffcf5cef5f34cb716dda7ffe2e124edfb81af318ff6b",
+   "killers": [
+    "frontend/src/components/TaskInput.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR8 a standing ALLOW is offered while arguments are hidden": {
+   "hash": "6e126f779ef3f54fe6db056ab7bf8658734d222f51cd234f1bceefb65d4f150e",
+   "killers": [
+    "frontend/src/components/Inbox.test.tsx"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "FR9 /health claims a live agent on a server without a model": {
+   "hash": "3796b80e21f8c52cb58238618238b56aff05a67490a56317cd7748bd68474e50",
+   "killers": [
+    "tests/server/test_first_run.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "FSC1 the policy_shared rule result is shown as an unknown failure": {
    "hash": "c9ff03effb52189d253fed01568ca067dd2b5e00bbefcebe0df77f52779cd8f9",
    "killers": [
@@ -1687,6 +1831,33 @@
    ],
    "kind": "single",
    "runner": "pytest",
+   "tier": "push"
+  },
+  "OB1 the snippet carries the page's shared token": {
+   "hash": "09e9936df211870617cb46d155ffcdf8a9e5541a8cf2a3d8b5c7a0a794a3025a",
+   "killers": [
+    "frontend/src/lib/connectAgent.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "OB2 the tour points at lists a signed-out operator cannot see": {
+   "hash": "bd41ef2bfef9a2fb3ccee00e6a60e2c139392ee624f0fc218a31d9126e4cac61",
+   "killers": [
+    "frontend/src/lib/tour.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
+  "OB3 a browser that refuses storage breaks the page": {
+   "hash": "c8e5a590316999ffc4f48273da96e759af2be53c0d0bdd07be18034538203a9d",
+   "killers": [
+    "frontend/src/lib/tour.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
    "tier": "push"
   },
   "PC1 the hub's path walk stops at the top level (a nested opts.path is no path to the floor)": {
@@ -4093,6 +4264,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "89634408f0ce5803119015ce93708d771ef48149ad9af23d57e371ec03750dad",
+ "mutants_hash": "eb0fed4aafc47fb68fe66990a03d4c6e87991e311c5b999cc1b0bdcedbda3a5b",
  "schema": 1
 }
