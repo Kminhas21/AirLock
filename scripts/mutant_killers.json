@@ -634,6 +634,15 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FR15 time while the page was frozen counts as standing still": {
+   "hash": "03e17e4c9c48bc483a24387a9c2804152918ccc56dfbfc82864630e2c676c671",
+   "killers": [
+    "frontend/src/lib/clickGuard.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "FR2 a mouse click on a button that has not settled is accepted": {
    "hash": "bea668642cbbc01e27ef2a8899f1d2bac7486e5e4cf8a07200fba64dae3e1211",
    "killers": [
@@ -4246,6 +4255,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "ae4a9b3810fa820284234b2cda2094869f27e0a8db10b8d7da1cbaf50eb45a7a",
+ "mutants_hash": "241e9e921dd84356ce475363b54968f8675b8d130787523bb3dcc2cdd6735f59",
  "schema": 1
 }
