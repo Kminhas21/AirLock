@@ -278,17 +278,36 @@ def _parse_secrets(where: str, raw: Any, errors: list[str]) -> dict:
     return out
 
 
+MIN_SECRET_LINE = 4      # a line of a multi-line secret this long or longer is secret on its own ("}" is not)
+
+
 def scrub(text: str, values) -> str:
-    """Replace every secret VALUE in `text` (longest first) so it can be logged / sent to the hub."""
-    for v in sorted((v for v in values if v), key=len, reverse=True):
+    """Replace every secret VALUE in `text` (longest first) so it can be logged / sent to the hub. Each line of a multi-line value (a PEM key)
+    is replaced on its own too: stderr arrives line by line, and a text may show the value with other line ends. Scrub BEFORE cutting a
+    text: what is left of a value that was cut in two is not recognised (D45)."""
+    parts = {v for v in values if v}
+    parts |= {x.strip() for v in parts for x in v.splitlines() if len(x.strip()) >= MIN_SECRET_LINE and x.strip() != v}
+    for v in sorted(parts, key=len, reverse=True):
         text = text.replace(v, "[REDACTED]")
     return text
+
+
+def _no_duplicate_keys(pairs: list) -> dict:
+    """json's default keeps the LAST of two equal keys, silently: a second "sandbox": null would drop the first one."""
+    out: dict = {}
+    for k, v in pairs:
+        if k in out:
+            raise ConfigError(f"duplicate key {k!r}")
+        out[k] = v
+    return out
 
 
 def load_config_file(path: str, **overrides: Any) -> ProxyConfig:
     try:
         with open(path, encoding="utf-8") as f:
-            raw = json.load(f)
+            raw = json.load(f, object_pairs_hook=_no_duplicate_keys)
+    except ConfigError as e:
+        raise ConfigError(f"config {path!r}: {e}") from None
     except OSError as e:
         raise ConfigError(f"cannot read config {path!r}: {e.strerror or e}") from None
     except (json.JSONDecodeError, UnicodeDecodeError) as e:

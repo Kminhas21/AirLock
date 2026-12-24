@@ -389,3 +389,27 @@ async def test_startup_refuses_a_required_sandbox_whose_worker_reports_no_status
             await p.start_downstreams(stack)
     finally:
         await stack.aclose()
+
+
+async def test_a_worker_error_and_result_are_scrubbed_before_they_are_cut(w, monkeypatch):
+    """D45 F4: a multi-line secret in an MCP error message (agent and hub), through the real call path."""
+    pem = "-----BEGIN KEY-----\nMIIEvQIBADANsecret\nabcdefSECRETLINE2\n-----END KEY-----"
+    monkeypatch.setenv("HOST_API_KEY", pem)
+    c = cfg(w, "per_call", secrets={"API_KEY": {"from_env": "HOST_API_KEY", "tools": ["pid", "echo_secret"]}})
+    p, stack = await running(c, Link(POLICY_READ))
+    real = p.open_session
+
+    @asynccontextmanager
+    async def raising(sc, **kw):
+        raise MCPError(-32602, "bad key " + pem + " " + "x" * 600)
+        yield                                                          # pragma: no cover
+    try:
+        await p.call("echo_secret", {"path": str(w / "a.txt")})
+        p.open_session = raising
+        res = await p.call("pid", {"path": str(w / "a.txt")})
+    finally:
+        p.open_session = real
+        await stack.aclose()
+    for shown in (text(res), repr(p.link.results)):
+        assert "MIIEvQ" not in shown and "SECRETLINE2" not in shown and "[REDACTED]" in shown
+    assert len(p.link.results) == 2

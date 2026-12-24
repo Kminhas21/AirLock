@@ -150,9 +150,15 @@ def _error(text: str) -> types.CallToolResult:
     return types.CallToolResult(content=[types.TextContent(text=text)], is_error=True)
 
 
-def _summary(res: types.CallToolResult) -> str:
+def _safe_summary(text: str, values, limit: int = 300) -> str:
+    """Scrubbed, THEN one line of at most `limit` characters (a secret cut in two or with its line breaks gone is not recognised any more);
+    scrubbed again, because joining lines can complete a value that has a space where the text had a line break."""
+    return scrub(summarize(scrub(text, values), limit), values)
+
+
+def _summary(res: types.CallToolResult, values=()) -> str:
     parts = [c.text for c in res.content if isinstance(c, types.TextContent)]
-    return summarize(" ".join(parts) or f"[{len(res.content)} non-text content block(s)]")
+    return _safe_summary(" ".join(parts) or f"[{len(res.content)} non-text content block(s)]", values)
 
 
 class Proxy:
@@ -436,7 +442,7 @@ class Proxy:
             if isinstance(e, TimeoutError):
                 timed_out = True
             elif isinstance(e, MCPError):
-                msg = scrub(summarize(e.error.message, 500), vals)
+                msg = _safe_summary(e.error.message, vals, 500)
                 await self._send_result(call_id, "error", msg[:300], snaps, sent)
                 return _error(f"Downstream server {sc.name!r} returned an error: {msg}")
             else:
@@ -450,7 +456,7 @@ class Proxy:
         if timed_out:
             await self._send_result(call_id, "error", "worker timed out", snaps, sent)
             return _error(f"Downstream server {sc.name!r}: worker timed out")
-        await self._send_result(call_id, "error" if res.is_error else "ok", scrub(_summary(res), vals), snaps, sent)
+        await self._send_result(call_id, "error" if res.is_error else "ok", _summary(res, vals), snaps, sent)
         return res
 
     def _take_snapshots(self, write_grants: list, args: dict, call_id: str) -> list:
