@@ -907,7 +907,9 @@ revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / 
 Problem: an audit of the docs against the running code found the README quick start crashing (`server/requirements.txt` lacked numpy and scikit-learn,
 which `main.py` imports), no path from the README to a first approval, docs saying the server downloads MiniLM (it loads local files only), a
 denied-effect walkthrough that used one proxy session per call, and `docker-compose.yml` silently dropping settings the docs tell you to set.
-Decision: `server/requirements.txt` declares what the server imports at startup. Compose passes the documented settings as `${NAME:-}`; empty means unset.
+Decision: `server/requirements.txt` declares what the server imports at startup. Compose passes the settings of `.env.example`
+(and the log level, health detail, monitor threshold, identity re-check) as `${NAME:-}`; empty means unset. Not passed: variables a webhook names in
+`secret_env` (docs/DOCKER.md says how). `SENTINEL_POLICY_WRITABLE` needs the policy in the data volume. Not run here: a real `docker compose up`.
 The README says what the product is and gives one path to a first approval; the settings and monitor reference moved to `docs/configuration.md`.
 COURSE, HANDOFF and PROPOSALS keep their text with a scope note and corrected false statements.
 Tests: tests/test_requirements_declared.py (imports recorded while `main` is imported, against what that requirements file installs),

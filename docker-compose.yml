@@ -31,9 +31,15 @@ services:
       SENTINEL_REGISTRY: ${SENTINEL_REGISTRY:-}                 # a path INSIDE the container: mount the file (docs/DOCKER.md)
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}               # demo agent (Session tab) only
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}                     # localhost here is the container itself
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}                     # localhost here is the container itself: use host.docker.internal
       SENTINEL_DEFAULT_MODEL: ${SENTINEL_DEFAULT_MODEL:-}
+      SENTINEL_LOG_LEVEL: ${SENTINEL_LOG_LEVEL:-info}
+      SENTINEL_HEALTH_DETAIL: ${SENTINEL_HEALTH_DETAIL:-}
+      SENTINEL_MONITOR_THRESHOLD: ${SENTINEL_MONITOR_THRESHOLD:-}
+      SENTINEL_IDENTITY_RELOAD_S: ${SENTINEL_IDENTITY_RELOAD_S:-}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"     # Docker Desktop has this name; Docker Engine on Linux needs it spelled out
     volumes:
       - sentinel-data:/var/lib/sentinel
     read_only: true

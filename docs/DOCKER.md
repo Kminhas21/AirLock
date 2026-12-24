@@ -10,8 +10,16 @@ open http://localhost:8080  # open the Inbox tab, paste the admin token, click S
 docker compose --profile demo run --rm demo-agent    # a fake agent asks to write a file; decide it in the Inbox
 ```
 
-Compose passes the settings listed in `.env.example` to the hub; any other variable in `.env` never reaches the container. For a registry monitor, mount the
-file with a `docker-compose.override.yml` and point `SENTINEL_REGISTRY` at the path inside the container:
+Compose passes the settings listed in `.env.example` to the hub; any other variable in `.env` never reaches the container (for example the variable a
+signed webhook channel names in `secret_env`: add it with an override file, as below). Compose also reads your SHELL: an exported `OPENROUTER_API_KEY` reaches
+the hub too, and then every live run of the demo agent spends it.
+
+"Always allow / deny / ask" buttons need a policy file the hub can write, in the data volume (the rest of the container is read-only):
+```
+docker compose run --rm -w /app/server sentinel python -m policy_cli init /var/lib/sentinel/policy.json
+# then in .env: SENTINEL_POLICY=/var/lib/sentinel/policy.json and SENTINEL_POLICY_WRITABLE=1, and `docker compose up -d`
+```
+For a registry monitor, mount the file with a `docker-compose.override.yml` and point `SENTINEL_REGISTRY` at the path inside the container:
 
 ```yaml
 services:

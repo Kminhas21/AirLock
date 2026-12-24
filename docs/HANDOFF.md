@@ -57,7 +57,7 @@ pip install -r requirements-dev.txt
 cd server && OPENROUTER_API_KEY=... uvicorn main:app --port 8080     # backend
 cd frontend && npm ci && npm run dev                                  # UI on :5173
 # no key? pick "Recorded demo (no API key)" on the Session tab
-scripts/verify.sh                                                     # everything, exit 0 = green
+scripts/verify.sh                                                     # all but the weekly research stages (GATE_TIER=weekly), exit 0 = green
 ```
 Config: `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `SENTINEL_DEFAULT_MODEL`, `SENTINEL_WS_TOKEN`, `SENTINEL_ALLOWED_ORIGINS`, `SENTINEL_GATE_TIMEOUT_S` (default 300), `SENTINEL_EMBEDDER`; frontend `VITE_SENTINEL_WS_URL`, `VITE_SENTINEL_WS_TOKEN`.
 
