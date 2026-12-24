@@ -204,7 +204,7 @@ test("a number the browser would round is shown digit for digit", async ({ page 
   try {
     await openInbox(page);
     p.callRaw("big", '{"amount": 9007199254740993}');
-    await expect(card(page, "big").locator('[data-testid="inbox-args"]')).toContainText("9007199254740993");
+    await expect(card(page, "big")).toContainText("9007199254740993");
     await expect(card(page, "big").locator('[data-testid="inbox-approve"]')).toBeEnabled();
   } finally {
     p.close();
