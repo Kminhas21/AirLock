@@ -27,7 +27,8 @@ NAMES = ["path", "paths", "Path", "PATH", "file_path", "filePath", "FilePath", "
 
 SHAPES = [{}, {"file_path": "/a"}, {"opts": {"path": "/a"}}, {"opts": {"mode": "r"}}, {"list": [{"file": "/a"}, 1, None]},
           {"paths": ["/a", "/b", 3]}, {"Path": None}, {"x": {"y": {"z": {"targetDir": "/d"}}}}, {"text": "/etc/passwd"},
-          {"path": {"a": "/x"}}, {"paths": [["/a"]]}, {"k": list(range(50))}]
+          {"path": {"a": "/x"}}, {"paths": [["/a"]]}, {"k": list(range(50))},
+          {"max_folders": 5, "include_filenames": True, "mail_folder": "INBOX", "output_folder": "/a", "sub_folders": 3, "filepath_list": ["/a"], "folder_name": 5}]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -40,6 +41,7 @@ def test_the_bounds_are_the_hubs():
     assert (confine.MAX_DEPTH, confine.MAX_PATH_WALK) == (P.MAX_DEPTH, P.MAX_PATH_WALK)
     assert confine.PATH_SLOTS == P.PATH_SLOTS and confine.WRITER_PATH_KEYS == P.WRITER_PATH_KEYS
     assert confine._PATH_VALUED == P._PATH_VALUED and confine._PATH_VALUED_END == P._PATH_VALUED_END
+    assert confine._PATH_NAME_END == P._PATH_NAME_END and confine._NOT_A_PATH.pattern == P._NOT_A_PATH.pattern
     assert confine._CAMEL.pattern == P._CAMEL.pattern
 
 

@@ -150,7 +150,7 @@ def test_a_confined_key_whose_value_no_grant_can_name_asks(args):
 # --------------------------------------------------------------------------- D45 F5: <something>_filename / _folder / _filepath and plurals
 @pytest.mark.parametrize("name", ["output_filename", "input_filename", "old_filename", "new_filename", "output_folder", "log_filepath", "output_filenames",
                                   "input_folders", "source_filepaths", "output_file_name", "outputFileName", "newFilename", "outputFolder", "file_names",
-                                  "source_directories", "output_filename2"])
+                                  "source_directories", "output_filename2", "folder_name", "foldername", "target_folder_name", "filepath_list", "file_list"])
 def test_compound_file_and_folder_names_are_path_valued(name):
     assert P.is_path_valued((name,)) and P.is_path_valued(("opts", name)), name
     assert floor(NONE, {name: "/root/.bashrc"}).verdict == "ask", name
@@ -159,3 +159,15 @@ def test_compound_file_and_folder_names_are_path_valued(name):
 @pytest.mark.parametrize("name", ["filename_pattern", "folderless", "profile", "tax_profile", "manifold", "filed"])
 def test_names_that_only_contain_file_or_folder_are_not(name):
     assert not P.is_path_valued((name,)), name
+
+
+@pytest.mark.parametrize("args", [{"include_filenames": True}, {"show_filenames": "yes"}, {"print_filenames": 1}, {"max_folders": 5}, {"max_folders": "5"},
+                                  {"mail_folder": "INBOX"}, {"email_folder": "INBOX"}, {"includeFilenames": "true"}, {"sub_folders": True}, {"batch_folders": 3}])
+def test_switches_counts_and_mailboxes_are_no_paths(args):
+    assert P.path_values(args) == ([], True) and pol(default="allow").evaluate_call("fs", "t", args, confinable=True).verdict == "allow"
+
+
+def test_a_number_in_a_plain_path_argument_still_asks():
+    """Fail closed as before: a server may open a file called 5. Only the compound names of D45 are ambiguous."""
+    for args in ({"path": 5}, {"file_path": 5}, {"source_path": 5}, {"filename": 5}):
+        assert pol(default="allow").evaluate_call("fs", "t", args, confinable=True).verdict == "ask", args
