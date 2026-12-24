@@ -821,6 +821,7 @@ FRONTEND_MUTANTS = [
      '=> settled || clickDetail === 0;', '=> settled || clickDetail >= 0;', 1),
     ('FR3 a move of a deciding button is not noticed', 'frontend/src/lib/clickGuard.ts',
      'return { ...place, since: own ? prev.since : now };', 'return { ...place, since: prev.since };', 1),
+    ("FR13 Approve stays on for a number the browser rounded", "frontend/src/components/Inbox.tsx", "const unseen = hiddenChars > 0 || inexact !== null;", "const unseen = hiddenChars > 0;", 1),
     ("FR11 a button that just appeared counts as settled (a new call takes a cancelled one's click)", 'frontend/src/lib/clickGuard.ts',
      'if (prev === undefined) return { ...place, since: now };', 'if (prev === undefined) return { ...place, since: -Infinity };', 1),
     ("FR12 scroll clamping by the browser counts as the operator's own scrolling", 'frontend/src/lib/clickGuard.ts',

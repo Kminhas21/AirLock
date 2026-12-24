@@ -25,7 +25,7 @@
   the live card shows the CURRENT call's arguments in full on purpose: you must see exactly what you approve.
 - **Deny with a reason**: type a reason next to Deny (max 200 characters). The agent receives `Denied by SENTINEL: human (operator note: <your text>)`, so it can adapt ("use /project instead").
   Your note is also logged and shown in the history. It is shown to the agent as plain text; do not paste secrets.
-- Approve and "Always allow" are off while part of the arguments is not shown (over-long arguments): nobody can approve what they could not read. Deny still works.
+- Approve and "Always allow" are off while part of the arguments is not shown (over-long arguments): nobody can approve what they could not read. The same when the browser cannot show a value exactly (a very large number). Deny still works.
 - **Make it standing** (only if the backend runs with `SENTINEL_POLICY=<file>` AND `SENTINEL_POLICY_WRITABLE=1`): "Always allow like this", "Always deny", "Always ask". A confirm step states the scope in words:
   *exact arguments*, *this tool under the same folder*, or (deny/ask only) *this tool, any arguments*. "Always allow ... under the same folder" is offered
   for a call with exactly one path argument (a string, or a list with one entry); with two (a copy's source and target), a list of two or a nested

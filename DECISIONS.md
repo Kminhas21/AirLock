@@ -922,7 +922,8 @@ App owns both sockets for the life of the page; tab badges, `document.title` and
 sockets open, a revocation can reach the Inbox socket first and drop the shared credential: `clear("rejected")` lets a signed-in Session socket
 wait for the server's own verdict (D43 "revoked") instead of closing itself as a lost connection; a sign-out still closes it at once.
 Sign-out, sign-in and `auth_error` empty the Inbox store, and sign-in / sign-out the Session tab's last run. "Unknown while disconnected" until a snapshot. "Always allow" is off while arguments are truncated, as Approve.
-Deny notes and the run form live above the tabs. The graph centres the waiting call at >= 80 % instead of fitting everything.
+Both are also off when the browser cannot show the arguments exactly (an integer above
+2^53 or a number that overflows, nesting it cannot print): the card says so. Deny notes and the run form live above the tabs. The graph centres the waiting call at >= 80 % instead of fitting everything.
 Server: `/health` (public view) gains `demo_agent: {live: bool}` (is any model configured; no names, no key material); the no-model error names
 the two settings and the recorded demo; `/health` CORS follows SENTINEL_ALLOWED_ORIGINS (it was a fixed localhost list), GET only.
 Limits: the 600 ms rule protects against a click already in flight, not against approving without reading; a button that kept moving would keep
@@ -930,7 +931,7 @@ refusing the mouse (the keyboard still works), which fails closed. A server whos
 is treated as "unknown": live is offered and the old error path applies. The recorded demo does not react to decisions, and says so.
 Tests: vitest (inboxRoute, clickGuard, viewTabs, graphView, serverInfo, sessionSocket, stores, TaskInput, Inbox, NodeDetail);
 tests/server/test_first_run.py; browser: e2e/first-run.spec.ts (stage "browser e2e"), e2e/inbox-safety.spec.ts (stage "browser inbox"),
-e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR12.
+e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR13.
 
 ## D48: onboarding: a first visit explains itself, in the page
 Problem: nothing in the UI said what the product is, where a call to approve would appear, or how to connect an agent; that was only in the docs.
