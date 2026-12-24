@@ -907,6 +907,7 @@ FRONTEND_MUTANTS = [
     ('FR3 a move of a deciding button is not noticed', 'frontend/src/lib/clickGuard.ts',
      'return { ...place, sizedAt, since: pureScroll ? prev.since : now };', 'return { ...place, sizedAt, since: prev.since };', 1),
     ("FR14 the card shows the number the browser rounded", "frontend/src/components/Inbox.tsx", "argsView(call.args, call.args_text)", "argsView(call.args)", 1),
+    ("FR15 time while the page was frozen counts as standing still", "frontend/src/lib/clickGuard.ts", "time += Math.min(Math.max(0, now - last), MAX_STEP_MS);", "time += Math.max(0, now - last);", 1),
     ("FR13 Approve stays on for a number the browser cannot hold", "frontend/src/components/Inbox.tsx", "const unseen = hiddenChars > 0 || inexact !== null;", "const unseen = hiddenChars > 0;", 1),
     ("FR11 a button that just appeared counts as settled (a new call takes a cancelled one's click)", 'frontend/src/lib/clickGuard.ts',
      'if (prev === undefined) return { ...place, since: now, sizedAt: now };', 'if (prev === undefined) return { ...place, since: -Infinity, sizedAt: now };', 1),

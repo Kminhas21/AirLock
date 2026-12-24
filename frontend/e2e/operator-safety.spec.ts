@@ -14,7 +14,9 @@ test("Confirm of a standing rule: the one that slides under the mouse does not g
     await page.click('[data-testid="tab-inbox"]');
     const card = (id: string) => page.locator(`[data-testid="inbox-pending"][data-call="${id}"]`);
     p.call("A", { path: "/tmp/a" }, "read_file");
+    await expect(card("A")).toBeVisible(); // two calls sent at once can be listed in either order
     p.call("B", { path: "/etc/x" }, "delete_file");
+    await expect(card("B")).toBeVisible();
     for (const id of ["A", "B"]) await card(id).locator('[data-testid="inbox-rule-allow"]').click();
     await page.waitForTimeout(800);
     const before = file();

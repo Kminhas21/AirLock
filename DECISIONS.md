@@ -970,7 +970,8 @@ clamping the scroll, a standing-rule Confirm (one stray click wrote an ALLOW int
 same pixels. Exempt: a pure scroll (the offset changed, the size of nothing around
 the button did), and keyboard / assistive-technology clicks (`detail` 0), which follow focus. The second review beat the second version too: it
 excused moves for 300 ms after any wheel or key, and a clamp in that window approved the wrong call; and it judged a click at release, so a slow
-press outwaited it. Now geometry decides, the button must have settled when it was PRESSED, and a page that was hidden starts over.
+press outwaited it. Now geometry decides, the button must have settled when it was PRESSED, a page that was hidden starts over, and time while the page was
+frozen does not count (seen in the gate: a chart froze it for 0.5 s, and the graph was centred right after).
 App owns both sockets for the life of the page; tab badges, `document.title` and one polite live region count what waits. With both
 sockets open, a revocation can reach the Inbox socket first and drop the shared credential: `clear("rejected")` lets a signed-in Session socket
 wait for the server's own verdict (D43 "revoked") instead of closing itself as a lost connection; a sign-out still closes it at once.
@@ -985,7 +986,7 @@ refusing the mouse (the keyboard still works), which fails closed. A server whos
 is treated as "unknown": live is offered and the old error path applies. The recorded demo does not react to decisions, and says so.
 Tests: vitest (inboxRoute, clickGuard, viewTabs, graphView, serverInfo, sessionSocket, stores, TaskInput, Inbox, NodeDetail);
 tests/server/test_first_run.py; browser: e2e/first-run.spec.ts (stage "browser e2e"), e2e/inbox-safety.spec.ts (stage "browser inbox"),
-e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR14.
+e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR15.
 
 ## D47: docs-reality: the documented first run works, and documented settings reach the process
 Problem: an audit of the docs against the running code found the README quick start crashing (`server/requirements.txt` lacked numpy and scikit-learn,

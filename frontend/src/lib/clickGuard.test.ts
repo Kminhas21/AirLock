@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptsClick, isSettled, observe, SETTLE_MS, type Place } from "./clickGuard";
+import { acceptsClick, isSettled, observe, responsiveClock, SETTLE_MS, type Place } from "./clickGuard";
 
 const at = (top: number, contentTop = top, size = 1, left = 10): Place => ({ top, left, contentTop, size });
 
@@ -34,6 +34,18 @@ describe("click guard", () => {
   it("a card that shifts within the content while it scrolls is a move", () => {
     const s = observe(undefined, at(357, 750), 0);
     expect(observe(s, at(100, 400), 5000).since).toBe(5000);
+  });
+  it("time while the page was frozen does not count: nobody saw the button standing there", () => {
+    let real = 0;
+    const clock = responsiveClock(() => real);
+    const s = observe(undefined, at(100), clock());
+    real += 5000; // one long task
+    expect(isSettled(s, clock())).toBe(false);
+    for (let i = 0; i < SETTLE_MS / 50; i++) {
+      real += 50;
+      clock();
+    }
+    expect(isSettled(s, clock())).toBe(true);
   });
   it("only the mouse waits", () => {
     expect(acceptsClick(false, 1)).toBe(false);

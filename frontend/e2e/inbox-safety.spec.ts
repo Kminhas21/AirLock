@@ -199,6 +199,37 @@ test("with a full list the page stays usable when a call goes", async ({ page })
   }
 });
 
+test("a button painted after the page froze still has to wait", async ({ page }) => {
+  const p = await fakeProxy("safe-freeze");
+  try {
+    await openInbox(page);
+    // freeze the page for a second right after the card is put in, before it is painted
+    await page.evaluate(() => {
+      const seen = new MutationObserver(() => {
+        if (!document.querySelector('[data-call="f1"]')) return;
+        seen.disconnect();
+        setTimeout(() => {
+          const end = performance.now() + 1000;
+          while (performance.now() < end);
+          const b = document.querySelector('[data-call="f1"] [data-testid="inbox-approve"]')!.getBoundingClientRect();
+          (window as unknown as { __at: number[] }).__at = [b.x + b.width / 2, b.y + b.height / 2];
+        }, 0);
+      });
+      seen.observe(document.body, { childList: true, subtree: true });
+    });
+    p.call("f1");
+    const at = (await (await page.waitForFunction(() => (window as unknown as { __at?: number[] }).__at)).jsonValue())!;
+    await page.mouse.click(at[0], at[1]);
+    await page.waitForTimeout(300);
+    expect(p.decisions.f1).toBeUndefined();
+    await page.waitForTimeout(700);
+    await page.mouse.click(at[0], at[1]);
+    await expect.poll(() => p.decisions.f1?.decision).toBe("approve");
+  } finally {
+    p.close();
+  }
+});
+
 test("a number the browser would round is shown digit for digit", async ({ page }) => {
   const p = await fakeProxy("safe-digits");
   try {

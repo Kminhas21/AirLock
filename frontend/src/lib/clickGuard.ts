@@ -13,6 +13,21 @@ const EPSILON_PX = 2;
 /** Moves are also looked for when nothing announced them (scroll clamping, a resized panel). Noticing late only waits longer. */
 const SAMPLE_MS = 50;
 
+/** A longer gap between two samples was a frozen page: nobody saw it, and what was due meanwhile (centring the graph) moves the buttons next. */
+const MAX_STEP_MS = 3 * SAMPLE_MS;
+
+/** A clock that runs only while the page is responsive. */
+export function responsiveClock(real: () => number): () => number {
+  let last = real();
+  let time = 0;
+  return () => {
+    const now = real();
+    time += Math.min(Math.max(0, now - last), MAX_STEP_MS);
+    last = now;
+    return time;
+  };
+}
+
 export const GUARDED = "[data-guard] button";
 
 export interface Place {
@@ -62,7 +77,7 @@ function surroundings(el: Element | null, cache: Map<Element, { scroll: number; 
 }
 
 /** Guards `doc` until the returned function is called. aria-disabled marks a button that is not accepting the mouse yet. */
-export function installClickGuard(doc: Document, clock: () => number = () => performance.now()): () => void {
+export function installClickGuard(doc: Document, clock: () => number = responsiveClock(() => performance.now())): () => void {
   let seen = new WeakMap<Element, Seen>();
   let press: { button: Element; settled: boolean } | null = null;
 
