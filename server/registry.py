@@ -283,7 +283,7 @@ def _loose_url(s: str, schemeless_ok: bool, is_address: bool = False) -> dict | 
     return _url_dict(scheme, host, pm.group(2) or None if pm else None, re.sub(r"\s", "%20", parts.group(2)))
 
 
-_C0 = "".join(map(chr, range(33)))      # control characters and space: a browser-style parser drops them in front of a URL
+_C0 = "".join(map(chr, range(33)))      # control characters and space: a browser-style parser drops them around a URL
 _WEB_SCHEME_START = re.compile(r"(https?|wss?|ftp):/*", re.I)
 
 
@@ -307,9 +307,9 @@ def _no_dots(p: dict) -> dict:
 def _url_readings(s: str, schemeless_ok: bool = True, is_address: bool = False) -> list[dict]:
     """Every way a common client reads the URL `s` ([]: none finds a host).  Parsers disagree about backslashes, whitespace and dot
     segments; where they do, ALL readings are destinations, so a lookalike cannot hide behind the reading we happen to use."""
-    s = s.strip()
+    s = s.strip().strip(_C0)
     p = _parse_strict(s, schemeless_ok, is_address)
-    b = _browser_form(s).lstrip(_C0)
+    b = _browser_form(s)
     got = [p] if p else [_loose_url(s, schemeless_ok, is_address), _loose_url(b, schemeless_ok, is_address)]
     if not p and (m := _WEB_SCHEME_START.match(b)):                # http:/host, https:host, http:///host: any number of slashes
         got.append(_loose_url(f"{m.group(1)}://{b[m.end():]}", False, is_address))

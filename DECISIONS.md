@@ -988,8 +988,8 @@ Seven findings of the second policy / registry / proxy review, each fixed test-f
   In an address field an ideographic full stop always continues the host.
   **Every spelling of a web URL.** A browser-style parser reads `http:/3405803783`, `https:3405803783` and `ht<tab>tp:...` as a URL; an address field sent only `://` and a leading `//`
   to the URL reader, so next to an internal address those were allowed, and `http:\\3405803783\@team.com` read as team.com. Found by comparing the reader with Node's parser on generated
-  strings, not by hand-written cases; `test_no_spelling_of_an_outside_url_is_allowed_in_an_address_field` keeps the product of schemes, slashes, hosts and disguises (12,600 calls, 5,135 of them
-  allowed before). Mutants PR115-PR118. A bare number (`3405803783`) in `to` is still no destination: it is an id or a phone number.
+  strings, not by hand-written cases; `test_no_spelling_of_an_outside_url_is_allowed_in_an_address_field` keeps the product of schemes, slashes, hosts and disguises (15,750 calls; of the first 12,600, 5,135 were
+  allowed before). Mutants PR115-PR119. A bare number (`3405803783`) in `to` is still no destination: it is an id or a phone number.
   Limits, all found in review. Read as team.com though a client may go elsewhere, free text only: `http://team.com中.☃`, and `http://team.com中'@3405803783` (the URL pattern
   stops at a quote or `}`; without `中` older versions did the same). Denied though harmless: a URL with an `@` in `to` (`postgres://app:pw@localhost/db`: it is read as an
   address too), a second address behind a URL in `to`, and an internal URL with `→`, `–`, `～`, `•`, `»` or `。（` right behind it.
