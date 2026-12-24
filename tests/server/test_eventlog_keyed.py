@@ -188,6 +188,7 @@ class TestRebuiltChainWithoutTheKey:
         """Before the fix, records after the last checkpoint were authenticated by nothing: flip the last denial there."""
         path, s = build(tmp_path, every=1000, close=False)              # no automatic checkpoint: the whole log is a tail
         s._conn.close()                                                  # crash: no final checkpoint
+        s._unlock()                                                       # (the kernel drops a dead process's lock)
         assert not any(r[4] == "checkpoint" for r in rows(path))
         rebuild(path, flip_denials_drop_checkpoints, keep_macs=True)
         r = verify_file(path, key=KEY)

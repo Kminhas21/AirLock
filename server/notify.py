@@ -260,11 +260,11 @@ class Notifier:
         self._busy_wait = busy_wait_s
         self._sem = asyncio.Semaphore(max_inflight)
         self._env = env
-        self._breakers: dict[str, _Breaker] = {}
+        self._breakers: dict[tuple, _Breaker] = {}      # (tenant, Channel) -> breaker: a channel NAME is not unique (D44, H5)
 
     # circuit breaker ----------------------------------------------------------------------------------------------
-    def _allow(self, name: str) -> bool:
-        b = self._breakers.get(name)
+    def _allow(self, key: tuple) -> bool:
+        b = self._breakers.get(key)
         if b is None or b.opened_at is None:
             return True
         if self._clock() - b.opened_at < self._open_s:
@@ -274,18 +274,18 @@ class Notifier:
         b.probing = True
         return True
 
-    def _record(self, name: str, ok: bool) -> None:
-        b = self._breakers.setdefault(name, _Breaker())
-        b.probing = False
+    def _record(self, key: tuple, ok: bool) -> None:
         if ok:
-            b.failures, b.opened_at = 0, None
+            self._breakers.pop(key, None)       # closed: only failing channels are remembered
             return
+        b = self._breakers.setdefault(key, _Breaker())
+        b.probing = False
         b.failures += 1
         if b.opened_at is not None or b.failures >= self._threshold:
             b.opened_at = self._clock()     # (re)open
 
-    def circuit_state(self, name: str) -> str:
-        b = self._breakers.get(name)
+    def circuit_state(self, channel: Channel, tenant: "str | None" = None) -> str:
+        b = self._breakers.get((tenant, channel))
         if b is None or b.opened_at is None:
             return "closed"
         return "open" if self._clock() - b.opened_at < self._open_s else "half_open"
@@ -310,27 +310,30 @@ class Notifier:
             return NotifyResult(False, None, "secret_unavailable", 0)
         if _url_problems(channel.url, channel.allow_private, channel.allow_http_loopback):
             return NotifyResult(False, None, "invalid", 0)
-        if not self._allow(name):
+        # tenant + the whole channel config: one tenant's dead webhook never silences another's channel of the same name (H5), and a
+        # channel whose url was changed by an identity reload starts closed
+        key = (event.get("tenant") if isinstance(event.get("tenant"), str) else None, channel)
+        if not self._allow(key):
             return NotifyResult(False, None, "circuit_open", 0)
         try:
-            await asyncio.wait_for(self._sem.acquire(), self._busy_wait)
-        except asyncio.TimeoutError:
-            self._release_probe(name)
-            return NotifyResult(False, None, "busy", 0)
-        try:
-            res = await self._attempts(channel, body, headers)
+            try:
+                await asyncio.wait_for(self._sem.acquire(), self._busy_wait)
+            except asyncio.TimeoutError:
+                return NotifyResult(False, None, "busy", 0)
+            try:
+                res = await self._attempts(channel, body, headers)
+            finally:
+                self._sem.release()
+            if res.reason not in ("secret_unavailable", "invalid"):
+                self._record(key, res.ok)
         finally:
-            self._sem.release()
-        if res.reason not in ("secret_unavailable", "invalid"):
-            self._record(name, res.ok)
-        else:
-            self._release_probe(name)
+            self._release_probe(key)            # every way out, a cancellation too: else no probe ever runs again (H9)
         if not res.ok:
             log.warning("notify channel=%s failed reason=%s status=%s attempts=%d", name, res.reason, res.status, res.attempts)
         return res
 
-    def _release_probe(self, name):
-        b = self._breakers.get(name)
+    def _release_probe(self, key: tuple) -> None:
+        b = self._breakers.get(key)
         if b is not None:
             b.probing = False
 

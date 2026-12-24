@@ -16,6 +16,8 @@ policy-test: policy errors; replay: no proposals), 2 unreadable file / bad argum
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
 import datetime
 import json
 import os
@@ -182,6 +184,16 @@ def cmd_rotate(ns) -> int:
     if not os.path.isfile(ns.db):
         print(f"REFUSED: cannot read {_safe(ns.db, 300)}: no such file; nothing was moved", file=sys.stderr)
         return 1
+    try:                                    # held until the new log is complete: no hub can have the log open, or open it, meanwhile
+        lock = EL.lock_log(ns.db)
+    except EL.EventLogError as e:
+        print(f"REFUSED: {_safe(e, 700)}; nothing was moved", file=sys.stderr)
+        return 1
+    with lock if lock is not None else contextlib.nullcontext():
+        return _rotate_locked(ns, key, lock)
+
+
+def _rotate_locked(ns, key, lock) -> int:
     try:                                    # fold the WAL in, then take the exclusive lock and KEEP it until the files are moved
         conn = sqlite3.connect(ns.db, timeout=1, isolation_level=None)
     except sqlite3.Error as e:
@@ -202,7 +214,7 @@ def cmd_rotate(ns) -> int:
         conn.close()
     try:
         store = EL.EventStore(ns.db, key=key)
-        store.open()
+        store.open(lock=lock)
         try:
             store.append("log_continues", payload={"previous_file": os.path.basename(dest), "head_seq": seq, "head_hash": h})
         finally:
@@ -260,7 +272,9 @@ def _describe(e: EL.Event) -> "list[str]":
     if e.kind == "call_proposed":
         lines = [f"{head} PROPOSED call {_safe(e.call_id, 80)}: {_safe(p.get('server'), 80)}.{_safe(p.get('tool'), 80)} "
                  f"args={_safe(p.get('args'), 300)} auto={_safe(p.get('auto'), 10)}"]
-        for a in p.get("alerts") or []:
+        if EL.field_truncated(p, "alerts"):
+            lines.append(f"      alerts: too large to store: {_safe(p.get('alerts'), 200)}")
+        for a in p.get("alerts") if isinstance(p.get("alerts"), list) else []:
             if isinstance(a, dict):
                 lines.append(f"      alert: {_safe(a.get('severity'), 20)} {_safe(a.get('trigger'), 60)} "
                              f"score={_safe(a.get('score'), 20)} threshold={_safe(a.get('threshold'), 20)} {_safe(a.get('message'), 200)}")
@@ -276,6 +290,8 @@ def _describe(e: EL.Event) -> "list[str]":
                 f"(reason {_safe(p.get('reason'), 40)}, by {_safe(p.get('actor'), 20)}){extra}"]
     if e.kind == "call_result":
         lines = [f"{head} RESULT call {_safe(e.call_id, 80)}: {_safe(p.get('status'), 20)} {_safe(p.get('summary'), 200)}"]
+        if EL.field_truncated(p, "writes"):
+            lines.append(f"      auto-written: the record was too large to store: {_safe(p.get('writes'), 200)}")
         for w in p.get("writes") if isinstance(p.get("writes"), list) else []:         # D32: an auto-allowed write: what, which inode, digests, the undo copy
             if isinstance(w, dict):
                 lines.append(f"      auto-written: {_safe(w.get('path'), 200)} (inode {_safe(w.get('dev'), 20)}:{_safe(w.get('ino'), 20)}, "
@@ -354,10 +370,12 @@ def run_policy_test(pol, store, registry=None, session=None) -> dict:
     for e in props:
         p = e.payload if isinstance(e.payload, dict) else {}
         server = p.get("server") if isinstance(p.get("server"), str) else ""
-        args = p.get("args")
+        args = None if EL.field_truncated(p, "args") else p.get("args")      # never judge the digest stub as if it were the call's arguments
         # as the hub decides it: the logged `confinable` (absent in logs from before D31 = false: path allows ask)
         d = pol.evaluate_call(server, p.get("tool"), args, confinable=p.get("confinable") is True,
                               write_confinable=p.get("write_confinable") is True, registry=registry, alerts_present=bool(p.get("alerts")))
+        if args is None and d.verdict == "allow":
+            d = dataclasses.replace(d, verdict="ask")             # the arguments are not known: never claim it would have been allowed
         dec = decisions.get((e.session_id, e.call_id))
         human = dec.get("decision") if isinstance(dec, dict) and dec.get("actor") == "human" else None
         label = {"approve": "ok", "deny": "violation"}.get(human, "unlabeled")
@@ -442,7 +460,8 @@ def run_replay(store, session, factory) -> dict:
     mon, calls, seen = factory.new_session(), [], {}
     for e in store.events(session_id=session):
         p = e.payload if isinstance(e.payload, dict) else {}
-        if e.kind == "call_proposed" and isinstance(p.get("args"), dict) and isinstance(p.get("tool"), str):
+        if e.kind == "call_proposed" and isinstance(p.get("args"), dict) and not EL.field_truncated(p, "args") \
+                and isinstance(p.get("tool"), str):
             alerts = [{"severity": a.get("severity"), "trigger": a.get("trigger"), "score": a.get("drift_score"), "threshold": a.get("threshold")}
                       for a in mon.on_proposal("", p["tool"], p["args"], str(e.call_id)) if isinstance(a, dict)]
             seen[e.call_id] = {"seq": e.seq, "tool": p["tool"], "args": p["args"], "decision": None, "actor": None, "alerts": alerts}

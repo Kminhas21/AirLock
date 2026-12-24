@@ -200,13 +200,13 @@ async def test_duplicate_decision_event_means_already_resolved_ignore():
     assert r.decisions() == [] and not r.ui.events("inbox_resolved") and r.hub.pending_count() == 0
 
 
-async def test_duplicate_call_proposed_event_is_ignored():
+async def test_duplicate_call_proposed_event_is_denied_as_a_duplicate():
     tl = Timeline()
     r = await make(tl, FakeStore(tl, dup=["call_proposed"])).start()
     await r.send(call())
-    await settle(50)
-    await asyncio.sleep(0.05)
-    assert r.decisions() == [] and not r.ui.events("inbox_pending") and r.hub.pending_count() == 0
+    await wait_for(lambda: r.decisions())
+    assert [(d["decision"], d["reason"]) for d in r.decisions()] == [("deny", "duplicate")]
+    assert not r.ui.events("inbox_pending") and r.hub.pending_count() == 0
 
 
 async def test_cancel_is_logged_exactly_once_as_a_system_decision():

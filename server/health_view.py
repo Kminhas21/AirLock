@@ -95,7 +95,7 @@ def health_status(*, monitor: object, requested_monitor: object, embedder: objec
 
     unavailable (HTTP 503: the hub cannot accept a proxy session at all):
       identity_unusable       SENTINEL_IDENTITY_FILE set but unusable: every inbox and proxy connection is refused
-      event_log_unavailable   SENTINEL_EVENT_LOG set but it did not open/verify (key changed, tampered, not writable):
+      event_log_unavailable   SENTINEL_EVENT_LOG set but it did not open/verify (key changed, tampered, not writable, open in another hub):
                               every proxy hello is refused (log_unavailable)
       event_log_write_failed  the LAST append to an open log failed: every hello is refused and every approval becomes
                               deny/log_unavailable until a write succeeds; the next hello retries, so it clears by itself
