@@ -2113,7 +2113,7 @@
    "tier": "push"
   },
   "PR105 registry: free text: http://team.com.<CJK> ends at team.com (another host)": {
-   "hash": "e41759efa26a46c1cf9f80e5b64a5843b2c595b6c3f45b1b90875fac97630a76",
+   "hash": "431ea06ed585b3da7ba31e0329c42050f300637ef18f107982e8606f49d9789e",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -2131,7 +2131,7 @@
    "tier": "push"
   },
   "PR107 registry: free text: a port behind the text does not make it a host": {
-   "hash": "905409184d4d2805afb5bea79e0b8a7d0b71c1f7db3a805ae13ffd9363b3fbc4",
+   "hash": "d80ca9dc1c40add5d9c2b230adc206bf1eb49ecc77d26f8f180b72c1d85ed9ea",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -2168,6 +2168,42 @@
   },
   "PR110 registry: python -c: a URL is cut like a sentence": {
    "hash": "ec29f5904cceeb9821836a50d55ba42f33010f19594e4086d8632e9e5abdddd6",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR111 registry: a sentence cut hides the host behind an '@' or a '%'": {
+   "hash": "c5ed7850db2ad48499855803714ad8112a442d20dae690e982ddc8c1d16bb0fc",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR112 registry: an invisible character hides the name behind a dot": {
+   "hash": "2682e388e989c3efa8c2945a6ba6d632a7649a5f2f35495d92fcc7dc214e9ba3",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR113 registry: closing punctuation behind an internal URL makes it external": {
+   "hash": "52492c68e228b06421497227759cb35de4a0c04c2f91cfefcf2d708a84dd1603",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR114 registry: a URL in `to` hides the address in it": {
+   "hash": "3708afc02f17a5a4b3c5da6d0a78f0f4ed355b50eac3bc44b3936cf0e8965263",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -2905,7 +2941,7 @@
    "tier": "push"
   },
   "PR86 registry: x@team.com<CJK>.evil.example ends at team.com": {
-   "hash": "b354df88d5a68795cc64672ce94aaedf58113f78b4f5a33f0a58ac26006d36ea",
+   "hash": "2a9b0be4284f9ed43ec6c7760258409517e0e86a18ff325e84b225ec35802928",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -2914,7 +2950,7 @@
    "tier": "push"
   },
   "PR87 registry: an address field: x@team.com. + a CJK top-level domain ends at team.com": {
-   "hash": "0f3f820eb204910be43812886f68270910902d7597ffe4b3ef50b29a75a7e291",
+   "hash": "55bdc765e6e5f2c716801cf0f82b0fd26a91b4c06b13f8e8e46dae4dc39ede36",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -5254,6 +5290,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "8c8402f33df604b2fc32704a8ee9c25c88ca5be29d56ef850f66d13f1e33e67c",
+ "mutants_hash": "325e148812813ca6c0a38521017064abcb3cf297564b0d3a14995cf7db4d80df",
  "schema": 1
 }
