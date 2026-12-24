@@ -11,8 +11,10 @@ SENTINEL_LOG_ANCHOR=/var/lib/sentinel/events.anchor   # optional; default <db>.a
 SENTINEL_LOG_RESULTS=1                                # optional: also store tool-output summaries (scrubbed); default stores status + length only
 ```
 The database file is created with mode 0600, and so is `<db>.lock` beside it: the hub holds an advisory lock (flock) on that file for as long as it has the
-log open, so a second hub on the same log refuses it (every proxy session gets `log_unavailable`, `/health` 503) and `rotate` / `migrate` refuse to run. The system drops
-the lock when the hub stops or crashes; the empty file stays (leave it there). The log needs a local disk that supports flock. Without `SENTINEL_EVENT_LOG` nothing is logged and nothing changes.
+log open, so a second hub on the same log is kept out (every proxy session gets `log_unavailable`, `/health` 503; it retries every 2 s and takes over once the
+first has closed the log) and `rotate` / `migrate` refuse to run. The system drops
+the lock when the hub stops or crashes; the empty file stays (leave it there). The log needs a local disk that supports flock.
+Do not run a hub or `rotate` / `migrate` on another hard link of the log: the lock goes by path (symbolic links are followed), so it cannot see that; the hub warns when the log has one. Without `SENTINEL_EVENT_LOG` nothing is logged and nothing changes.
 
 ## What is recorded (kinds)
 `log_open`, `proxy_hello` (servers, monitor mode, policy / registry digests, frozen-model hash), `call_proposed` (server, tool, redacted args, alerts, policy verdict and rule),
@@ -38,6 +40,7 @@ their size and sha256 (`_truncated` lists the replaced fields; only a payload of
 and tool output is not stored at all unless `SENTINEL_LOG_RESULTS=1`. Redaction is by key NAME and known VALUE: a secret in a differently-named field or in free text that does not match is stored. Review before logging sensitive systems.
 
 ## Tools (`cd server && python -m eventlog_cli ...`)
+Reading works beside a running hub. A log that was closed cleanly cannot be read from a directory you cannot write to (SQLite needs its `-shm` file there): copy it and its `.anchor` first.
 - `verify <db> [--key-env SENTINEL_LOG_KEY] [--anchor PATH]`: exit 0 ok, 1 tampering or problems (prints the first bad seq and every problem), 2 unreadable.
 - `migrate <db> [--key-env NAME] [--anchor PATH] [--accept-unsealed-tail]` (hub STOPPED; refused while a hub has the log open): upgrade a log written before per-record MACs (schema v1) in place; see "Upgrading" below. Exit 0 migrated or already current, 1 refused (nothing changed), 2 unreadable / bad arguments.
 - `show <db> --session S [--call C]`: readable timeline. `export <db> --jsonl [--session S]`: one JSON object per event.

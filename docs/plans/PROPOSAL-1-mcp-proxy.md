@@ -44,7 +44,7 @@ Access control for both sockets = the existing `check_ws_access` (Origin allow-l
   For `auto:true` calls the reply is `approve`/`auto` unless a monitor alerted, in which case the call is held for the human.
 ### Backend -> UI (`/inbox/ws`)
 - `{"event":"inbox_snapshot","sessions":[{"session_id":S,"servers":[...],"pending":[<inbox_pending without event>]}]}` on connect.
-- `{"event":"inbox_pending","session_id":S,"call_id":C,"server":..,"tool":..,"args":{..},"auto":bool,"alerts":[<alignment_alert dicts>],"deadline_s":300}`; `deadline_s` is the time LEFT when the frame was built (always > 0)
+- `{"event":"inbox_pending","session_id":S,"call_id":C,"server":..,"tool":..,"args":{..},"auto":bool,"alerts":[<alignment_alert dicts>],"deadline_s":300}`; `deadline_s` is the time LEFT when the frame was built (always > 0); optional `args_text`: the exact arguments as JSON text, present only when `args` holds an integer the browser would round (DECISIONS D44)
 - `{"event":"inbox_alert", ...alignment_alert fields..., "session_id":S,"call_id":C}` (alerts are computed BEFORE inbox_pending is sent, so
   normally they ride inside it; inbox_alert is for completeness).
 - `{"event":"inbox_resolved","session_id":S,"call_id":C,"server":..,"tool":..,"decision":"approve"|"deny","reason":..}`
