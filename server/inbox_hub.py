@@ -254,12 +254,48 @@ def parse_frame(raw: Any) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _exact_json(v: Any) -> bool:
+    """Can the browser be shown exactly this value? False for a lone surrogate (UTF-8 cannot carry it: the send fails), NaN / Infinity (not JSON:
+    the browser drops the whole frame) and nesting so deep that json could not encode it a few levels further down, inside a snapshot (D44)."""
+    try:
+        for _ in range(64):
+            v = [v]
+        json.dumps(v, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return True
+    except (ValueError, RecursionError):               # UnicodeEncodeError is a ValueError
+        return False
+
+
+def _displayable(v: Any, depth: int = 0) -> Any:
+    """A copy the browser can parse: lone surrogates become U+FFFD, NaN / Infinity their names, anything nested over 100 deep "[DEPTH]"."""
+    if isinstance(v, str):
+        return _SURROGATE.sub("\ufffd", v)
+    if isinstance(v, float):
+        return v if math.isfinite(v) else repr(v)
+    if isinstance(v, (dict, list, tuple)) and depth >= 100:
+        return "[DEPTH]"
+    if isinstance(v, dict):
+        return {_displayable(k, depth + 1) if isinstance(k, str) else k: _displayable(x, depth + 1) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_displayable(x, depth + 1) for x in v]
+    return v
+
+
+def _for_ui(payload: dict) -> dict:
+    """The last check before a UI: `payload` itself when the browser can parse it (always, for a call: _run_call_inner denied the others),
+    else a displayable copy. One odd string (an old log record, a monitor score) must never close every operator's Inbox."""
+    return payload if _exact_json(payload) else _displayable(payload)
+
+
 def _is_str(v: Any, limit: int, *, min_len: int = 0) -> bool:
     return isinstance(v, str) and min_len <= len(v) <= limit
 
 
 def _str_list(v: Any, max_items: int, max_len: int) -> bool:
-    return isinstance(v, list) and len(v) <= max_items and all(_is_str(x, max_len) for x in v)
+    return isinstance(v, list) and len(v) <= max_items and all(_is_str(x, max_len) for x in v) and _exact_json(v)
 
 
 class _Peer:
@@ -334,7 +370,8 @@ class _Pending:
     history: list = field(default_factory=list)
     earlier_denied: list = field(default_factory=list)
     cancelled: bool = False       # resolved by the proxy's proxy_cancel (not a human decision)
-    since: float = 0.0            # hub clock when the call became pending (age_s, escalation)
+    since: float = 0.0            # hub clock when the call became pending (age_s, escalation, deadline_s)
+    timeout_s: float = 0.0        # the gate timeout this call is held with (a later identity reload does not change it)
     escalation_level: int = 0
     operator: str | None = None   # principal id of the human who decided (identity mode)
     links: dict | None = None     # where symlinked path values lead, as the proxy resolves them (display only, D31)
@@ -479,6 +516,7 @@ class InboxHub:
         self._auth_audit: dict = {}
         self._channels: dict = {}
         self._channel_problems: set = set()
+        self._channels_of: Any = None      # the identity store both were filled from (H6)
         self._monitor_factory = monitor_factory
         self.sessions: _SessionMap = _SessionMap()
         self._uis: list[_Peer] = []
@@ -992,9 +1030,9 @@ class InboxHub:
     def pending_count(self) -> int:
         return sum(len(s.pending) for s in self.sessions.values())
 
-    def _pending_payload(self, p: _Pending, deadline_s: float | None = None) -> dict:
-        if deadline_s is None:
-            deadline_s = self._timeout_for(p.session)
+    def _pending_payload(self, p: _Pending) -> dict:
+        # what is LEFT: a snapshot can be sent long after the call was held (H7). Never <= 0: the Inbox reads that as "unknown" (300 s)
+        deadline_s = max(0.1, round(p.timeout_s - (self._clock() - p.since), 1))
         d = {"session_id": p.session.session_id, "call_id": p.call_id, "server": p.server, "tool": p.tool,
              "args": p.args, "auto": p.auto, "alerts": p.alerts, "deadline_s": deadline_s}
         if p.policy_mode:
@@ -1025,6 +1063,7 @@ class InboxHub:
             uis = list(self._uis)
         if not uis:
             return
+        payload = _for_ui(payload)
         results = await asyncio.gather(*(u.send(payload) for u in uis), return_exceptions=True)
         for u, ok in zip(uis, results):
             if ok is not True and u in self._uis:
@@ -1174,7 +1213,7 @@ class InboxHub:
 
     def _start_call(self, session: ProxySession, frame: dict) -> bool:
         call_id = frame.get("call_id")
-        if not _is_str(call_id, MAX_CALL_ID, min_len=1):
+        if not _is_str(call_id, MAX_CALL_ID, min_len=1) or not _exact_json(call_id):      # no reply could name it: the lost link is the deny
             logger.warning("inbox: proxy %s sent a proxy_call without a usable call_id; closing", session.session_id)
             return False
         # reserve (session_id, call_id) NOW, synchronously: two frames can never both pass the duplicate check
@@ -1243,6 +1282,14 @@ class InboxHub:
         if why is not None:
             logger.warning("inbox: session %s (agent %s) sent a call with server label %r %s; denied",
                            sid, session.agent_id if session.identity_mode else "-", server[:80], why)
+            await self._reply(session, call_id, "deny", "invalid")
+            return
+
+        # the human approves what the browser shows, the proxy runs what the agent sent: a call that cannot be shown EXACTLY is denied, never
+        # shown altered (D44, H1/H2)
+        if not _exact_json([tool, args]):
+            logger.warning("inbox: session %s sent a call whose tool name or arguments hold a lone surrogate, NaN / Infinity or extreme "
+                           "nesting (not valid JSON for the Inbox); denied", sid)
             await self._reply(session, call_id, "deny", "invalid")
             return
 
@@ -1331,7 +1378,9 @@ class InboxHub:
                                   "alerts": self._alert_records(alerts, call_secrets), "policy": policy_rec,
                                   "secrets_used": secrets_used, **res_fields,
                                   **({"tenant": session.tenant} if session.identity_mode else {})})   # a restart denial copies it (B21)
-        if res == "dup":
+        if res == "dup":                   # the id was used in an EARLIER connection of this session id (the log remembers it): say so (H8)
+            session.no_result.add(call_id)         # a proxy_result for it would be filed under the earlier call
+            await self._reply(session, call_id, "deny", "duplicate")
             return
         if res == "fail":
             await self._reply(session, call_id, "deny", "log_unavailable")
@@ -1353,7 +1402,7 @@ class InboxHub:
             session.record(call_id, server, tool, args, decision, reason, rule_id, None)
             await self._register(session, tool, args, decision)
             await self._reply(session, call_id, decision, reason, confine=confine)
-            await self._broadcast({"event": "inbox_resolved", "session_id": sid, "call_id": call_id,
+            await self._broadcast({"event": "inbox_resolved", "session_id": sid, "call_id": call_id, "server": server, "tool": tool,
                                    "decision": decision, "reason": reason, **pol_fields, **self._idf(session)},
                                   session.tenant)
             return
@@ -1365,11 +1414,11 @@ class InboxHub:
         session.pending[call_id] = p
         session.starting.discard(call_id)
         # the decision timer starts NOW; the broadcast runs beside it and cannot delay it
-        p.since = self._clock()
+        p.since, p.timeout_s = self._clock(), self._timeout_for(session)
         announce = self._spawn(self._broadcast({"event": "inbox_pending", **self._pending_payload(p)}, session.tenant))
         esc = self._start_escalation(p)
         try:
-            await asyncio.wait_for(p.event.wait(), self._timeout_for(session))
+            await asyncio.wait_for(p.event.wait(), p.timeout_s)
         except asyncio.TimeoutError:
             p.claim("deny", "timeout")
         finally:
@@ -1383,7 +1432,7 @@ class InboxHub:
             if eff is None:
                 return
             session.record(call_id, server, tool, args, "deny", "cancelled", rule_id, None)
-            await self._broadcast({"event": "inbox_resolved", "session_id": sid, "call_id": call_id,
+            await self._broadcast({"event": "inbox_resolved", "session_id": sid, "call_id": call_id, "server": server, "tool": tool,
                                    "decision": "deny", "reason": p.reason, **self._policy_fields(p), **self._idf(session)},
                                   session.tenant)
             return
@@ -1405,7 +1454,7 @@ class InboxHub:
         await self._reply(session, call_id, decision, reason, note)
         await asyncio.gather(announce, return_exceptions=True)       # pending before resolved on every UI
         extra_note = {"note": note} if note else {}
-        await self._broadcast({"event": "inbox_resolved", "session_id": sid, "call_id": call_id,
+        await self._broadcast({"event": "inbox_resolved", "session_id": sid, "call_id": call_id, "server": server, "tool": tool,
                                "decision": decision, "reason": reason, **self._policy_fields(p), **extra_note,
                                **self._idf(session, operator if reason == "human" else None)}, session.tenant)
 
@@ -1543,11 +1592,15 @@ class InboxHub:
             logger.exception("inbox: escalation task failed")
 
     def _channel(self, tenant: str, name: str):
+        # while the file is unusable (identity None) the last usable one still names the channels: an outage must not lose a notification
+        store = self.identity if self.identity is not None else self._last_identity
+        if store is not self._channels_of:                 # the identity file changed: a removed or edited webhook is never used again (H6)
+            self._channels, self._channel_problems, self._channels_of = {}, set(), store
         key = (tenant, name)
         if key in self._channels:
             return self._channels[key]
         ch = None
-        cfg = self._tenant_cfg(tenant)
+        cfg = self._tenant_cfg(tenant) or (store.tenant(tenant) if store is not None else None)
         raw = (getattr(cfg, "channels", None) or {}).get(name)
         if raw is None and name in (getattr(cfg, "refused_channels", None) or {}):
             pass                                           # refused by the notifier: already logged at load (D-NEXT robustness, B16)
@@ -1701,7 +1754,7 @@ class InboxHub:
         caps = await asyncio.to_thread(self._capabilities, principal) if self.identity_mode \
             else await asyncio.to_thread(self._capabilities)
         try:
-            await asyncio.wait_for(ui.peer.send_json(self.snapshot(recent, caps, principal)), UI_SEND_TIMEOUT_S)
+            await asyncio.wait_for(ui.peer.send_json(_for_ui(self.snapshot(recent, caps, principal))), UI_SEND_TIMEOUT_S)
         except Exception:
             logger.warning("inbox: could not send the snapshot to a UI; closing it")
             ui.dead = True
