@@ -101,6 +101,7 @@ MAX_LINK = 4096
 NOTIFY_TIMEOUT_S = 30.0    # hard bound on one notification send (the notifier has its own, shorter, timeouts)
 AUTH_FRAME_TIMEOUT_S = 5.0
 AUTH_AUDIT_WINDOW_S = 60.0
+LOG_RETRY_S = 2.0          # between attempts to open an event log another process still has open (a rolling restart)
 NOT_A_DECISION = frozenset({"cancelled", "disconnected", "restart", "log_unavailable"})
 IDENTITY_RELOAD_S = 2.0    # default interval of the identity re-check (SENTINEL_IDENTITY_RELOAD_S); every sign-in and decision also re-checks
 IDENTITY_OUTAGE_CONFIRM_S = 1.0   # an unusable re-read cuts off OPEN sockets only if a re-read this much later is still unusable (D34)
@@ -153,7 +154,7 @@ def validate_boundary(v: Any) -> dict | None:
             return None
         out: dict = {}
         for name, b in v.items():
-            if not _is_str(name, MAX_SHORT, min_len=1) or not isinstance(b, dict) or not set(b) <= _BOUNDARY_KEYS:
+            if not _is_str(name, MAX_SHORT, min_len=1) or not _exact_json(name) or not isinstance(b, dict) or not set(b) <= _BOUNDARY_KEYS:
                 return None
             lifecycle, network = b.get("lifecycle"), b.get("network")
             if lifecycle is not None and (not isinstance(lifecycle, str) or lifecycle not in BOUNDARY_LIFECYCLE):
@@ -226,7 +227,7 @@ def clean_note(v: Any) -> str | None:
 def args_preview(args: Any) -> str:
     """One line <= 120 chars; secret-looking keys redacted by the event log's own sanitiser; control/bidi stripped."""
     try:
-        return safe_text.clean_field(json.dumps(eventlog.sanitize_payload(args), ensure_ascii=False, default=str),
+        return safe_text.clean_field(json.dumps(eventlog.sanitize_payload(args, record=False), ensure_ascii=False, default=str),
                                      PREVIEW_LIMIT)
     except Exception:
         return ""
@@ -258,15 +259,47 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 def _exact_json(v: Any) -> bool:
-    """Can the browser be shown exactly this value? False for a lone surrogate (UTF-8 cannot carry it: the send fails), NaN / Infinity (not JSON:
-    the browser drops the whole frame) and nesting so deep that json could not encode it a few levels further down, inside a snapshot (D44)."""
+    """Is v standard JSON in valid UTF-8? False for a lone surrogate (UTF-8 cannot carry it: the send fails) and NaN / Infinity (not JSON: the
+    browser drops the whole frame) (D44)."""
     try:
-        for _ in range(64):
-            v = [v]
         json.dumps(v, ensure_ascii=False, allow_nan=False).encode("utf-8")
         return True
     except (ValueError, RecursionError):               # UnicodeEncodeError is a ValueError
         return False
+
+
+MAX_ARGS_DEPTH = 64                # nested objects / arrays of a call's arguments, the arguments object included
+MAX_SAFE_INT = 2 ** 53 - 1         # Number.MAX_SAFE_INTEGER: JSON.parse rounds larger ones
+MAX_PRETTY_ARGS = 200_000          # characters of `args_text` that are indented; longer ones are sent on one line
+
+
+def _check_args(tool: str, args: dict) -> "tuple[bool, str | None]":
+    """-> (can the operator be shown exactly what will run, `args_text`). Not shown exactly: `_exact_json`, nesting the browser cannot render, an
+    integer that is Infinity in the browser. `args_text`: the exact arguments as JSON text, only when JSON.parse would ROUND an integer in them."""
+    stack, rounded = [(args, 1)], False
+    while stack:
+        v, depth = stack.pop()
+        if isinstance(v, (dict, list)):
+            if depth > MAX_ARGS_DEPTH:
+                return False, None
+            stack.extend((x, depth + 1) for x in (v.values() if isinstance(v, dict) else v))
+        elif isinstance(v, int) and abs(v) > MAX_SAFE_INT:
+            rounded = True
+            try:
+                float(v)
+            except OverflowError:
+                return False, None
+    if not _exact_json([tool, args]):
+        return False, None
+    if not rounded:
+        return True, None
+    out, size = [], 0
+    for piece in json.JSONEncoder(indent=2, ensure_ascii=False).iterencode(args):
+        out.append(piece)
+        size += len(piece)
+        if size > MAX_PRETTY_ARGS:
+            return True, json.dumps(args, ensure_ascii=False, separators=(",", ":"))
+    return True, "".join(out)
 
 
 def _displayable(v: Any, depth: int = 0) -> Any:
@@ -284,10 +317,22 @@ def _displayable(v: Any, depth: int = 0) -> Any:
     return v
 
 
+def _displayable_call(p: dict) -> dict:
+    """A pending call with its display fields repaired one by one; `args` / `args_text` are what the operator approves: checked at intake
+    (`_check_args`), never rewritten."""
+    return {k: v if k in ("args", "args_text") else _displayable(v) for k, v in p.items()}
+
+
 def _for_ui(payload: dict) -> dict:
-    """The last check before a UI: `payload` itself when the browser can parse it (always, for a call: _run_call_inner denied the others),
-    else a displayable copy. One odd string (an old log record, a monitor score) must never close every operator's Inbox."""
-    return payload if _exact_json(payload) else _displayable(payload)
+    """The last check before a UI: `payload` itself when the browser can parse it, else a copy whose display fields are repaired. One odd
+    string (an old log record, a monitor score) must never close every operator's Inbox, nor change the arguments of any pending call."""
+    if _exact_json(payload):
+        return payload
+    if payload.get("event") != "inbox_snapshot":
+        return _displayable_call(payload)
+    return {**_displayable({k: v for k, v in payload.items() if k != "sessions"}),
+            "sessions": [{**_displayable({k: v for k, v in s.items() if k != "pending"}), "pending": [_displayable_call(p) for p in s["pending"]]}
+                         for s in payload["sessions"]]}
 
 
 def _is_str(v: Any, limit: int, *, min_len: int = 0) -> bool:
@@ -377,6 +422,8 @@ class _Pending:
     links: dict | None = None     # where symlinked path values lead, as the proxy resolves them (display only, D31)
     links_lexical: dict | None = None     # the same with `..` resolved before the links, where that differs (display only)
     write: dict | None = None     # a write-shaped call: {"confinable": bool, "why"?: str}, what the proxy found (display only, D32)
+
+    args_text: str | None = None  # the exact arguments as JSON text, when the browser would round an integer in them (D44)
 
     def claim(self, decision: str, reason: str) -> bool:
         """Once-only: the first claim wins (sync, so there is no await between check and set)."""
@@ -527,6 +574,8 @@ class InboxHub:
         self.store = store                 # durable event log (eventlog.EventStore-like) or None: legacy behaviour
         self.log_unusable = False          # a log was configured but could not be opened: refuse every session
         self.log_path: str | None = None
+        self._log_retry: asyncio.Task | None = None      # waits for a log another process has open
+        self._log_stop = asyncio.Event()
         self._log_closed = False           # close_log() ran: an append now FAILS (write-ahead callers fail closed) instead of a legacy no-op `ok`
         self.log_keyed = False
         self.log_write_failed = False      # the LAST append to an open log failed (/health: unavailable until one succeeds;
@@ -909,17 +958,49 @@ class InboxHub:
             info = store.open()
             return store, key is not None, info
 
+        if await self._try_open_log(_open):
+            self._log_stop.clear()
+            self._log_retry = self._spawn(self._wait_for_log(_open))
+
+    async def _try_open_log(self, open_: Callable[[], tuple]) -> bool:
+        """Open the log. True: another process has it open (its writer lock), try again later; anything else is final."""
+        waiting = self._log_retry is not None
         try:
-            self.store, self.log_keyed, info = await asyncio.to_thread(_open)
-            self._log_events = int(info.get("seq", 0))
-            self.log_unusable = self.log_write_failed = False
-            self._log_closed = False
+            store, keyed, info = await asyncio.to_thread(open_)
+        except eventlog.LogInUse as exc:
+            self.store, self.log_unusable = None, True
+            if not waiting:
+                logger.error("SENTINEL_EVENT_LOG is unusable for now (%s): EVERY proxy session is refused (log_unavailable) until the other "
+                             "process closes it; retrying every %g s", safe_text.clean_field(str(exc), 300), LOG_RETRY_S)
+            return True
         except Exception as exc:
             self.store, self.log_unusable = None, True
             logger.error("SENTINEL_EVENT_LOG is set but the log is unusable (%s): EVERY proxy session will be refused "
                          "(log_unavailable)", safe_text.clean_field(f"{type(exc).__name__}: {exc}", 300))
+            return False
+        self.store, self.log_keyed = store, keyed
+        self._log_events = int(info.get("seq", 0))
+        self.log_unusable = self.log_write_failed = False
+        self._log_closed = False
+        if waiting:
+            logger.warning("inbox: the event log is free: proxy sessions are accepted")
+        return False
+
+    async def _wait_for_log(self, open_: Callable[[], tuple]) -> None:
+        while True:
+            try:
+                await asyncio.wait_for(self._log_stop.wait(), LOG_RETRY_S)
+                return                                   # close_log(): shutting down
+            except asyncio.TimeoutError:
+                pass
+            if not await self._try_open_log(open_):
+                return
 
     async def close_log(self) -> None:
+        self._log_stop.set()
+        if self._log_retry is not None:              # an attempt in flight finishes first: a store it opens is closed below, never left open
+            await asyncio.gather(self._log_retry, return_exceptions=True)
+            self._log_retry = None
         store, self.store = self.store, None
         if store is not None:
             self._log_closed = True
@@ -1035,6 +1116,8 @@ class InboxHub:
         deadline_s = max(0.1, round(p.timeout_s - (self._clock() - p.since), 1))
         d = {"session_id": p.session.session_id, "call_id": p.call_id, "server": p.server, "tool": p.tool,
              "args": p.args, "auto": p.auto, "alerts": p.alerts, "deadline_s": deadline_s}
+        if p.args_text is not None:
+            d["args_text"] = p.args_text
         if p.policy_mode:
             d["rule_id"], d["policy_digest"] = p.rule_id, p.policy_digest
         d["secrets_used"] = list(p.secrets_used)
@@ -1287,9 +1370,10 @@ class InboxHub:
 
         # the human approves what the browser shows, the proxy runs what the agent sent: a call that cannot be shown EXACTLY is denied, never
         # shown altered (D44, H1/H2)
-        if not _exact_json([tool, args]):
-            logger.warning("inbox: session %s sent a call whose tool name or arguments hold a lone surrogate, NaN / Infinity or extreme "
-                           "nesting (not valid JSON for the Inbox); denied", sid)
+        showable, args_text = await asyncio.to_thread(_check_args, tool, args)
+        if not showable:
+            logger.warning("inbox: session %s sent a call whose tool name or arguments the Inbox cannot show exactly (a lone surrogate, NaN / "
+                           "Infinity, an integer beyond 1.8e308 or more than %d levels of nesting); denied", sid, MAX_ARGS_DEPTH)
             await self._reply(session, call_id, "deny", "invalid")
             return
 
@@ -1409,7 +1493,8 @@ class InboxHub:
 
         # held for a human: not auto, or auto with an alert, or auto with a degraded monitor (fail closed)
         p = _Pending(session, call_id, server, tool, args, auto, alerts, rule_id=rule_id, policy_digest=digest,
-                     policy_mode=session.policy_mode, secrets_used=secrets_used, links=links, links_lexical=links_lexical, write=write_info)
+                     policy_mode=session.policy_mode, secrets_used=secrets_used, links=links, links_lexical=links_lexical, write=write_info,
+                     args_text=args_text)
         p.summary, p.history, p.earlier_denied = session.views()        # state BEFORE this call
         session.pending[call_id] = p
         session.starting.discard(call_id)

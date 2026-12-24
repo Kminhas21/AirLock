@@ -54,30 +54,8 @@ def _deep(n):
     return "[" * n + "]" * n
 
 
-def _snapshot_breaking_depth():
-    """The smallest depth json.dumps refuses inside a snapshot, when json.loads still accepts it in a frame (None: no such gap)."""
-    def parses(n):
-        try:
-            return json.loads('{"args":{"a":' + _deep(n) + "}}")["args"]
-        except RecursionError:
-            return None
-
-    def fits(n):
-        v = parses(n)
-        try:
-            return v is not None and bool(json.dumps({"sessions": [{"pending": [{"args": v}]}]}))
-        except RecursionError:
-            return False
-    lo, hi = 100, 200_000
-    if fits(hi):
-        return None
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        lo, hi = (mid, hi) if fits(mid) else (lo, mid)
-    return hi if parses(hi) is not None else None
-
-
-BAD_ARGS = ['{"a":"\\ud800"}', '{"\\udfff":1}', '{"a":[{"b":"x\\udc00y"}]}', '{"a":NaN}', '{"a":Infinity}', '{"a":[-Infinity]}', '{"a":1e999}']
+BAD_ARGS = ['{"a":"\\ud800"}', '{"\\udfff":1}', '{"a":[{"b":"x\\udc00y"}]}', '{"a":NaN}', '{"a":Infinity}', '{"a":[-Infinity]}', '{"a":1e999}',
+            '{"a":1%s}' % ("0" * 400), '{"a":[{"b":-1%s}]}' % ("0" * 309), '{"a":%s}' % _deep(64)]          # an int past the browser's range; 65 levels
 
 
 @pytest.mark.parametrize("auto", ["false", "true"])
@@ -97,16 +75,37 @@ async def test_a_call_that_cannot_be_shown_exactly_is_denied_and_no_ui_is_hurt(a
     await wait_for(lambda: r.ui.events("inbox_resolved") and late.events("inbox_resolved"))
 
 
-async def test_a_call_nested_too_deep_for_a_snapshot_is_denied():
-    n = _snapshot_breaking_depth()
-    if n is None:
-        n = 5000                                           # no gap on this Python: it must still be answered and leave the UI alone
+async def test_64_levels_of_nesting_are_shown_whole():
     r = await rig().start()
-    await r.send(raw_call('{"a":%s}' % _deep(n)))
-    await wait_for(lambda: r.decisions() or r.ui.events("inbox_pending"))
-    late = await new_ui(r.hub)
-    assert late.sent and "[DEPTH]" not in json.dumps(late.sent[0])      # denied, or shown exactly: never held and shown cut
-    assert r.decisions() or late.sent[0]["sessions"][0]["pending"]
+    args = json.loads('{"a":%s}' % ("[" * 63 + '"rm -rf /"' + "]" * 63))
+    await r.send(call(args=args))
+    await wait_for(lambda: r.ui.events("inbox_pending"))
+    assert r.ui.events("inbox_pending")[0]["args"] == args and "args_text" not in r.ui.events("inbox_pending")[0]
+
+
+@pytest.mark.parametrize("n,exact", [(2 ** 53 - 1, True), (2 ** 53 + 1, False), (-(2 ** 53) - 1, False), (10 ** 300, False)])
+async def test_integers_the_browser_would_round_come_with_their_exact_text(n, exact):
+    """9007199254740993 is shown as ...992: the operator would approve another number than the one that runs."""
+    r = await rig().start()
+    args = {"to": ["é\n", {"amount": n}]}
+    await r.send(call(args=args))
+    await wait_for(lambda: r.ui.events("inbox_pending"))
+    late = (await new_ui(r.hub)).sent[0]["sessions"][0]["pending"][0]
+    for p in (r.ui.events("inbox_pending")[0], late):
+        assert p["args"] == args and ("args_text" in p) is not exact
+        if not exact:
+            assert p["args_text"] == json.dumps(args, indent=2, ensure_ascii=False) and str(n) in p["args_text"]
+
+
+async def test_the_exact_text_of_huge_arguments_is_one_line_not_megabytes_of_indentation():
+    r = await rig().start()
+    v = [2 ** 60] * 20_000
+    for _ in range(50):
+        v = [v]
+    await r.send(call(args={"a": v}))
+    await wait_for(lambda: r.ui.events("inbox_pending"))
+    text = r.ui.events("inbox_pending")[0]["args_text"]
+    assert json.loads(text) == {"a": v} and "\n" not in text and len(text) < 500_000
 
 
 async def test_a_tool_name_with_a_lone_surrogate_is_denied():
@@ -133,10 +132,10 @@ async def test_a_hello_with_a_lone_surrogate_is_rejected(field):
 async def test_other_frame_fields_with_a_lone_surrogate_do_not_break_a_ui():
     r = rig()
     await r.hub.ui_connected(r.ui)
-    b = {"x\ud800": {"lifecycle": "session", "layers": [], "missing": [], "network": "none", "secrets": []}}
+    b = {"x\ud800": {"secrets": []}}
     r.session = await r.hub.proxy_hello(r.proxy, hello(boundary=b))
     await wait_for(lambda: r.ui.events("inbox_session"))
-    assert list(r.ui.events("inbox_session")[0]["boundary"]) == ["x�"]          # replaced visibly, not dropped
+    assert r.session.boundary is None                                    # no declared server can be called that: malformed, so absent
     await r.send(call(links={"p\ud800": "/x\ud800"}, secrets_used=["\ud800"], write_confinable=False, write_why="\ud800"))
     await wait_for(lambda: r.ui.events("inbox_pending"))
     await r.hub.handle_ui_frame(parse_frame('{"event":"inbox_decision","session_id":"s1","call_id":"c1","decision":"deny","note":"no \\ud83d"}'))
@@ -161,6 +160,31 @@ async def test_an_old_log_record_or_a_monitor_score_never_breaks_a_ui(tmp_path):
     await wait_for(lambda: r.ui.events("inbox_pending"))
     assert r.ui.events("inbox_pending")[0]["alerts"][0]["drift_score"] == "nan"
     store.close()
+
+
+async def test_one_odd_field_never_changes_the_arguments_of_a_pending_call():
+    """Only display fields are repaired: `args` (and `args_text`) of every card stay exactly what will run, in a snapshot too."""
+    r = rig(FakeMonitor(alerts=[{**ALERT, "message": "m\ud800"}]))
+    await r.start()
+    args = {"a": [["deep", 2 ** 60]]}
+    await r.send(call("odd", args=args, links={"p\ud800": "/x"}))
+    await wait_for(lambda: r.ui.events("inbox_pending"))
+    r.session.boundary = {"args": {"args": "\ud800"}, "sessions": "\ud800"}          # whatever its keys are called, it is repaired
+    snap = (await new_ui(r.hub)).sent[0]
+    for p in (r.ui.events("inbox_pending")[0], snap["sessions"][0]["pending"][0]):
+        assert p["args"] == args and p["alerts"][0]["message"] == "m\ufffd" and list(p["links"]) == ["p\ufffd"]
+        assert p["args_text"] == json.dumps(args, indent=2)
+    assert snap["sessions"][0]["boundary"] == {"args": {"args": "\ufffd"}, "sessions": "\ufffd"}
+
+
+def test_the_display_repair_never_descends_into_arguments(monkeypatch):
+    seen = []
+    real = inbox_hub._displayable
+    monkeypatch.setattr(inbox_hub, "_displayable", lambda v, depth=0: seen.append(v) or real(v, depth))
+    args = {"k": "v"}
+    odd = {"event": "inbox_snapshot", "recent": ["\ud800"], "sessions": [{"session_id": "s", "pending": [{"call_id": "c", "args": args}]}]}
+    assert inbox_hub._for_ui(odd)["sessions"][0]["pending"][0]["args"] is args and args not in seen
+    assert inbox_hub._for_ui({"event": "inbox_pending", "tool": "\ud800", "args": args})["args"] is args
 
 
 async def test_exact_arguments_reach_the_ui_unchanged():
@@ -215,6 +239,26 @@ def test_only_as_many_fields_as_needed_are_cut_and_the_result_is_bounded():
     many = {f"k{i}": "x" * 60 for i in range(1500)}                      # all bulk, no single culprit: the whole-payload stub
     out = EL.sanitize_payload(many)
     assert set(out) == {"_truncated", "_orig_bytes", "_orig_sha256"} and out["_truncated"] is True
+
+
+def test_a_preview_of_huge_arguments_shares_one_budget_and_reveals_nothing_of_them():
+    """args_preview runs on the event loop and may go to a webhook: not a node budget per argument, not the small fields of a cut payload."""
+    args = {f"k{i}": [0] * 1000 for i in range(400)}
+    budgets = []
+    real = EL._Budget
+
+    class Counting(real):
+        def __init__(self, *a, **kw):
+            budgets.append(self)
+            super().__init__(*a, **kw)
+    EL._Budget = Counting
+    try:
+        out = inbox_hub.args_preview(args)
+    finally:
+        EL._Budget = real
+    assert len(budgets) == 1 and "_orig_sha256" in out
+    out = inbox_hub.args_preview({"cmd": "visible-before-the-bulk", "pad": ["A" * 8000] * 9})
+    assert "visible" not in out and out.startswith('{"_truncated": true')
 
 
 def test_the_cli_reads_cut_and_old_stub_records(tmp_path, capsys):
@@ -285,13 +329,55 @@ def test_a_second_hub_on_the_same_log_is_refused(tmp_path):
     _open(str(path)).close()
 
 
-async def test_the_hub_refuses_sessions_when_another_hub_has_the_log(tmp_path):
+async def test_a_hub_started_while_another_has_the_log_refuses_sessions_until_it_is_free(tmp_path, monkeypatch):
+    """A rolling restart: the new hub must not need another restart once the old one is gone, and never writes beside it."""
+    monkeypatch.setattr(inbox_hub, "LOG_RETRY_S", 0.02)
+    path = str(tmp_path / "e.db")
+    a = _open(path)
+    hub = InboxHub(monitor_factory=FakeMonitor)
+    await hub.open_log_from_env({"SENTINEL_EVENT_LOG": path, "SENTINEL_LOG_KEY": KEY})
+    assert hub.log_unusable and hub.event_log_info()["ok"] is False
+    p = FakePeer()
+    assert await hub.proxy_hello(p, hello()) is None and p.sent[0]["reason"] == "log_unavailable"
+    await asyncio.sleep(0.1)                                             # several retries later: still the other one's
+    assert hub.log_unusable and a.append("proxy_close", session_id="s", payload={})
+    a.close()
+    await wait_for(lambda: not hub.log_unusable)
+    assert hub.event_log_info()["ok"] and await hub.proxy_hello(FakePeer(), hello()) is not None
+    assert hub.store.verify().ok
+    await hub.close_log()
+    _open(path).close()
+
+
+async def test_a_hub_that_is_stopped_while_it_waits_for_the_log_never_takes_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(inbox_hub, "LOG_RETRY_S", 0.02)
     path = str(tmp_path / "e.db")
     a = _open(path)
     hub = InboxHub()
     await hub.open_log_from_env({"SENTINEL_EVENT_LOG": path, "SENTINEL_LOG_KEY": KEY})
-    assert hub.log_unusable
+    await asyncio.wait_for(hub.close_log(), 5)
     a.close()
+    await asyncio.sleep(0.1)
+    assert hub.store is None
+    _open(path).close()                                                  # nobody holds it
+
+
+async def test_a_log_that_is_unusable_for_another_reason_is_not_retried(tmp_path):
+    path = str(tmp_path / "e.db")
+    _open(path).close()
+    hub = InboxHub()
+    await hub.open_log_from_env({"SENTINEL_EVENT_LOG": path, "SENTINEL_LOG_KEY": "another-key-0123456789"})
+    assert hub.log_unusable and hub._log_retry is None
+
+
+def test_a_hard_linked_log_is_warned_about(tmp_path, caplog):
+    """Its other name has its own lock file, so the lock cannot see a second hub there. Hard links are also how backups are made: not refused."""
+    path = str(tmp_path / "e.db")
+    _open(path).close()
+    assert "hard link" not in caplog.text
+    os.link(path, tmp_path / "backup.db")
+    _open(path).close()
+    assert "hard link" in caplog.text
 
 
 def test_a_killed_hub_leaves_no_stale_lock(tmp_path):
