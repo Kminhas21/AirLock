@@ -11,6 +11,7 @@ import { callKey, MAX_PENDING_RENDERED, type InboxDecision, type PathLink, type 
 import { countUnsafe, panelView, singleLine } from "../lib/safeText";
 import { forbiddenText, ruleToast, WRITE_OK_TEXT, WRITE_WHY_TEXT, type Scope, type Verdict } from "../lib/inboxView";
 import { formatAge, pendingAge } from "../lib/inboxAge";
+import { argsView } from "../lib/argsView";
 import type { ServerAuth } from "../lib/serverInfo";
 import { ConnectAgent } from "./ConnectAgent";
 import { AgentText } from "./AgentText";
@@ -50,14 +51,6 @@ export interface InboxProps {
 /** Arguments are shown up to this many characters; beyond it Approve is disabled (a human must not approve unseen content). */
 export const MAX_ARGS_PANEL = 200_000;
 const MAX_TOOL_NAME = 200;
-
-function prettyArgs(args: unknown): string {
-  try {
-    return JSON.stringify(args, null, 2) ?? "";
-  } catch {
-    return "(arguments could not be displayed)";
-  }
-}
 
 /** The clock lives in the small texts that show it: one tick a second must not re-render every card and its arguments. */
 function useNow(fixed: number | undefined): number {
@@ -115,8 +108,9 @@ function PendingCard({
   onRuleRequest: (verdict: Verdict, scope: Scope) => boolean;
 }) {
   const noteId = useId();
-  const argsText = prettyArgs(call.args);
+  const { text: argsText, inexact } = argsView(call.args);
   const hiddenChars = panelView(argsText, MAX_ARGS_PANEL).hiddenChars;
+  const unseen = hiddenChars > 0 || inexact !== null;
   const decide = (e: MouseEvent, decision: InboxDecision, withNote?: string) => {
     onDecision(decision, withNote);
     if (e.detail === 0) onKeyboardDecision(); // the card (and with it the focus) is about to go
@@ -153,6 +147,11 @@ function PendingCard({
         )}
         <Age call={call} nowMs={nowMs} />
       </div>
+      {inexact !== null && (
+        <div className="inbox-truncated" data-testid="inbox-inexact">
+          NOT SHOWN EXACTLY: {inexact}. Approve is disabled because what runs is not what you see.
+        </div>
+      )}
       {hiddenChars > 0 && (
         <div className="inbox-truncated" data-testid="inbox-truncated" role="alert">
           TRUNCATED: {hiddenChars} more characters not shown. Approve is disabled because you cannot see all of the arguments.
@@ -211,7 +210,7 @@ function PendingCard({
           className="btn-approve"
           data-testid="inbox-approve"
           data-call-id={call.call_id}
-          disabled={!canDecide || hiddenChars > 0}
+          disabled={!canDecide || unseen}
           onClick={(e) => decide(e, "approve")}
         >
           Approve
@@ -233,7 +232,7 @@ function PendingCard({
           sessionId={call.session_id}
           callId={call.call_id}
           disabled={!canDecide}
-          allowDisabled={hiddenChars > 0}
+          allowDisabled={unseen}
           onRequest={(f) => onRuleRequest(f.verdict, f.scope)}
         />
       )}
