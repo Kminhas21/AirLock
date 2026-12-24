@@ -306,7 +306,7 @@ SLOW = {
     "word": lambda n: {"url": "x, " + "a" * n},      # one long word, looked at for host:port
 }
 SLOW_SQL = {"select": "SELECT ", "load": "LOAD DATA ", "copy": "COPY ", "copy-to": "COPY TO ", "bracket": "UPDATE [", "insert": "INSERT INTO [", "insert-or": "INSERT OR ", "update-or": "UPDATE OR x "}
-UNITS = ["a@b.co!", "a@b.co ", "\u00e9@\u00e9.", "x@a.", "@", "@a.", "a.", "a-", "#", "/a", "/", "../", "https://", "https:", "https://a\n", "http://[::1", "http://{", "a:1 ", " ", "\n", ";",
+UNITS = ["a@b.co!", "a@b.co ", "\u00e9@\u00e9.", "x@a.", "@", "@a.", "a.", "a-", "#", "/a", "/", "../", "https://", "https:", "http:/\t", "h\t", "http:a,", "https://a\n", "http://[::1", "http://{", "a:1 ", " ", "\n", ";",
          "%", "%2e", "[", "]", '"', "`", "'", "$", "$a$", "--", "/*", "(", ">", "&>", "\\", "\u4e00", "\u3002", "SELECT ", "INTO ", "UPDATE a ", "a b ", "at ", "<", "bash -c ", "eval ", "curl ", "INSERT OR ", "\uac00", "\uff0c"]
 
 
@@ -599,6 +599,31 @@ def test_a_cut_never_hides_the_host_that_follows(url):
 
 def test_a_url_in_to_does_not_hide_the_address_behind_it():
     assert outside({"to": "http://team.com/<mallory@evil.example>"})
+
+
+SEPARATORS = ["", "/", "//", "///", "\\", "\\\\", "/\\", "\t//", "/\n/"]
+OUTSIDE_HOSTS = ["3405803783", "0xcb007107", "203.0.113.7", "evil.example", "0313.0.0161.07"]      # all but one name 203.0.113.7
+DISGUISES = ["", "/", "/@team.com", "\\@team.com", "?@team.com", "#@team.com", ":80/x", "/<bob@team.com>"]
+
+
+@pytest.mark.parametrize("scheme", ["http:", "https:", "HTTPS:", "ftp:", "ws:", "ht\ttp:", "\x01http:"])
+def test_no_spelling_of_an_outside_url_is_allowed_in_an_address_field(scheme):
+    """Every one of these goes to 203.0.113.7 or evil.example in a browser-style parser (checked with Node's), so none may be allowed, alone or
+    next to an internal address (which hides a value that yields no token at all)."""
+    bad = []
+    for sep in SEPARATORS:
+        for host in OUTSIDE_HOSTS:
+            for tail in DISGUISES:
+                u = scheme + sep + host + tail
+                for args in ({"to": u}, {"to": ["bob@team.com", u]}, {"to": f"bob@team.com, {u}"}, {"cc": u, "to": "bob@team.com"}, {"url": u, "to": "bob@team.com"}):
+                    if ORDINARY.evaluate("s", "post", args, registry=DEFAULT).verdict == "allow":
+                        bad.append(args)
+    assert bad == [], len(bad)
+
+
+@pytest.mark.parametrize("url", ["//evil.example\\@team.com", "\\\\evil.example\\@team.com", "evil.example\\@team.com", "sftp://evil.example\\@team.com", "evil.exa\tmple\\@team.com", "203.0.113.7\\@team.com"])
+def test_a_backslash_ends_the_host_without_a_web_scheme_too(url):
+    assert ORDINARY.evaluate("s", "post", {"url": url}, registry=DEFAULT).verdict == "deny", tokens({"url": url})
 
 
 # ---------------------------------------------------------------- the frozen research detectors share this code

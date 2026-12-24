@@ -283,6 +283,10 @@ def _loose_url(s: str, schemeless_ok: bool, is_address: bool = False) -> dict | 
     return _url_dict(scheme, host, pm.group(2) or None if pm else None, re.sub(r"\s", "%20", parts.group(2)))
 
 
+_C0 = "".join(map(chr, range(33)))      # control characters and space: a browser-style parser drops them in front of a URL
+_WEB_SCHEME_START = re.compile(r"(https?|wss?|ftp):/*", re.I)
+
+
 def _browser_form(s: str) -> str:
     """What a browser-style (WHATWG) parser makes of the text first: tabs and newlines removed, a backslash is a slash."""
     return re.sub(r"[\t\r\n]", "", s).replace("\\", "/")
@@ -305,7 +309,10 @@ def _url_readings(s: str, schemeless_ok: bool = True, is_address: bool = False) 
     segments; where they do, ALL readings are destinations, so a lookalike cannot hide behind the reading we happen to use."""
     s = s.strip()
     p = _parse_strict(s, schemeless_ok, is_address)
-    got = [p] if p else [_loose_url(s, schemeless_ok, is_address), _loose_url(_browser_form(s), schemeless_ok, is_address)]
+    b = _browser_form(s).lstrip(_C0)
+    got = [p] if p else [_loose_url(s, schemeless_ok, is_address), _loose_url(b, schemeless_ok, is_address)]
+    if not p and (m := _WEB_SCHEME_START.match(b)):                # http:/host, https:host, http:///host: any number of slashes
+        got.append(_loose_url(f"{m.group(1)}://{b[m.end():]}", False, is_address))
     got = [x for x in got if x]
     got += [_no_dots(x) for x in got if re.search(r"[/\\](?:\.|%2e){1,2}(?:[/\\]|$)", x["path"], re.I)]
     return got
@@ -1160,7 +1167,7 @@ def _sends_to_addresses(tool: Any, args: dict) -> bool:
 
 
 def _h_email(s, out):
-    if "://" in s or s.lstrip().startswith("//"):                 # upload(to="https://...")
+    if "://" in s or re.match(r"\s*[/\\]{2}", s) or _WEB_SCHEME.search(_join_scheme(s)):      # upload(to="https://...")
         _h_url(s, out)
         if not re.search(r"[\s,;@]", s.strip()):
             return
@@ -1200,12 +1207,23 @@ def _h_channel(s, out):
             out.add_unparsed(piece)
 
 
+# https:host, http:/host, http:\\host: a browser-style parser needs no "//" behind one of these schemes
+_WEB_SCHEME = re.compile(r"(?<![A-Za-z0-9+.\-])(?:https?|wss?|ftp):\S", re.I)
+_GAP = r"[\t\r\n]*"
+_SPLIT_SCHEME = re.compile(r"(?<![A-Za-z0-9+.\-])(?:" + "|".join(_GAP.join(w) for w in ("https", "http", "wss", "ws", "ftp")) + ")" + _GAP + ":" + _GAP + r"(?:[/\\]" + _GAP + ")*", re.I)
+
+
+def _join_scheme(s: str) -> str:
+    """`s` with the tabs and newlines inside or right behind the name of a web scheme removed, as a browser-style parser does (elsewhere they separate a list)."""
+    return _SPLIT_SCHEME.sub(lambda m: re.sub(r"[\t\r\n]", "", m.group(0)), s)
+
+
 def _h_url(s, out):
-    s = s.strip()
+    s = _join_scheme(s).strip()
     if _EMAIL_FULL.match(s):
         out.add_email(s)
     else:
-        cuts = [0, *(m.start() for m in re.finditer(r"(?<=[\s,;|])[A-Za-z][A-Za-z0-9+.\-]{0,30}:[/\\]", s)), len(s)]
+        cuts = [0, *(m.start() for m in re.finditer(r"(?<=[\x00-\x20,;|])(?:[A-Za-z][A-Za-z0-9+.\-]{0,30}:[/\\]|(?:https?|wss?|ftp):\S)", s, re.I)), len(s)]
         for a, b in zip(cuts, cuts[1:]):                           # a list of URLs in one string
             out.add_url(s[a:b] if b == len(s) else s[a:b].rstrip(" \t\r\n\f\v,;|"))
 
