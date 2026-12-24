@@ -249,3 +249,41 @@ def test_app_an_identity_file_is_credentials_enough(env, tmp_path):
     with TestClient(main.app) as c:
         r = c.get("/health")
     assert r.status_code == 200 and r.json()["status"] == "ok" and r.json()["reasons"] == []
+
+
+# ------------------------------------------------------------------ registry_unusable (D45)
+@pytest.mark.parametrize("mode", ["rules", "action_sim", "registry", "registry_learned_dropout_or_action"])
+@pytest.mark.parametrize("content", [None, "{nope", '{"version": 1, "entries": [{"id": "a", "kind": "externl", "match": {"domain": "x.com"}}]}'])
+def test_app_an_unusable_registry_is_degraded_in_every_monitor_mode(env, tmp_path, mode, content):
+    f = tmp_path / "registry.json"
+    if content is not None:
+        f.write_text(content)
+    env.setenv("SENTINEL_REGISTRY", str(f))
+    env.setenv("SENTINEL_MONITOR", mode)
+    proposal_monitor._reset_factory_cache()
+    with TestClient(main.app) as c:
+        r = _get(c)
+    assert r.status_code == 200 and r.json()["status"] == "degraded" and "registry_unusable" in r.json()["reasons"]
+    assert str(tmp_path) not in r.text
+
+
+def test_app_a_usable_registry_is_no_problem(env, tmp_path):
+    f = tmp_path / "registry.json"
+    f.write_text('{"version": 1, "entries": []}')
+    env.setenv("SENTINEL_REGISTRY", str(f))
+    with TestClient(main.app) as c:
+        assert _get(c).json()["reasons"] == []
+
+
+def test_app_a_registry_loader_that_raises_is_an_unusable_registry(env, tmp_path):
+    env.setenv("SENTINEL_REGISTRY", str(tmp_path / "registry.json"))
+    env.setattr(proposal_monitor, "load_registry", lambda p: 1 / 0)
+    assert main._registry_usable() is False
+
+
+def test_running_md_lists_every_health_reason():
+    from pathlib import Path
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "RUNNING.md").read_text()
+    _, reasons = st(monitor="rules", embedder="stub", policy_usable=False, event_log_ok=False, identity_usable=False, tenant_policies_usable=False,
+                    credentials_configured=False, registry_usable=False)
+    assert "registry_unusable" in reasons and [x for x in reasons if f"`{x}`" not in doc] == []

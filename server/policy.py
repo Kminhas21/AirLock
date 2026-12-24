@@ -93,7 +93,7 @@ class Decision:
     verdict: str                  # allow | deny | ask
     rule_id: str | None           # deciding rule; None for the default / a rule error without an ask rule
     matched: tuple                # ids of ALL matching rules, in file order
-    reason: str                   # rule:<id> | default | alert | secrets | rule_error:<id> | engine_error | unconfined | unconfinable | write_unsupported
+    reason: str                   # rule:<id> | default | alert | secrets | registry_unusable | rule_error:<id> | engine_error | unconfined | unconfinable | write_unsupported
     escalated: bool = False       # allow -> ask because an alert is present
     confine: dict | None = None   # an allow's deciding rule's `confine` map ({} = not paths); None otherwise
 
@@ -785,7 +785,7 @@ class _Ctx:
         if self._res is None:
             try:
                 reg = self.registry
-                if reg is None:
+                if reg is None or reg is REGISTRY_UNUSABLE:
                     reg = _default_registry()
                 self._res = reg.resolve(self.tool, self.args)
             except Exception as e:                        # re-raised for every rule that needs it
@@ -809,6 +809,10 @@ def _default_registry():
             _DEFAULT_REG = default_registry()
         return _DEFAULT_REG
 
+
+# `registry=` of a call judged while the CONFIGURED registry cannot be used (D45): the rules see the built-in defaults, so a deny stands, but
+# no allow does: the registry might have said relay / external. Also the "rule" the card names: "held by rule registry_unusable".
+REGISTRY_UNUSABLE = "registry_unusable"
 
 _OUTSIDE = ("external", "relay", "unknown")
 
@@ -1007,6 +1011,8 @@ class Policy:
             verdict, rid, reason, confine = "allow", allow.id, f"rule:{allow.id}", allow.confine
         else:
             verdict, rid, reason = self.default, None, "default"
+        if registry is REGISTRY_UNUSABLE and verdict == "allow":
+            return Decision("ask", REGISTRY_UNUSABLE, ids, REGISTRY_UNUSABLE, True)
         if alerts and verdict == "allow":
             return Decision("ask", rid, ids, "alert", True)
         if secrets and verdict == "allow" and (allow is None or allow.secrets is None):

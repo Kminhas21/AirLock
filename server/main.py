@@ -104,12 +104,26 @@ async def health(request: Request):
         event_log_ok=None if log_info is None else bool(log_info.get("ok")),
         event_log_write_failed=bool(log_info and log_info.get("write_failed")),
         policy_usable=policy_usable, tenant_policies_usable=await asyncio.to_thread(_tenant_policies_usable),
+        registry_usable=await asyncio.to_thread(_registry_usable),
         credentials_configured=inbox_hub.identity_mode or bool(os.environ.get("SENTINEL_WS_TOKEN")))   # as _guarded_accept decides
     return JSONResponse({"status": status, "reasons": reasons, **info}, status_code=health_view.http_status(status))
 
 
 def _requested_embedder() -> str:
     return (os.environ.get("SENTINEL_EMBEDDER") or "minilm").strip().lower()
+
+
+def _registry_usable() -> bool | None:
+    """None when SENTINEL_REGISTRY is not set; else whether it loads and lints clean (cached by content hash), in every monitor mode."""
+    path = (os.environ.get("SENTINEL_REGISTRY") or "").strip()
+    if not path:
+        return None
+    try:
+        import proposal_monitor
+        return proposal_monitor.load_registry(path)[0] is not None
+    except Exception:
+        logger.exception("/health: could not load the destination registry")
+        return False
 
 
 def _tenant_policies_usable() -> bool | None:

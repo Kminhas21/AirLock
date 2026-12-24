@@ -48,7 +48,8 @@ def _same_file(a: str, b: str) -> bool:
 
 def _resolve_policy(path: str | None = None):
     """-> (policy_mode, Policy | None, registry | None). SENTINEL_POLICY unset => (False, None, None): legacy behaviour.
-    Set but unusable => (True, None, ...): a BROKEN policy, every call is `ask`. Never raises."""
+    Set but unusable => (True, None, ...): a BROKEN policy, every call is `ask`. SENTINEL_REGISTRY set but unusable => the registry is
+    policy.REGISTRY_UNUSABLE: denies stand, every allow is `ask` (D45). Never raises."""
     path = (path or os.environ.get("SENTINEL_POLICY") or "").strip()        # a tenant's own policy file wins
     if not path:
         return False, None, None
@@ -65,9 +66,10 @@ def _resolve_policy(path: str | None = None):
             import proposal_monitor as _pm
             registry, why = _pm.load_registry(reg_path)
             if registry is None:
-                logger.warning("policy: the destination registry is unusable (%s); evaluating without it", why)
+                logger.warning("policy: SENTINEL_REGISTRY is set but unusable (%s): every call the policy would allow is held for the human", why)
         except Exception:
-            logger.exception("policy: could not load the destination registry; evaluating without it")
+            logger.exception("policy: could not load the destination registry: every call the policy would allow is held for the human")
+        registry = registry if registry is not None else policy_mod.REGISTRY_UNUSABLE
     return True, pol, registry
 
 MAX_FRAME_BYTES = 1_000_000

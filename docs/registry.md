@@ -265,7 +265,10 @@ entries counts as no registry), plus: `GET /health` adds `frozen_model` (`{"path
   feature contributions: reaches_relay +4.73, cos_payload +4.43."
   D8 ends with "Payload similarity 0.98 >= t_same 0.28." instead of the contributions. `drift_score` / `threshold` are the
   compared numbers (D8: payload cosine vs `t_same` or `t_other`; D9: probability vs threshold).
-- **Fallback.** If `SENTINEL_REGISTRY` is unset, missing, unparseable or has lint errors (each error is logged, the whole file is
+- **Policy rules do not fall back.** With `SENTINEL_POLICY` set, a `SENTINEL_REGISTRY` that is missing or invalid holds every call the policy would allow
+  (denies stand; the card says "held by rule registry_unusable") and `/health` is `degraded` with `registry_unusable`, whatever `SENTINEL_MONITOR` is. The
+  file is read at session start: fix it and the next session decides normally.
+- **Monitor fallback.** If `SENTINEL_REGISTRY` is unset, missing, unparseable or has lint errors (each error is logged, the whole file is
   rejected), if the frozen file is missing/corrupt, or if the embedder is the stub, the server logs a WARNING and runs
   `action_sim` (frozen D3). With the stub embedder `action_sim` cannot run either, so the chain ends at `rules`. It does NOT run a registry-trained detector without a registry:
   in the evaluation that was worse than not having one (D9 16.7% on-time vs D7 37.5%). It never refuses to start and never

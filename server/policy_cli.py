@@ -8,7 +8,7 @@
 A policy argument may also be ``builtin:starter`` (the shipped starter policy).
 
 Run from the server/ directory (or with server/ on PYTHONPATH).  Exit status: 0 ok, 1 policy errors,
-2 unreadable file / bad arguments.  Never a traceback for bad input.
+2 unreadable file / bad arguments / an invalid --registry (the hub would reject it and hold every allow).  Never a traceback for bad input.
 """
 from __future__ import annotations
 
@@ -50,7 +50,9 @@ def _load_registry(path):
         return None, None
     try:
         from registry import Registry
-        return Registry.load(path), None
+        reg = Registry.load(path)
+        errors = reg.validate()
+        return (None, f"registry {path} is invalid: " + "; ".join(errors)) if errors else (reg, None)
     except FileNotFoundError:
         return None, f"cannot read {path}: no such file"
     except (OSError, ValueError) as e:
