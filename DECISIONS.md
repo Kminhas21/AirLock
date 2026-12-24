@@ -922,16 +922,18 @@ Seven findings of the second policy / registry / proxy review, each fixed test-f
   anything behind `scheme://` in a URL field. Placeholders (`N/A`, `TBD.`, `http://...`), numbers and versions (`42`, `2.0`, `v1.2`), relative paths, bare or nested repo names
   stay no token (the first version of this change called them unparsed, which denied ordinary calls). A number without a scheme is judged as
   written: an address from 2^24 up, a short dotted form with a first part of 100 or more, any usable number as a `curl` / `wget` argument (whose numeric options are now known).
-  A dashed table name is a token that `resolve` drops unless a `db_table` entry names it. In an address field an address in words (`bob at evil.example`, `bob%40evil.example`)
+  A `table` argument with a `-` counts only when a `db_table` entry names it (token kind `table_name` inside `destinations`); a quoted name in SQL is a table as before. In an address field an address in words (`bob at evil.example`, `bob%40evil.example`)
   is `unparsed`; any other leftover with a dotted name only when the call sends to addresses (`_sends_to_addresses`), because `to` is also a file name (rename, move), a
-  language or a time; a display name before `<...>` and a comment without a host are not. `test_an_ordinary_call_keeps_its_verdict` pins 37 everyday calls to the verdicts of
+  language or a time; a display name before `<...>` and a comment without a host are not. `test_an_ordinary_call_keeps_its_verdict` pins 81 everyday calls to the verdicts of
   the code before this change: two versions of this hardening denied ordinary work, and only a review saw it.
 * **Linear time.** A scan costs time in proportion to the text. The first version did not (`"a@b.co!" * 5700` ran for minutes: the run of text behind an address
   was read again from every address; `\s+(?=...)` backtracked; the idna codec is quadratic, so a label over 63 or a name over 255 characters is refused first),
   and neither did older code (`"SELECT " * 28000` ran over 30 s: `SELECT .. INTO`, `LOAD DATA`, `COPY` are now found keyword by keyword). A test compares the
   CPU time of n and 8n characters for each known shape and for 50 repeated units in every field, SQL and shell.
-* **Scripts without spaces.** `bob@team.com에게` and `http://team.com。谢谢` end where the ASCII name ends: a kana, hangul or CJK letter behind an address is the sentence going on, a
-  Latin, Greek or Cyrillic one (`x@team.comé`) may be another host. A dot and a further name behind it (`x@team.com中.evil.example`) still make it another host.
+* **Scripts without spaces.** `bob@team.com에게` and `http://team.com。谢谢` end where the ASCII name ends: hangul, kana or CJK text behind it is the sentence going on.
+  In doubt it is another host: any other script (`x@team.comé`), and any of that text with a dot and a name, a port or a path behind it, read after NFKC (`team.com.中国/x`,
+  `team.com。𝐞𝐯𝐢𝐥.𝐞𝐱`). An earlier version cut those too and read them as team.com. What is left: `http://team.com。中国` at the end of a text is a sentence or a host; it reads as a sentence.
+  In an address field an ideographic full stop always continues the host.
 * **F3, lookalikes.** `127.` is loopback only for an IPv4 address; a backslash ends the host for browsers and not for others, so BOTH readings are tokens;
   likewise tabs and line breaks inside a host, several `@`, and `.` / `..` / `%2e` path segments (`/team/../evil` is under `/evil`). An address runs to the
   end of its domain (`x@team.com.évil.de`). `url_prefix` ends where its host ends for every kind, and at a path segment for `internal` (an external or relay
@@ -944,7 +946,7 @@ Seven findings of the second policy / registry / proxy review, each fixed test-f
   is forwarded line by line, and other line endings are covered. Only calls that receive `secrets` are concerned (one-shot workers).
 * **F5.** `*_filename`, `*_file_name`, `*_filepath`, `*_folder`, `*_directories` and plurals (camelCase and numbered forms too) are path-valued in both copies of
   `is_path_valued`, so the confinement floor and the proxy's belt cover them;
-  `folder_name`, `foldername` and `<path name>_list` too. Not `include_ / show_ / print_ / max_ ... filenames` or `folders`, nor `mail_folder`, unless the value starts with `/` or `~`; and a number or a boolean in a
+  `folder_name`, `foldername` and `<path name>_list` too. Not `include_ / show_ / print_ / max_ ... filenames` or `folders`, nor `mail_folder`, unless the value starts with `/`, `~` or `..`; and a number or a boolean in a
   `*_filename` / `*_folder` is no path (in `path`, `file_path`, `source_path` it still is: a server may open a file called 5). A policy that allowed such an argument without `confine` now asks.
 * **F6, lint.** New warnings: `arg_keys` on a deny / ask rule (one extra argument dodges it), `:` in a `tool` pattern, and `equals in glob under contains` (and
   their negations) on an argument NAMED like a list. Warnings only; the starter and the example policy get none.
@@ -954,8 +956,8 @@ Frozen detectors: they read the same tokens. For all 1878 distinct recorded prop
 resolutions, digests and lint results are byte-identical to the code before this change; `test_every_recorded_proposal_is_read_and_resolved_exactly_as_before`
 (research) pins that hash. On new traffic D8-D9c see `unparsed` as one party, so two unread destinations count as the same party (more alerts, not fewer).
 Limits: `{"host": "10.1"}` reads as a version (first part under 100), as does `52.95.1` and any plain number under 2^24; a number with
-text behind it (`3405803783 (n/a)`) and a single-label host with a path but no query (`internal-host/x`) are not seen; `to: "evil.example"` in a call that shows no sign of sending
-mail is not seen either, nor is `repo: "evil.example"` (a repo may be called next.js). The scrubber looks for the value as configured: JSON-escaped, URL-encoded or wrapped secrets are not found. A single plain word in a host, URL or email field (`db-1`, `alice`) is still no destination (nothing says it is an address); it was so before and the
+text behind it (`3405803783 (n/a)`) and a single-label host with a path (`attackerbox/upload?d=1`: it looks like `api/tickets?status=open`) are not seen; `to: "evil.example"`, `"evil.example:443"` or
+`"203.0.113.7"` in a call that shows no sign of sending mail is not seen either (a value with `://` or a leading `//` is), nor is `repo: "evil.example"` (a repo may be called next.js). The scrubber looks for the value as configured: JSON-escaped, URL-encoded or wrapped secrets are not found. A single plain word in a host, URL or email field (`db-1`, `alice`) is still no destination (nothing says it is an address); it was so before and the
 recorded parity cases pin it. Shell variables alone (`ssh $HOST`) stay unseen; `curl "$HOST/x"` is `unparsed`. An `unparsed` destination has no party, so a `deny` rule on a
 `party` does not match it: use `destination: external`. More asks: a malformed URL, a text over 200,000 characters or more than 2000 strings in a list now count as
 external. The registry is pinned per session: one that breaks later is noticed at the next session (and by `/health` at once). A duplicate key in the REGISTRY file is
@@ -964,4 +966,4 @@ scanned (`{"x@evil.example": "cc"}`), as before. The list-name lint knows names,
 forwarder still stops at a single line over 64 KiB (found in the same review, not changed here).
 Tests: tests/server/test_registry_unparsed.py (F2, F3, bounded time, random text, recorded parity), test_inbox_policy.py, test_health_status.py, test_policy_cli.py (F1),
 tests/proxy/test_scrub_before_cut.py, test_confined_call_failures.py (F4), test_policy_path_confinement.py, tests/proxy/test_confine_path_names.py (F5), test_policy.py (F6),
-tests/proxy/test_config.py (F7). Mutants PR1 to PR104; WR21 re-anchored.
+tests/proxy/test_config.py (F7). Mutants PR1 to PR110; WR21 re-anchored.
