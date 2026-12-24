@@ -982,11 +982,12 @@ overflows, nesting it cannot print): the card says so. An integer the browser wo
 Server: `/health` (public view) gains `demo_agent: {live: bool}` (is any model configured; no names, no key material); the no-model error names
 the two settings and the recorded demo; `/health` CORS follows SENTINEL_ALLOWED_ORIGINS (it was a fixed localhost list), GET only.
 Limits: the 600 ms rule protects against a click already in flight, not against approving without reading; a button that kept moving would keep
-refusing the mouse (the keyboard still works), which fails closed. A server whose `/health` cannot be read
+refusing the mouse (the keyboard still works), which fails closed. For the same reason a click within 0.6 s of scrolling a list in which calls
+keep arriving is usually refused once (a scroll is only exempt while no size changes); without scrolling, or on a quiet list, the first click counts. A server whose `/health` cannot be read
 is treated as "unknown": live is offered and the old error path applies. The recorded demo does not react to decisions, and says so.
 Tests: vitest (inboxRoute, clickGuard, viewTabs, graphView, serverInfo, sessionSocket, stores, TaskInput, Inbox, NodeDetail);
 tests/server/test_first_run.py; browser: e2e/first-run.spec.ts (stage "browser e2e"), e2e/inbox-safety.spec.ts (stage "browser inbox"),
-e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR15.
+e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR16.
 
 ## D47: docs-reality: the documented first run works, and documented settings reach the process
 Problem: an audit of the docs against the running code found the README quick start crashing (`server/requirements.txt` lacked numpy and scikit-learn,

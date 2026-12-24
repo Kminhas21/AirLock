@@ -153,8 +153,8 @@ export function createSessionSocket(deps: SessionSocketDeps) {
     const auth = deps.auth;
     if (disposed || !auth || inAuthMessage) return;
     // The Inbox socket (open at the same time) was told first that the operator was revoked. This socket is signed in as that
-    // operator, so the server is sending it the same verdict: wait for it ("revoked"), or the run would end as a lost connection.
-    if (change === "rejected" && auth.operator() !== null && ws?.readyState === OPEN) return;
+    // operator, so the server is sending it the same verdict: wait for it ("revoked"), or the run would end as a lost connection. The same while it is closing: it has just been told.
+    if (change === "rejected" && auth.operator() !== null && ws && ws.readyState !== CLOSED) return;
     if (auth.refusal() === null && !auth.credentialChanged()) return;
     auth.clearRefusal();
     deps.onAuthRefused?.(null);

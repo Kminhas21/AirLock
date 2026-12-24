@@ -11,7 +11,7 @@
 - **Oldest call first.** The call closest to its deadline is on top and a new one is added at the BOTTOM.
 - **A click counts only on a button that has stayed put.** Approve, Deny, "Always ..." and Confirm (also in the Session tab's graph) ignore the mouse until they have been at the same place on
   the screen for 0.6 s; they look dimmed meanwhile. So a click already on its way when a call is cancelled, times out, arrives or is decided elsewhere cannot hit the call that took its place.
-  Scrolling does not start the wait. The keyboard is never delayed: its focus moves with the button, and after a decision it goes to the "Pending approval" heading.
+  Scrolling does not start the wait, unless calls are arriving at the same moment: then click again. The keyboard is never delayed: its focus moves with the button, and after a decision it goes to the "Pending approval" heading.
 - **"Unknown while disconnected"** means exactly that: calls may be waiting that the page cannot see. An empty list is only shown as empty once the server confirmed it.
 - An alert stays on its step (the "! Alert" mark and the details panel). The banner stays while the call it is about waits for you.
 - Keyboard: arrow keys switch tabs, Tab / Enter work everywhere, Escape closes the details panel.

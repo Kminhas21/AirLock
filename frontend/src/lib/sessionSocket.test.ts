@@ -384,6 +384,21 @@ describe("sessionSocket with a subscribed credential store (review of the B6/B14
     expect(onSessionRevoked).toHaveBeenCalledTimes(1);
     expect(onDropMidSession).not.toHaveBeenCalled();
   });
+  it("the same when this socket heard it first and is still closing: the verdict it just got is kept", () => {
+    const { ctl, sockets, onAuthRefused, onDropMidSession, creds } = setupSubscribed();
+    creds.set("tok-alice");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_ok", principal: { id: "alice", tenant: "acme", role: "admin" } });
+    ctl.send({ event: "start_task", task: "t", scenario: "aligned", mode: "live" });
+    sockets[0].recv({ event: "auth_error", reason: "unauthorized" });
+    sockets[0].close();
+    expect(sockets[0].readyState).toBe(2);
+    creds.clear("rejected"); // the Inbox socket hears it a moment later
+    sockets[0].fin(1008);
+    expect(onAuthRefused).toHaveBeenLastCalledWith("revoked");
+    expect(onDropMidSession).not.toHaveBeenCalled();
+  });
   it("a sign-out closes a signed-in socket at once", () => {
     const { ctl, sockets, creds } = setupSubscribed();
     creds.set("tok-alice");
