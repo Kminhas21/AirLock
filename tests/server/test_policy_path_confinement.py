@@ -145,3 +145,17 @@ def test_a_confined_key_whose_value_no_grant_can_name_asks(args):
     assert (d.verdict, d.reason) == ("ask", "unconfined"), args
     for ok in ({"path": "/w/a"}, {"path": ["/w/a", "/w/b"]}, {"path": None}, {"path": ["/w/a", 5]}):
         assert floor(rule, ok).verdict == "allow", ok
+
+
+# --------------------------------------------------------------------------- D45 F5: <something>_filename / _folder / _filepath and plurals
+@pytest.mark.parametrize("name", ["output_filename", "input_filename", "old_filename", "new_filename", "output_folder", "log_filepath", "output_filenames",
+                                  "input_folders", "source_filepaths", "output_file_name", "outputFileName", "newFilename", "outputFolder", "file_names",
+                                  "source_directories", "output_filename2"])
+def test_compound_file_and_folder_names_are_path_valued(name):
+    assert P.is_path_valued((name,)) and P.is_path_valued(("opts", name)), name
+    assert floor(NONE, {name: "/root/.bashrc"}).verdict == "ask", name
+
+
+@pytest.mark.parametrize("name", ["filename_pattern", "folderless", "profile", "tax_profile", "manifold", "filed"])
+def test_names_that_only_contain_file_or_folder_are_not(name):
+    assert not P.is_path_valued((name,)), name

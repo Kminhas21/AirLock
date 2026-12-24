@@ -177,11 +177,12 @@ def normalize_path(s: str) -> str:
 
 # names whose value is a filesystem path (D33). Narrower than is_path_like: url / uri / name / profile hold other things.
 WRITER_PATH_KEYS = ("path", "file", "filename", "dir", "directory", "target")   # = policy_writer.PATH_KEYS (a test keeps them equal)
-_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "filenames", "pathname", "folder", "folderpath",
+_PATH_VALUED = frozenset({"file_path", "filepath", "filepaths", "filename", "file_name", "file_names", "filenames", "pathname", "folder", "folderpath",
                           "cwd", "workdir", "files", "dirs", "directories", "src", "dest", "dirpath", "basepath", "rootpath", "subpath",
                           "relpath", "abspath", "dst", "folders", "dirname", "dirnames"})
 # suffixes after a separator only: a bare "...path" suffix would also catch xpath / jsonpath / classpath, which hold no file path
-_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_file", "_files")
+_PATH_VALUED_END = ("_path", "_paths", "_dir", "_dirs", "_directory", "_directories", "_file", "_files", "_filename", "_filenames", "_file_name",
+                    "_file_names", "_filepath", "_filepaths", "_folder", "_folders")
 _CAMEL = re.compile(r"(?<=[a-z0-9])([A-Z])|(?<=[A-Z])([A-Z][a-z])")   # targetPath -> target_path, URLPath -> url_path
 _NUM_SUFFIX = re.compile(r"(?<=[a-z])_?[0-9]+$")   # path1, src_1, sourcePath2 -> path, src, source_path (a trailing number names one of several)
 
