@@ -1095,11 +1095,13 @@ Prompted by a look at proof-checked languages (Rattle): the tool does not read P
 reader with a browser's parser on generated strings found an allow that four reviews and 7,500 tests had missed (D45), so the same is now done for the
 verdict logic (all 768 combinations), the hub's order of events, the event log, paths and secrets (table in docs/TESTING_REALITY.md).
 * **No new dependency.** Plain `random.Random(seed)`: it repeats exactly and costs the mutation check nothing. Price: no automatic shrinking; the assertion prints seed and steps.
-* **The hub's schedule is part of the seed.** `asyncio.to_thread` and every send are replaced by versions that give way a random number of times, so a race repeats. Not covered: policy mode, a gate timeout, an identity reload, roles (their own tests), real threads, real sockets, several processes (tests/load).
+* **The hub's schedule is part of the seed.** `asyncio.to_thread` and every send are replaced by versions that give way a random number of times, so a race repeats for one seed and one PYTHONHASHSEED (Python's hash order also moves the hub's tasks; the assertion says so). Not covered: policy mode, a gate timeout, an identity reload, roles (their own tests), real threads, real sockets, several processes (tests/load).
 * **No serious bug found in the hub, the log, the paths or the scrubbing**: 600 orders and log histories and 10,000 inputs per rule in every full run. Evidence, not a proof.
   One narrow limit: of two secrets that OVERLAP in a text, a piece of one stays (`abcdefgh` with secrets `abcdef` and `cdefgh` leaves `ab`). Not fixed: finding every overlap costs text x secrets, and the agent chooses both.
 * Each rule was seen failing: 32 sabotages (a second answer wins, a cancel is lost, broadcast across tenants, the reply sent before the log, an alert ignored, the short secret replaced first, ...).
   Two rules were too weak at first and one was wrong (it counted a cancel sent before its call); only the sabotages and the deep run showed it.
+  After the merge seed 12 failed in about 1 run of 7: two gaps in the TEST'S bookkeeping (a click that reached the hub just before the agent's hang-up; an id asked again after a
+  reconnect), not in the hub. One hash order per deep run had hidden them. Fixed, then 15,766 runs over 12 hash orders without a failure.
   The first version was itself reviewed with 47 new sabotages and missed 31: no alerts, credentials, results or full disk in the hub runs, no rule that the agent is told, a tampered
   payload that failed on its format and not on its hash, only the verdict compared. 13 of those are now caught here; the rest are other tests' job or named above.
 

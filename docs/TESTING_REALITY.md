@@ -126,7 +126,7 @@ verified with 5,879 events. The hub is single-process by design, so this is its 
 
 ## Generated checks (D49)
 
-A hand-written test covers the case somebody thought of. These state a rule and try it on generated input; the seeds are fixed, so a failure repeats.
+A hand-written test covers the case somebody thought of. These state a rule and try it on generated input; the seeds are fixed, so a failure repeats (the hub orders also need the same `PYTHONHASHSEED`).
 
 | File | Rule |
 |---|---|
