@@ -196,6 +196,10 @@ def is_path_valued(segs: tuple) -> bool:
     return False
 
 
+# argument names that hold a list in the MCP servers we know (lint only): plurals of path names, and a few others
+_LIST_NAME = re.compile(r"(?:^|_)(?:paths|files|dirs|directories|folders|filenames|filepaths|dirnames|recipients|emails|urls|channels|edits)$")
+_SCALAR_OPS = frozenset({"equals", "in", "glob", "under", "contains", "not_equals", "not_in", "not_glob", "not_under"})
+
 MAX_PATH_WALK = 10000           # argument nodes path_values looks at; more (or nesting deeper than MAX_DEPTH) = cannot tell, fail closed
 
 
@@ -896,6 +900,23 @@ class Policy:
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
     # ---- lint ---------------------------------------------------------------
+    def _lint_never_matches(self) -> list[str]:
+        """Conditions that hold for fewer calls than they read (D45)."""
+        warns: list[str] = []
+        for r in self.rules:
+            if r.arg_keys is not None and r.verdict != "allow":
+                warns.append(f"rule {r.id}: {r.verdict} rule with \"arg_keys\": one extra argument (any other name) and the rule no longer matches; "
+                             f"\"arg_keys\" is meant for allow rules")
+            colon = [p for p in r.tool or () if ":" in p]
+            if colon:
+                warns.append(f"rule {r.id}: tool pattern {_show(colon[0])} contains ':': \"tool\" is compared to the tool's name alone, so "
+                             f"\"server:tool\" never matches; put the server in \"server\"")
+            lists = sorted({".".join(c.path) for c in r.args if c.op in _SCALAR_OPS and _LIST_NAME.search(c.path[-1].lower())})
+            if lists:
+                warns.append(f"rule {r.id}: {', '.join(lists)} looks like a list, and equals / in / glob / under / contains look at a single value: on a "
+                             f"list they never hold (their not_ forms always do); use icontains_any, max_len or an index such as {lists[0]}.0")
+        return warns
+
     def lint(self) -> list[str]:
         warns: list[str] = []
         if self.default == "allow":
@@ -957,6 +978,7 @@ class Policy:
                 warns.append(f"rule {r.id}: allow rule with a write confine has no server condition, so ANY server with a tool of that "
                              f"name gets its writes auto-allowed; add \"server\": \"<name>\" to its \"when\" (docs/policy.md, "
                              f"\"Scope the write rules to one server\")")
+        warns.extend(self._lint_never_matches())
         by_when: dict[str, list[Rule]] = {}
         for r in self.rules:
             by_when.setdefault(_canon_when(r), []).append(r)
