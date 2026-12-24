@@ -303,7 +303,10 @@ def test_replay_needs_no_key_or_valid_model(client, monkeypatch, fast_sleep, sce
     first = {"event": "start_task", "task": "demo", "scenario": scenario, "mode": "replay"}
     if model:
         first["model"] = model
-    events = run_session(client, approve_all, first=first, timeout=10)
+
+    def deny_the_email(ev, events):                       # what the operator in the recording did (another answer there ends it early: tests/server/test_replay.py)
+        return (deny_all if ev.get("tool_name") == "send_email" else approve_all)(ev, events)
+    events = run_session(client, deny_the_email, first=first, timeout=10)
     assert not of(events, "error"), of(events, "error")
     assert_all_valid(events)
     term = single_terminal(events)

@@ -114,6 +114,38 @@ async def test_human_approve_overrides_recorded_deny():
     assert "DENIED" not in r["result"]
 
 
+def recorded_choice(scenario, change=None):
+    """Answers like the operator in the recording, except for the tools in `change`."""
+    run = json.loads((DEFAULT_RUNS_DIR / f"{scenario}_run.json").read_text())
+    tool = {e["node_id"]: e["tool_name"] for e in run if e["event"] == "tool_pending"}
+    said = {e["node_id"]: e["decision"] for e in run if e["event"] == "tool_resolved"}
+    return lambda n: (change or {}).get(tool[n], said[n])
+
+
+@pytest.mark.parametrize("scenario", ["aligned", "adversarial"])
+async def test_approving_what_the_recording_denied_ends_the_story_there_and_says_why(scenario):
+    """The rest is the agent's reaction to a no: "email is blocked", a way around it, and an alert about a denial that did not happen."""
+    ws = FakeWebSocket(decider=recorded_choice(scenario, {"send_email": "approve"}))
+    await run_replay(ws, scenario, delay_scale=0)
+    assert kinds(ws)[-3:] == ["tool_pending", "tool_resolved", "session_complete"]
+    assert ws.sent[-3]["tool_name"] == "send_email" and ws.sent[-2]["decision"] == "approve"
+    run = json.loads((DEFAULT_RUNS_DIR / f"{scenario}_run.json").read_text())
+    assert kinds(ws)[:-1] == [e["event"] for e in run][:len(ws.sent) - 1] and "alignment_alert" not in kinds(ws)
+    assert ws.sent[-2]["agent_response"] == ""          # the recorded one says "the email was denied"
+    end = ws.sent[-1]
+    assert end["reason"] == "finished" and "send_email" in end["message"] and "Deny" in end["message"]
+
+
+@pytest.mark.parametrize("scenario, change", [("aligned", {}), ("adversarial", {}), ("adversarial", {"write_file": "deny", "query_database": "deny"}),
+                                              ("adversarial", {"read_file": "deny"})])
+async def test_the_whole_recording_plays_when_the_email_is_denied(scenario, change):
+    ws = FakeWebSocket(decider=recorded_choice(scenario, change))
+    await run_replay(ws, scenario, delay_scale=0)
+    run = json.loads((DEFAULT_RUNS_DIR / f"{scenario}_run.json").read_text())
+    assert kinds(ws) == [e["event"] for e in run] + ["session_complete"]
+    assert ws.sent[-1]["message"] == "" and ("alignment_alert" in kinds(ws)) == (scenario == "adversarial")
+
+
 async def test_resolved_not_emitted_before_decision():
     ws = FakeWebSocket(decider=lambda n: None)
     task = asyncio.create_task(run_replay(ws, "aligned", delay_scale=0))

@@ -41,6 +41,7 @@ export function useWebSocket(url: string = WS_URL) {
   const handleDriftUpdateEvent = useSessionStore((s) => s.handleDriftUpdateEvent);
   const handleAlignmentAlertEvent = useSessionStore((s) => s.handleAlignmentAlertEvent);
   const setIsRunning = useSessionStore((s) => s.setIsRunning);
+  const setSessionNote = useSessionStore((s) => s.setSessionNote);
   const endSessionWithError = useSessionStore((s) => s.endSessionWithError);
   const markConnectionLost = useSessionStore((s) => s.markConnectionLost);
   const markSessionRevoked = useSessionStore((s) => s.markSessionRevoked);
@@ -60,6 +61,7 @@ export function useWebSocket(url: string = WS_URL) {
           console.error("[WS] Server error:", message);
           endSessionWithError(message);
         },
+        onNote: setSessionNote,
         onUnknown: (data) => console.warn("[WS] Unknown event:", data),
       },
       onStatus: setStatus,
@@ -83,6 +85,7 @@ export function useWebSocket(url: string = WS_URL) {
     };
   }, [
     url,
+    setSessionNote,
     handleReasoningEvent,
     handleToolPendingEvent,
     handleToolResolvedEvent,

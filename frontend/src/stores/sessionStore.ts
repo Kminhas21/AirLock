@@ -73,6 +73,8 @@ interface SessionState {
   selectedNodeId: string | null;
   /** B14: why the last run failed or stopped (server error, failed ending, lost connection); shown in a role=alert region. */
   sessionError: string | null;
+  /** What a normally finished run says about its ending (role=status, not an error). */
+  sessionNote: string | null;
   /** B14: the socket dropped mid-session; the server-side session is gone, so pending nodes can no longer be decided. */
   connectionLost: boolean;
 
@@ -85,6 +87,7 @@ interface SessionState {
   setSelectedNode: (id: string | null) => void;
   setIsRunning: (running: boolean) => void;
   setSessionError: (message: string | null) => void;
+  setSessionNote: (message: string | null) => void;
   /** An `error` event or a failed ending: show it, stop running, and close a pending decision (the server-side gate is gone). */
   endSessionWithError: (message: string) => void;
   /** The socket closed with no terminal event. A no-op unless a session was running or waiting on a decision. */
@@ -115,6 +118,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   isRunning: false,
   selectedNodeId: null,
   sessionError: null,
+  sessionNote: null,
   connectionLost: false,
 
   // --- Action: handle a "reasoning" event from the server ---
@@ -262,6 +266,8 @@ export const useSessionStore = create<SessionState>((set) => ({
 
   setSessionError: (message) => set({ sessionError: message }),
 
+  setSessionNote: (message) => set({ sessionNote: message }),
+
   endSessionWithError: (message) =>
     set((state) => ({
       isRunning: false,
@@ -297,6 +303,7 @@ export const useSessionStore = create<SessionState>((set) => ({
       isRunning: false,
       selectedNodeId: null,
       sessionError: null,
+      sessionNote: null,
       connectionLost: false,
     });
   },

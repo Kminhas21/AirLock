@@ -23,7 +23,7 @@ function setup(opts: { legacy?: boolean; creds?: CredentialStore } = {}) {
   const timers: Array<() => void> = [];
   const handlers: EventHandlers = {
     onReasoning: vi.fn(), onToolPending: vi.fn(), onToolResolved: vi.fn(), onDriftUpdate: vi.fn(), onAlignmentAlert: vi.fn(),
-    setIsRunning: vi.fn(), onError: vi.fn(), onUnknown: vi.fn(),
+    setIsRunning: vi.fn(), onError: vi.fn(), onNote: vi.fn(), onUnknown: vi.fn(),
   };
   const onStatus = vi.fn();
   const onDropMidSession = vi.fn();
@@ -56,7 +56,7 @@ function setupNoAuth() {
   const timers: Array<() => void> = [];
   const handlers: EventHandlers = {
     onReasoning: vi.fn(), onToolPending: vi.fn(), onToolResolved: vi.fn(), onDriftUpdate: vi.fn(), onAlignmentAlert: vi.fn(),
-    setIsRunning: vi.fn(), onError: vi.fn(), onUnknown: vi.fn(),
+    setIsRunning: vi.fn(), onError: vi.fn(), onNote: vi.fn(), onUnknown: vi.fn(),
   };
   const ctl = createSessionSocket({
     url: "ws://x/ws",
@@ -335,7 +335,7 @@ function setupSubscribed() {
   const timers: Array<() => void> = [];
   const handlers: EventHandlers = {
     onReasoning: vi.fn(), onToolPending: vi.fn(), onToolResolved: vi.fn(), onDriftUpdate: vi.fn(), onAlignmentAlert: vi.fn(),
-    setIsRunning: vi.fn(), onError: vi.fn(), onUnknown: vi.fn(),
+    setIsRunning: vi.fn(), onError: vi.fn(), onNote: vi.fn(), onUnknown: vi.fn(),
   };
   const onDropMidSession = vi.fn();
   const onAuthRefused = vi.fn<(r: SessionRefusal | null) => void>();

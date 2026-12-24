@@ -82,4 +82,10 @@ describe("sessionStore: a session stopped by a revocation (ws-revocation)", () =
     st().handleToolPendingEvent(pend("n2"));
     expect(st().nodes.map((n) => n.data.isAlertTarget)).toEqual([false, true]);
   });
+  it("a note goes with the run it is about", () => {
+    useSessionStore.getState().setSessionNote("The recording stops here.");
+    expect(useSessionStore.getState().sessionNote).toBe("The recording stops here.");
+    useSessionStore.getState().reset();
+    expect(useSessionStore.getState().sessionNote).toBeNull();
+  });
 });
