@@ -986,6 +986,11 @@ Seven findings of the second policy / registry / proxy review, each fixed test-f
   A fourth review got past the cut once more (`team.com中@3405803783`, `%2e`) and found that a closing quote or bracket made an internal URL external: an `@`, `%` or path
   behind the cut now makes it another host, invisible characters are dropped first, and closing punctuation is trimmed. Mutants PR111-PR114.
   In an address field an ideographic full stop always continues the host.
+  Limits, all found in review. Read as team.com though a client may go elsewhere, free text only: `http://team.com中.☃`, and `http://team.com中'@3405803783` (the URL pattern
+  stops at a quote or `}`; without `中` older versions did the same). Denied though harmless: a URL with an `@` in `to` (`postgres://app:pw@localhost/db`: it is read as an
+  address too), a second address behind a URL in `to`, and an internal URL with `→`, `–`, `～`, `•`, `»` or `。（` right behind it.
+* **The gate's browser stages** select specs by `e2e/<name>`. Playwright matches a filter against the absolute path, so `policy` alone ran every spec, under the policy
+  stage's settings, in a checkout whose folder was called `policy`.
 * **F3, lookalikes.** `127.` is loopback only for an IPv4 address; a backslash ends the host for browsers and not for others, so BOTH readings are tokens;
   likewise tabs and line breaks inside a host, several `@`, and `.` / `..` / `%2e` path segments (`/team/../evil` is under `/evil`). An address runs to the
   end of its domain (`x@team.com.évil.de`). `url_prefix` ends where its host ends for every kind, and at a path segment for `internal` (an external or relay

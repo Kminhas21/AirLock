@@ -1,6 +1,7 @@
 """scripts/gate_lib.sh: the gate reports each stage the moment it ends (GATE_EVENTS file, GATE_ON_FAIL hook), can stop at the first failure
 (GATE_FAIL_FAST=1), and a preflight fails in seconds when an opted-in stage cannot possibly work (instead of after hours of other stages)."""
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -209,3 +210,11 @@ def test_each_stage_command_sees_its_own_stage_name(tmp_path):
     r = sh("run 'browser boundary (chips)' printenv GATE_STAGE; run second printenv GATE_STAGE; printenv GATE_STAGE || echo unset", tmp_path)
     assert r.stdout.splitlines() == ["=== GATE: browser boundary (chips)", "browser boundary (chips)", "--- PASS: browser boundary (chips)",
                                      "=== GATE: second", "second", "--- PASS: second", "unset", "fail=0"]
+
+
+def test_a_browser_stage_selects_its_specs_by_directory_and_name():
+    """Playwright matches a filter against the ABSOLUTE path: `policy` alone selects every spec of a checkout in .../policy/, under the wrong settings."""
+    filters = re.findall(r"npx playwright test ([^\s\"']+)", (LIB.parent / "verify.sh").read_text())
+    assert filters and [f for f in filters if not f.startswith("e2e/")] == []
+    specs = [p.name for p in (LIB.parents[1] / "frontend" / "e2e").glob("*.spec.ts")]
+    assert [f for f in filters if not any(f"e2e/{n}".startswith(f) for n in specs)] == []

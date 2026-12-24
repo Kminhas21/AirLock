@@ -144,8 +144,8 @@ dotted name when the call sends to addresses (a mail tool, a `subject` / `cc` / 
 or `203.0.113.7`; a value with `://` or a leading `//` is a URL in every call. Not read either: a path, a name in front of
 `<...>` or a comment without a host. In free text (any other field) addresses, URLs, `#channels`, `@handles` and absolute paths count, a single-label host in a URL too
 (`http://evilhost/x`); a URL that cannot be read counts there only when something in it looks like a dotted host (`http://{x}.evil.example`, not `http://{host}:{port}`).
-Hangul, kana or CJK text right behind an address or a URL's host, up to the end of the text, is not part of it (`bob@team.com에게`, `http://team.com。谢谢`). Everything else is: a letter of
-another script, and any such text with a `.` and a name, a port or a path behind it (`team.com.中国`, `team.com。中国/x`). So does an `@` or a `%` behind it. Closing punctuation (`”`, `）`, `！`, `—`) is no part of an address. `http://team.com。中国` or `http://team.com中。中国` alone, in free text, reads as a sentence.
+Hangul, kana, CJK, Thai, Lao, Burmese or Khmer text right behind an address or a URL's host, up to the end of the text, is not part of it (`bob@team.com에게`, `http://team.com。谢谢`). Everything else is: a letter of
+another script, and any such text with a `.` and a name, a port or a path behind it (`team.com.中国`, `team.com。中国/x`). An `@` or a `%` behind it makes it another host too. Closing punctuation (`”`, `）`, `！`, `—`) is no part of an address. `http://team.com。中国` or `http://team.com中。中国` alone, in free text, reads as a sentence.
 
 ### Shell commands
 
