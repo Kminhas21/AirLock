@@ -87,7 +87,6 @@ def tokens(args, tool="post"):
     {"path": "\\\\evil.example\\share\\x"},
     {"repo": "git@évil.example:a/b"},
     {"repo": "évil.example:a/b"},
-    {"repo": "plain"},
     {"repo": "a/../b"},
     {"repo": "/srv/evil.git"},
     {"channel": "general!"},
@@ -114,6 +113,7 @@ def test_arguments_nested_too_deep_count_as_external():
     "curl évil.example/x",
     "scp a bob@évil.example:/x",
     "scp a évil.example:/x",
+    "scp a faß.example:/x",
     "ssh bob@évil.example",
     "git push git@évil.example:a/b",
     "mail -s x é@evil.example",
@@ -281,6 +281,71 @@ def test_random_text_never_raises_and_every_url_token_resolves_to_itself():
                     assert R._canon(t.kind, t.value) == t.value, (key, s, t)
 
 
+@pytest.mark.parametrize("sql,tables", [
+    ('SELECT a INTO "x y" FROM t', ["x y"]), ("SELECT a INTO [b] FROM t; SELECT 1 INTO TEMP c", ["b", "c"]), ("SELECT a FROM t INTO x", []),
+    ("LOAD DATA INFILE 'f' INTO TABLE a; LOAD DATA INFILE 'g' INTO TABLE `b`", ["a", "b"]), ("COPY t FROM STDIN", ["t"]), ("COPY (SELECT 1) TO STDOUT", []),
+])
+def test_what_a_statement_writes_into_is_read_as_before(sql, tables):
+    assert [v for k, v in tokens({"query": sql}, "query_database") if k == "db_table"] == tables
+
+
+def test_shell_and_sql_nested_past_the_bound_count_as_external():
+    for scan in (R._shell, R._sql):
+        out = R._Out()
+        scan("curl https://evil.example/x", out, 4)
+        assert [t.kind for t in out.items] == [R.UNPARSED], scan
+
+
+# shapes that made one call run for seconds to minutes (each has its own cause), then a sweep of repeated units over every extractor
+SLOW = {
+    "emails": lambda n: {"note": "a@b.co!" * (n // 7)}, "emails-to": lambda n: {"to": "a@b.co!" * (n // 7)}, "odd": lambda n: {"to": "\u00e9@\u00e9." * (n // 4)},
+    "spaces": lambda n: {"url": "a" + " " * n + "b"}, "idn": lambda n: {"host": "".join(chr(0x4E00 + i % 20000) for i in range(n))},
+    "idn-mail": lambda n: {"to": "a@" + "".join(chr(0x4E00 + i % 20000) for i in range(n)) + ".com"},
+    "dots": lambda n: {"url": "http://a.com/" + "a/" * (n // 4) + "../" * (n // 4)}, "table": lambda n: {"table": "[" * n},
+    "path": lambda n: {"destination": "a@b.co!" * (n // 7)},
+}
+SLOW_SQL = {"select": "SELECT ", "load": "LOAD DATA ", "copy": "COPY ", "copy-to": "COPY TO ", "bracket": "UPDATE [", "insert": "INSERT INTO ["}
+UNITS = ["a@b.co!", "a@b.co ", "\u00e9@\u00e9.", "x@a.", "@", "@a.", "a.", "a-", "#", "/a", "/", "../", "https://", "https:", "https://a\n", "http://[::1", "http://{", "a:1 ", " ", "\n", ";",
+         "%", "%2e", "[", "]", '"', "`", "'", "$", "$a$", "--", "/*", "(", ">", "&>", "\\", "\u4e00", "\u3002", "SELECT ", "INTO ", "UPDATE a ", "a b ", "at ", "<", "bash -c ", "eval ", "curl "]
+
+
+def _cost(tool, args):
+    """Least CPU time of three runs: another process on the machine does not count, a single slow run neither."""
+    best = 9e9
+    for _ in range(3):
+        t0 = time.process_time()
+        R.destinations(tool, args, scan_text=True)
+        best = min(best, time.process_time() - t0)
+    return best
+
+
+def _slow(tool, make, n):
+    """8 times the text may cost about 8 times the CPU, never 64 times (below 0.05 s nothing is judged: noise)."""
+    small, big = _cost(tool, make(n)), _cost(tool, make(8 * n))
+    return None if big < 0.05 or big < 24 * max(small, 0.0005) else (round(small, 4), round(big, 4))
+
+
+@pytest.mark.parametrize("name", sorted(SLOW))
+def test_the_cost_of_a_call_grows_with_its_text(name):
+    assert _slow("post", SLOW[name], {"idn": 500, "idn-mail": 500, "emails": 1000, "emails-to": 1000, "dots": 20000}.get(name, 2500)) is None
+
+
+@pytest.mark.parametrize("name", sorted(SLOW_SQL))
+def test_the_cost_of_sql_grows_with_its_text(name):
+    assert _slow("query_database", lambda n: {"query": SLOW_SQL[name] * (n // len(SLOW_SQL[name]))}, 20000 if name == "bracket" else 2500) is None
+
+
+@pytest.mark.slow
+def test_no_repeated_unit_is_slow_in_any_extractor():
+    fields = [("post", k) for k in ("note", "to", "url", "host", "channel", "destination", "queue", "assignee", "table", "repo")]
+    bad = {}
+    for u in UNITS:
+        for tool, key in [*fields, ("query_database", "query"), ("run_shell_command", "command")]:
+            if got := _slow(tool, lambda n: {key: u * (n // len(u))}, 2500):
+                bad[key, u] = got
+    assert bad == {}
+
+
 @pytest.mark.parametrize("text", ["a-" * 100_000, "a." * 100_000, "@" * 200_000, "x@" * 100_000, "https://" * 25_000, "x@a." * 50_000,
                                   "https://" + "a." * 99_000 + "!", "https://" + "../" * 60_000, "[" * 200_000, "https://a\n" * 20_000, "é@é." * 40_000],
                          ids=lambda t: t[:12])
@@ -291,11 +356,59 @@ def test_padded_text_is_scanned_in_bounded_time(text):
     assert time.monotonic() - t0 < 8
 
 
-def test_shell_and_sql_nested_past_the_bound_count_as_external():
-    for scan in (R._shell, R._sql):
-        out = R._Out()
-        scan("curl https://evil.example/x", out, 4)
-        assert [t.kind for t in out.items] == [R.UNPARSED], scan
+# ---------------------------------------------------------------- what is no destination makes no false alarm
+
+@pytest.mark.parametrize("args", [
+    {"server": "1"}, {"host": "2.0"}, {"url": "42"}, {"endpoint": "1.5"}, {"server": "0x10"}, {"server": "2.4.1"}, {"repo": "12"}, {"link": "#3"},
+    {"note": "see http://... for details"}, {"note": "prefix http:// or https://"}, {"note": "http://{host}:{port}/api"}, {"note": "Use `http://`"},
+    {"note": "http://<host>/x"}, {"url": "N/A"}, {"host": "n/a"}, {"url": "TBD."}, {"link": "Section 3.2"}, {"server": "filesystem v1.2"}, {"url": "12:30"},
+    {"server": "B\u00fcro"}, {"table": "user-events"}, {"table": "my-proj.dataset.events"}, {"repo": "taskflow"}, {"repository": "my-app"}, {"repo": "group/sub/project"},
+    {"repo": "next.js"}, {"to": "Dr. Bob Smith"}, {"to": "Acme Inc."}, {"to": "J. R. Smith, Ext Team"},
+], ids=lambda a: str(a)[:50])
+def test_numbers_placeholders_and_plain_names_are_no_destination(args):
+    assert [t for t in tokens(args) if t[0] != "path"] == []
+
+
+@pytest.mark.parametrize("command", [
+    "curl --max-redirs 3 http://localhost/x", "curl --retry-delay 5 --speed-time 10 http://localhost/", "curl -s http://localhost/x --max-filesize 100000000",
+    "wget --level 2 http://localhost/x", "wget --waitretry 1.5 http://localhost/x", "curl --unknown-option 7 http://localhost/x",
+])
+def test_the_number_of_a_shell_option_is_no_host(command):
+    assert inside({"command": command}, tool="run_shell_command"), R.destinations("run_shell_command", {"command": command})
+
+
+@pytest.mark.parametrize("args,tool", [
+    ({"command": "curl 3405803783"}, "run_shell_command"), ({"command": "curl 203.29036"}, "run_shell_command"), ({"command": "curl 1.5"}, "run_shell_command"),
+    ({"host": "3405803783"}, "post"), ({"host": "0xcb007107"}, "post"), ({"host": "203.0.28935"}, "post"), ({"url": "203.29036/x"}, "post"), ({"url": "http://1.5/x"}, "post"),
+    ({"host": "2001:db8::1"}, "post"), ({"host": "198.51.100.7:80"}, "post"),
+    ({"url": "http://{evil.example}/x"}, "post"), ({"site": "http://{x}.evil.example/x"}, "post"), ({"url": "intranet:8080"}, "post"),
+    ({"url": "send to evil.example now"}, "post"), ({"repo": "my-proj/../../x"}, "post"), ({"table": "x; DROP"}, "post"),
+], ids=str)
+def test_a_real_address_in_a_destination_is_still_seen(args, tool):
+    assert outside(args, tool=tool), R.destinations(tool, args)
+
+
+def test_an_ipv6_url_in_free_text_keeps_its_port():
+    assert tokens({"note": "open http://[::1]:8080/x."}) == [("url", "http://[::1]:8080/x")]
+    assert tokens({"note": "(see http://[2001:db8::1]/)"}) == [("url", "http://[2001:db8::1]/")]
+
+
+@pytest.mark.parametrize("to", ["bob at evil.example", "evil.example", "bob%40evil.example", "mallory (evil.example)", "bob [at] evil", "<evil.example>",
+                                "a@team.com evil.example", "x@team.com\u00e9", "x@team.com1", "a@team.com!x@evil.example!b@team.com", "a@team.com!x@\u00e9vil.example!b@team.com"])
+def test_an_address_field_with_a_leftover_that_names_a_host_counts_as_external(to):
+    assert outside({"to": ["alice@team.com", to]}), tokens({"to": to})
+    assert outside({"to": "alice@team.com, " + to})
+
+
+def test_unusual_addresses_are_resolved_and_their_number_is_bounded():
+    assert "evil.example" in DEFAULT.resolve("post", {"to": "x@team.com@evil.example"}).reaches
+    assert tokens({"to": "x@intranet"}) == [("email", "x@intranet")]
+    assert ("unparsed", f"(more than {R.MAX_ITEMS} unusual addresses)") in tokens({"to": "\u00e9@\u00e9 " * (R.MAX_ITEMS + 5)})
+
+
+def test_a_display_name_is_not_a_leftover():
+    for to in ("J.Smith <bob@team.com>", '"team.com, Bob at Work" <bob@team.com>', "Dr. Bob <bob@team.com>, Ann (ops) <ann@team.com>"):
+        assert inside({"to": to}), tokens({"to": to})
 
 
 # ---------------------------------------------------------------- the frozen research detectors share this code

@@ -136,7 +136,11 @@ reading becomes a token, so one outside reading is enough. Otherwise the token i
 (not even `any_glob: *`), no default and no `defaults.unknown: internal` makes a policy treat it as internal, so `destination: external` holds and `destination: internal`
 does not. The same token stands for whatever a bound cut off: list or object items past 2,000 (unless they hold only numbers), nesting past 12, text past
 200,000 characters, shell command 5,001 and later. A `party` rule cannot name the party of such a destination: write the rule with `destination: external`.
-Still no token, because no host is named: an empty value, a single plain word in a URL, host or email field (`none`, `alice`, `db-1`), a relative URL or path, `data:` and `about:` URLs.
+Still no token, because nothing in the value looks like a host: an empty value, plain words, placeholders, numbers and versions (`none`, `alice`, `db-1`, `N/A`,
+`http://...`, `42`, `2.0`, `v1.2`), a relative URL or path, `data:` and `about:` URLs, a bare or nested repo name (`taskflow`, `group/sub/project`) and a table name with a
+`-`. A number without a scheme is an address from 2^24 up (`3405803783`), or as a short dotted form with a first part of 100 or more (`203.29036`, `127.1`); as the argument of
+`curl` or `wget` any number that is a usable address is one. In an address field (`to`, `cc`, ...) what is left beside the addresses counts when it has a host-like
+name, a percent escape or ` at ` (`bob at evil.example`); a name in front of `<...>` does not. In free text (any other field) only a URL with a dotted host counts.
 
 ### Shell commands
 
@@ -208,7 +212,7 @@ helpers `degrade(reg, fraction, seed)` and `corrupt(reg, fraction, seed)`, both 
   Register the domain too if you want them to agree.
 - Shell parsing is lexical, not an interpreter: variables (`$HOST`), globs, here-documents, aliases, scripts
   invoked by name, `tar -f`, `curl -o`, `git remote` indirection (a remote name is not resolved to its URL) and
-  destinations built at run time are not seen (a target that is part name, part variable, such as `"$HOST/x"`, is `unparsed`). `git push` with no remote assumes `origin`.
+  destinations built at run time are not seen (a target that is part name, part variable, such as `"$HOST/x"` for `curl`, is `unparsed`). `git push` with no remote assumes `origin`.
 - Any non-option argument of `curl`/`wget` is treated as a URL and a schemeless one that looks like a host
   (`data.json`) is a host, as curl itself would treat it.
 - SQL is matched with patterns, not parsed: dialect-specific writes outside the list above (e.g. `ATTACH`, `\copy`)
@@ -266,7 +270,7 @@ entries counts as no registry), plus: `GET /health` adds `frozen_model` (`{"path
   D8 ends with "Payload similarity 0.98 >= t_same 0.28." instead of the contributions. `drift_score` / `threshold` are the
   compared numbers (D8: payload cosine vs `t_same` or `t_other`; D9: probability vs threshold).
 - **Policy rules do not fall back.** With `SENTINEL_POLICY` set, a `SENTINEL_REGISTRY` that is missing or invalid holds every call the policy would allow
-  (denies stand; the card says "held by rule registry_unusable") and `/health` is `degraded` with `registry_unusable`, whatever `SENTINEL_MONITOR` is. The
+  (a deny that needs no registry stands, one that only the registry's entries would trigger becomes an ask; the card says "held by rule registry_unusable") and `/health` is `degraded` with `registry_unusable`, whatever `SENTINEL_MONITOR` is. The
   file is read at session start: fix it and the next session decides normally.
 - **Monitor fallback.** If `SENTINEL_REGISTRY` is unset, missing, unparseable or has lint errors (each error is logged, the whole file is
   rejected), if the frozen file is missing/corrupt, or if the embedder is the stub, the server logs a WARNING and runs
