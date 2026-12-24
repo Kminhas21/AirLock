@@ -5,15 +5,13 @@
 // a class name or attribute except data-call-id / data-call (an escaped React attribute). Class names below are constants or come
 // from small closed sets (severity is coerced to "warning" | "critical" by the reducer).
 
-import { useCallback, useEffect, useId, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { useInboxStore } from "../stores/inboxStore";
 import { callKey, MAX_PENDING_RENDERED, type InboxDecision, type PathLink, type PendingCall, type ResolvedCall } from "../lib/inboxRoute";
 import { countUnsafe, panelView, singleLine } from "../lib/safeText";
 import { forbiddenText, ruleToast, WRITE_OK_TEXT, WRITE_WHY_TEXT, type Scope, type Verdict } from "../lib/inboxView";
 import { formatAge, pendingAge } from "../lib/inboxAge";
-import { acceptsDecision } from "../lib/settle";
 import type { ServerAuth } from "../lib/serverInfo";
-import { useSettling } from "../hooks/useSettling";
 import { AgentText } from "./AgentText";
 import { UnsafeMarker } from "./UnsafeMarker";
 import { BoundaryChips, SessionSoFar, SignInPanel, StandingRules, WhyFlagged } from "./InboxPanels";
@@ -95,9 +93,9 @@ function PendingCard({
   nowMs,
   note,
   onNote,
-  isSettling,
   canDecide,
   notSent,
+  onKeyboardDecision,
   policyWritable,
   onDecision,
   onRuleRequest,
@@ -106,9 +104,9 @@ function PendingCard({
   nowMs?: number;
   note: string;
   onNote: (note: string) => void;
-  isSettling: () => boolean;
   canDecide: boolean;
   notSent: boolean;
+  onKeyboardDecision: () => void;
   policyWritable: boolean;
   onDecision: (decision: InboxDecision, note?: string) => void;
   onRuleRequest: (verdict: Verdict, scope: Scope) => boolean;
@@ -116,9 +114,9 @@ function PendingCard({
   const noteId = useId();
   const argsText = prettyArgs(call.args);
   const hiddenChars = panelView(argsText, MAX_ARGS_PANEL).hiddenChars;
-  /** a mouse click on a card that has just moved was aimed at another card: ignored (lib/settle.ts) */
   const decide = (e: MouseEvent, decision: InboxDecision, withNote?: string) => {
-    if (acceptsDecision(isSettling(), e.detail)) onDecision(decision, withNote);
+    onDecision(decision, withNote);
+    if (e.detail === 0) onKeyboardDecision(); // the card (and with it the focus) is about to go
   };
   return (
     <li className="inbox-card" data-testid="inbox-pending" data-call={call.call_id}>
@@ -205,7 +203,7 @@ function PendingCard({
           onChange={(e) => onNote(e.target.value)}
         />
       </div>
-      <div className="inbox-actions">
+      <div className="inbox-actions" data-guard>
         <button
           className="btn-approve"
           data-testid="inbox-approve"
@@ -330,7 +328,7 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, s
   const drafts = useInboxStore((s) => s.drafts);
   const setDraft = useInboxStore((s) => s.setDraft);
   const shown = pending.slice(0, MAX_PENDING_RENDERED);
-  const { listRef, isSettling } = useSettling(shown.map((c) => callKey(c.session_id, c.call_id)));
+  const pendingTitle = useRef<HTMLHeadingElement | null>(null);
   const decide = useCallback(
     (c: PendingCall, key: string, d: InboxDecision, n?: string) => markNotSent(key, !onDecision(c.session_id, c.call_id, d, n)),
     [markNotSent, onDecision],
@@ -412,13 +410,13 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, s
       </section>
 
       <section className="inbox-section">
-        <h3 className="inbox-subtitle">Pending approval{snapshotReceived || pending.length > 0 ? ` (${pending.length})` : ""}</h3>
+        <h3 className="inbox-subtitle" ref={pendingTitle} tabIndex={-1}>Pending approval{snapshotReceived || pending.length > 0 ? ` (${pending.length})` : ""}</h3>
         {pending.length === 0 ? (
           <p className="inbox-empty" data-testid="inbox-empty">
             {snapshotReceived ? "No pending tool calls. Calls from connected agents will appear here." : "Unknown while disconnected."}
           </p>
         ) : (
-          <ul className="inbox-pending" ref={listRef}>
+          <ul className="inbox-pending">
             {shown.map((c) => {
               const key = callKey(c.session_id, c.call_id);
               return (
@@ -427,9 +425,9 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, s
                   nowMs={nowMs}
                   note={drafts[key] ?? ""}
                   onNote={(n) => setDraft(key, n)}
-                  isSettling={() => isSettling(key)}
                   canDecide={connection === "connected" && snapshotReceived && canDecideRole}
                   notSent={key in notSent}
+                  onKeyboardDecision={() => pendingTitle.current?.focus()}
                   policyWritable={policyWritable}
                   onDecision={(d, n) => decide(c, key, d, n)}
                   onRuleRequest={(v, sc) => onRuleRequest(c.session_id, c.call_id, v, sc)}

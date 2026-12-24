@@ -30,6 +30,7 @@ import { Inbox } from "./components/Inbox";
 import { SessionSignIn } from "./components/SessionSignIn";
 import { SessionError } from "./components/SessionError";
 import { submitDecision } from "./lib/decision";
+import { installClickGuard } from "./lib/clickGuard";
 import { operatorCredentials } from "./lib/credential";
 import { nextView, pageTitle, VIEWS, waitingText, type View } from "./lib/viewTabs";
 
@@ -46,6 +47,12 @@ function App() {
   const [view, setView] = useState<View>("session");
   const [form, setForm] = useState<RunForm>(INITIAL_FORM);
   const tabs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
+
+  useEffect(() => installClickGuard(document), []);
+  // whoever signs in next must not find the previous operator's run (its arguments and results), as in the Inbox
+  useEffect(() => operatorCredentials.subscribe((change) => {
+    if (change !== "rejected") useSessionStore.getState().reset();
+  }), []);
 
   // Read state from the store
   const isRunning = useSessionStore((s) => s.isRunning);

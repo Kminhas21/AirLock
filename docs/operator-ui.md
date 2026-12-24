@@ -5,8 +5,10 @@
   the number of calls waiting for you, and so does the browser title, e.g. `(2) SENTINEL`.
 - **No API key?** Session > "Recorded demo" plays a recorded run through the real approval gate. It is the default when the server has no model (`/health`: `demo_agent.live` is false).
   You approve or deny each call, but it is a recording: the agent's next steps do not change with your answers.
-- **Oldest call first.** The call closest to its deadline is on top and a new one is added at the BOTTOM, so nothing slides under your cursor. When a card does move (the one above it was
-  decided, an alert appeared), its buttons ignore the mouse for 0.6 s; a click meant for another call cannot approve it. Keyboard decisions are never delayed: focus moves with its card.
+- **Oldest call first.** The call closest to its deadline is on top and a new one is added at the BOTTOM.
+- **A click counts only on a button that has stayed put.** Approve, Deny, "Always ..." and Confirm (also in the Session tab's graph) ignore the mouse until they have been at the same place on
+  the screen for 0.6 s; they look dimmed meanwhile. So a click already on its way when a call is cancelled, times out, arrives or is decided elsewhere cannot hit the call that took its place.
+  Your own scrolling does not start the wait. The keyboard is never delayed: its focus moves with the button, and after a decision it goes to the "Pending approval" heading.
 - **"Unknown while disconnected"** means exactly that: calls may be waiting that the page cannot see. An empty list is only shown as empty once the server confirmed it.
 - An alert stays on its step (the "! Alert" mark and the details panel). The banner stays while the call it is about waits for you.
 - Keyboard: arrow keys switch tabs, Tab / Enter work everywhere, Escape closes the details panel.

@@ -65,7 +65,7 @@ app = FastAPI(title="SENTINEL Backend", lifespan=lifespan)
 # WebSockets (SENTINEL_ALLOWED_ORIGINS, default the dev server). No cookies are used, so no credentials.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=sorted(allowed_origins(os.environ)),
+    allow_origins=sorted(allowed_origins(os.environ) - {"*"}),    # the sockets refuse "*" too
     allow_methods=["GET"],
     allow_headers=["*"],
 )

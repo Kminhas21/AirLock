@@ -44,6 +44,7 @@ export function useInbox(url: string = INBOX_URL) {
     if (!shouldOpenSocket(LEGACY_MODE, credentials.get() !== null)) {
       // identity mode, nobody signed in: show the Sign in panel right away (the hub would only wait out its first-frame window)
       authRequiredRef.current = true;
+      useInboxStore.getState().reset();
       useInboxStore.getState().setAuthRequired(null);
       setConnection("disconnected");
       return;
@@ -87,6 +88,7 @@ export function useInbox(url: string = INBOX_URL) {
           const hadCredential = credentials.get() !== null;
           credentials.clear("rejected");
           authRequiredRef.current = true;
+          useInboxStore.getState().reset(); // the tab badge must not go on counting calls nobody here may see
           useInboxStore.getState().setAuthRequired(hadCredential ? "unauthorized" : null);
         }
         setConnection("disconnected");

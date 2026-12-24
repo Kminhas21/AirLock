@@ -50,7 +50,7 @@ export function TaskInput({ form, onForm, onRun, isRunning, connected, reconnect
         className="task-input"
         data-testid="task-input"
         aria-label="Task for the agent"
-        value={recorded ? "A recording: you approve or deny each call, but the agent's next steps are fixed" : form.task}
+        value={recorded ? "A recording: you decide, but the agent's steps are fixed" : form.task}
         onChange={(e) => onForm({ ...form, task: e.target.value })}
         placeholder="Enter a task for the agent..."
         disabled={isRunning || recorded}

@@ -72,3 +72,21 @@ test("on a phone-sized screen the drift panel below the first screen can be scro
   await page.mouse.wheel(0, 20_000);
   await expect(page.locator(".drift-monitor-panel")).toBeInViewport({ ratio: 0.5 });
 });
+
+test("the graph puts the next call where the last one was: a click already on its way does not approve it", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".connection-dot.connected")).toBeVisible();
+  await page.selectOption('[data-testid="mode-select"]', "replay");
+  await page.click(".run-button");
+  const approve = page.locator(".btn-approve");
+  await approve.first().click(); // Playwright waits until the button accepts the mouse
+  await expect(approve).toHaveCount(0);
+  await expect(approve).toHaveCount(1, { timeout: 15_000 });
+  await page.waitForTimeout(120); // centred now
+  const b = (await approve.boundingBox())!;
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.waitForTimeout(250);
+  await expect(approve, "still waiting").toHaveCount(1);
+  await approve.click();
+  await expect(approve).toHaveCount(0);
+});

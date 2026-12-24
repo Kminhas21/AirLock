@@ -224,7 +224,7 @@ export function ToolNode({ data, id }: SentinelNodeProps) {
         </span>
       </NodeMainButton>
       {isPending && (
-        <div className="flow-node-actions nodrag nopan">
+        <div className="flow-node-actions nodrag nopan" data-guard>
           <button
             className="btn-approve nodrag nopan"
             data-testid="node-approve"

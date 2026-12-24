@@ -135,7 +135,7 @@ export function StandingRules({ tool, server, sessionId, callId, disabled, allow
   };
 
   return (
-    <div className="inbox-standing" data-testid="inbox-standing">
+    <div className="inbox-standing" data-testid="inbox-standing" data-guard>
       {!pick && (
         <div className="inbox-standing-buttons">
           {VERDICTS.map((v) => (

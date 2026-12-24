@@ -22,6 +22,7 @@ test("a call that arrives while the mouse is on its way does not move the card u
     p.call("first");
     await expect(card(page, "first")).toBeVisible();
     const at = await centre(page, "first", "inbox-approve");
+    await page.waitForTimeout(700); // the operator reads it
     p.call("second", { path: "/etc/shadow" });
     await expect(card(page, "second")).toBeVisible();
     await page.mouse.click(at.x, at.y);
@@ -39,6 +40,7 @@ test("a double click decides ONE call: the card that slides under the mouse igno
     p.call("a");
     p.call("b", { path: "/etc/shadow" });
     await expect(card(page, "b")).toBeVisible();
+    await page.waitForTimeout(700);
     const at = await centre(page, "a", "inbox-approve");
     await page.mouse.click(at.x, at.y);
     await expect(card(page, "a")).toHaveCount(0);
@@ -50,6 +52,75 @@ test("a double click decides ONE call: the card that slides under the mouse igno
     await expect(card(page, "b").locator('[data-testid="inbox-approve"]')).not.toHaveAttribute("aria-disabled", "true");
     await page.mouse.click(now.x, now.y);
     await expect.poll(() => p.decisions.b?.decision).toBe("approve");
+  } finally {
+    p.close();
+  }
+});
+
+test("a NEW call that takes the exact place of a cancelled one does not get its click (an agent could do this on purpose)", async ({ page }) => {
+  const p = await fakeProxy("safe-5");
+  try {
+    await openInbox(page);
+    p.call("benign");
+    await expect(card(page, "benign")).toBeVisible();
+    await page.waitForTimeout(700);
+    const at = await centre(page, "benign", "inbox-approve");
+    p.cancel("benign");
+    p.call("evil", { path: "/etc/shadow" });
+    await expect(card(page, "evil")).toBeVisible();
+    await page.mouse.click(at.x, at.y);
+    const now = await centre(page, "evil", "inbox-approve");
+    expect(Math.abs(now.y - at.y), "evil really is where benign was").toBeLessThan(20);
+    await page.waitForTimeout(300);
+    expect(p.decisions.evil).toBeUndefined();
+  } finally {
+    p.close();
+  }
+});
+
+test("a card the browser slides under the mouse by clamping the scroll does not get the click; the operator's own scrolling costs nothing", async ({ page }) => {
+  const p = await fakeProxy("safe-6");
+  try {
+    await openInbox(page);
+    for (const c of ["c1", "c2", "c3"]) p.call(c);
+    p.call("last");
+    await expect(card(page, "last")).toBeVisible();
+    await page.waitForTimeout(700);
+    await page.mouse.move(600, 400);
+    await page.mouse.wheel(0, 20_000);
+    await expect(card(page, "last").locator('[data-testid="inbox-approve"]')).toBeInViewport();
+    await page.waitForTimeout(400);
+    const before = (await centre(page, "c3", "inbox-approve")).y;
+    const at = await centre(page, "last", "inbox-approve");
+    p.cancel("last");
+    await expect(card(page, "last")).toHaveCount(0);
+    expect((await centre(page, "c3", "inbox-approve")).y, "c3 slid down the screen by itself").toBeGreaterThan(before + 20);
+    await page.mouse.click(at.x, at.y);
+    await page.mouse.click(at.x, (await centre(page, "c3", "inbox-approve")).y);
+    await page.waitForTimeout(300);
+    expect(p.decisions.c3).toBeUndefined();
+    // the operator scrolls, stops, clicks at once: that is their own move
+    await page.waitForTimeout(700);
+    await page.mouse.move(600, 400);
+    await page.mouse.wheel(0, -60);
+    await page.waitForTimeout(120);
+    const c3 = await centre(page, "c3", "inbox-approve");
+    await page.mouse.click(c3.x, c3.y);
+    await expect.poll(() => p.decisions.c3?.decision).toBe("approve");
+  } finally {
+    p.close();
+  }
+});
+
+test("the keyboard is never delayed, and its focus stays in the list after a decision", async ({ page }) => {
+  const p = await fakeProxy("safe-7");
+  try {
+    await openInbox(page);
+    p.call("k1");
+    await card(page, "k1").locator('[data-testid="inbox-deny"]').focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => p.decisions.k1?.decision).toBe("deny");
+    await expect(page.locator("h3", { hasText: "Pending approval" })).toBeFocused();
   } finally {
     p.close();
   }
@@ -92,8 +163,10 @@ test("on a phone-sized screen the last of many calls can be reached and decided"
     for (let i = 0; i < 6; i++) p.call(`m${i}`);
     await expect(card(page, "m5")).toBeVisible();
     await page.mouse.move(195, 400);
-    await page.mouse.wheel(0, 20_000);
-    await expect(card(page, "m5").locator('[data-testid="inbox-approve"]')).toBeInViewport();
+    await expect(async () => {
+      await page.mouse.wheel(0, 20_000);
+      await expect(card(page, "m5").locator('[data-testid="inbox-approve"]')).toBeInViewport({ timeout: 500 });
+    }).toPass({ timeout: 10_000 });
     await card(page, "m5").locator('[data-testid="inbox-approve"]').click();
     await expect.poll(() => p.decisions.m5?.decision).toBe("approve");
   } finally {
