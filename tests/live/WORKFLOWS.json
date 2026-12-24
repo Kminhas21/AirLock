@@ -21,6 +21,8 @@
     "O6": {"title": "operator: several operators deciding concurrently (races, roles, who decided)",
            "live": ["tests/load/test_hub_load.py::test_every_decision_a_client_saw_is_in_the_log_exactly_once_with_the_same_verdict",
                     "frontend/e2e/identity.spec.ts"]},
+    "O7": {"title": "operator: first visit (welcome, guided tour, recorded demo without a key, connecting a first agent from the page's own snippets)",
+           "live": ["frontend/e2e/onboarding.spec.ts", "frontend/e2e/inbox-onboarding.spec.ts", "frontend/e2e/first-run.spec.ts"]},
     "D1": {"title": "developer: put the proxy in front of any stdio MCP server",
            "live": ["tests/realdeps/test_real_servers.py::test_filesystem_round_trip_through_the_gate",
                     "tests/realdeps/test_real_servers.py::test_python_stdio_server",

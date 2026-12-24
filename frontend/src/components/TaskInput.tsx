@@ -28,7 +28,7 @@ export function TaskInput({ form, onForm, onRun, isRunning, connected, reconnect
   };
 
   return (
-    <div className="task-input-bar">
+    <div className="task-input-bar" data-tour="run">
       <span className="logo">SENTINEL</span>
 
       <select

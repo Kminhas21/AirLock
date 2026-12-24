@@ -12,6 +12,7 @@ import { countUnsafe, panelView, singleLine } from "../lib/safeText";
 import { forbiddenText, ruleToast, WRITE_OK_TEXT, WRITE_WHY_TEXT, type Scope, type Verdict } from "../lib/inboxView";
 import { formatAge, pendingAge } from "../lib/inboxAge";
 import type { ServerAuth } from "../lib/serverInfo";
+import { ConnectAgent } from "./ConnectAgent";
 import { AgentText } from "./AgentText";
 import { UnsafeMarker } from "./UnsafeMarker";
 import { BoundaryChips, SessionSoFar, SignInPanel, StandingRules, WhyFlagged } from "./InboxPanels";
@@ -42,6 +43,8 @@ export interface InboxProps {
   onSignOut?: () => void;
   /** How this server authenticates people (for the wording of the sign-in panel). */
   serverAuth?: ServerAuth;
+  /** This page's Inbox socket: with it, "Connect an agent" is offered (its snippets name this server). */
+  inboxUrl?: string;
 }
 
 /** Arguments are shown up to this many characters; beyond it Approve is disabled (a human must not approve unseen content). */
@@ -309,7 +312,7 @@ function ResolvedRow({ item }: { item: ResolvedCall }) {
   );
 }
 
-export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, serverAuth = "unknown" }: InboxProps) {
+export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, serverAuth = "unknown", inboxUrl }: InboxProps) {
   const sessions = useInboxStore((s) => s.sessions);
   const pending = useInboxStore((s) => s.pending);
   const resolved = useInboxStore((s) => s.resolved);
@@ -340,7 +343,7 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, s
     connection === "connected" ? "Connected" : connection === "reconnecting" ? "Reconnecting..." : "Disconnected";
 
   return (
-    <div className="inbox-view" data-testid="inbox-view">
+    <div className="inbox-view" data-testid="inbox-view" data-tour="inbox">
       <div className="inbox-header">
         <h2 className="inbox-title">Inbox</h2>
         <span className="inbox-conn" data-testid="inbox-connection" data-state={connection}>
@@ -409,7 +412,7 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, s
         )}
       </section>
 
-      <section className="inbox-section">
+      <section className="inbox-section" data-tour="pending">
         <h3 className="inbox-subtitle" ref={pendingTitle} tabIndex={-1}>Pending approval{snapshotReceived || pending.length > 0 ? ` (${pending.length})` : ""}</h3>
         {pending.length === 0 ? (
           <p className="inbox-empty" data-testid="inbox-empty">
@@ -444,7 +447,7 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, s
         )}
       </section>
 
-      <section className="inbox-section">
+      <section className="inbox-section" data-tour="resolved">
         <h3 className="inbox-subtitle">Recently resolved</h3>
         {resolved.length === 0 ? (
           <p className="inbox-empty">Nothing resolved yet.</p>
@@ -456,6 +459,10 @@ export function Inbox({ onDecision, onRuleRequest, nowMs, onSignIn, onSignOut, s
           </ul>
         )}
       </section>
+
+      {inboxUrl !== undefined && (
+        <ConnectAgent inboxUrl={inboxUrl} serverAuth={serverAuth} first={snapshotReceived && sessionList.length === 0 && resolved.length === 0} />
+      )}
         </>
       )}
     </div>

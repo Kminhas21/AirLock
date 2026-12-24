@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import "./App.css";
 import { useWebSocket, WS_URL } from "./hooks/useWebSocket";
-import { LEGACY_MODE, useInbox } from "./hooks/useInbox";
+import { INBOX_URL, LEGACY_MODE, useInbox } from "./hooks/useInbox";
 import { useServerInfo } from "./hooks/useServerInfo";
 import { useSessionStore } from "./stores/sessionStore";
 import { useInboxStore } from "./stores/inboxStore";
@@ -26,12 +26,14 @@ import { DriftMonitor } from "./components/DriftMonitor";
 import { AlertBanner } from "./components/AlertBanner";
 import { NodeDetail } from "./components/NodeDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { Tour, Welcome } from "./components/Guide";
 import { Inbox } from "./components/Inbox";
 import { SessionSignIn } from "./components/SessionSignIn";
 import { SessionError } from "./components/SessionError";
 import { submitDecision } from "./lib/decision";
 import { installClickGuard } from "./lib/clickGuard";
 import { operatorCredentials } from "./lib/credential";
+import { guideSeen, markGuideSeen, tourSteps } from "./lib/tour";
 import { nextView, pageTitle, VIEWS, waitingText, type View } from "./lib/viewTabs";
 
 const TAB_LABEL: Record<View, string> = { session: "Session", inbox: "Inbox" };
@@ -46,6 +48,10 @@ function App() {
   // "session" (default, the original UI) or "inbox" (approvals for proxied external agents)
   const [view, setView] = useState<View>("session");
   const [form, setForm] = useState<RunForm>(INITIAL_FORM);
+  // the welcome (first visit) and the guided tour; null: no tour
+  const [welcome, setWelcome] = useState(() => !guideSeen(() => window.localStorage));
+  const [tourIndex, setTourIndex] = useState<number | null>(null);
+  const guideButton = useRef<HTMLButtonElement | null>(null);
   const tabs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
 
   useEffect(() => installClickGuard(document), []);
@@ -63,6 +69,7 @@ function App() {
     session: useSessionStore((s) => (s.pendingNodeId !== null && !s.connectionLost ? 1 : 0)),
     inbox: useInboxStore((s) => s.pending.length),
   };
+  const inboxSignIn = useInboxStore((s) => s.auth.status === "required") && !LEGACY_MODE; // as Inbox shows its sign-in form
   const total = waiting.session + waiting.inbox;
   useEffect(() => {
     document.title = pageTitle(total);
@@ -88,6 +95,30 @@ function App() {
     }
   };
 
+  const steps = tourSteps({ signInNeeded: inboxSignIn, approvalsOff: server.auth === "none", live: server.live });
+  const step = tourIndex === null ? null : steps[Math.min(tourIndex, steps.length - 1)];
+  const closeWelcome = () => {
+    setWelcome(false);
+    markGuideSeen(() => window.localStorage);
+  };
+  const goToStep = (index: number) => {
+    closeWelcome();
+    setTourIndex(index);
+    const to = steps[index].view;
+    if (to) setView(to);
+  };
+  const endTour = () => {
+    setTourIndex(null);
+    guideButton.current?.focus();
+  };
+  const playDemo = () => {
+    closeWelcome();
+    setView("session");
+    const demo: RunForm = { ...form, mode: "replay", scenario: "adversarial" };
+    setForm(demo);
+    handleRun(demo.task, demo.scenario, "replay");
+  };
+
   // Handle approve/deny button clicks on kill chain nodes
   const handleDecision = (nodeId: string, decision: "approve" | "deny") => {
     // B14: after an error / failed ending / dropped socket the server-side gate is gone; an unsent click is shown, not dropped
@@ -103,9 +134,9 @@ function App() {
   };
 
   return (
-    <div className="app">
+    <div className="app" data-tour-step={step?.target}>
       <div className="top-row">
-        <div className="view-tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
+        <div className="view-tabs" data-tour="tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
           {VIEWS.map((v) => (
             <button
               key={v}
@@ -131,7 +162,17 @@ function App() {
             </button>
           ))}
         </div>
+        <button type="button" ref={guideButton} className="guide-secondary guide-open" data-testid="guide-open" onClick={() => goToStep(0)}>
+          Guide
+        </button>
       </div>
+      {step !== null ? (
+        <Tour steps={steps} index={steps.indexOf(step)} onStep={goToStep} onClose={endTour} />
+      ) : (
+        welcome && (
+          <Welcome onTour={() => goToStep(0)} onDemo={connected && refusal === null && !isRunning ? playDemo : undefined} onDismiss={closeWelcome} />
+        )
+      )}
       {/* one polite announcement for screen readers, whatever tab is open */}
       <div className="sr-only" role="status" data-testid="waiting-status">
         {waitingText(total)}
@@ -147,6 +188,7 @@ function App() {
               onSignIn={LEGACY_MODE ? undefined : inbox.signIn}
               onSignOut={LEGACY_MODE ? undefined : inbox.signOut}
               serverAuth={server.auth}
+              inboxUrl={INBOX_URL}
             />
           </ErrorBoundary>
         ) : (

@@ -931,3 +931,15 @@ is treated as "unknown": live is offered and the old error path applies. The rec
 Tests: vitest (inboxRoute, clickGuard, viewTabs, graphView, serverInfo, sessionSocket, stores, TaskInput, Inbox, NodeDetail);
 tests/server/test_first_run.py; browser: e2e/first-run.spec.ts (stage "browser e2e"), e2e/inbox-safety.spec.ts (stage "browser inbox"),
 e2e/operator-safety.spec.ts (stage "browser operator UI"). The click tests were seen failing without the protection. Mutants FR1-FR12.
+
+## D48: onboarding: a first visit explains itself, in the page
+Problem: nothing in the UI said what the product is, where a call to approve would appear, or how to connect an agent; that was only in the docs.
+Decision: three pieces. (1) A welcome line on the first visit: a tour, the recorded demo, or "Not now". (2) A guided tour (lib/tour.ts, 7 steps; 5
+when the Inbox shows only its sign-in form): it switches tabs itself and rings the element it explains. (3) "Connect an agent" in the Inbox: the
+two snippets a user needs, with this server's address. The tour is a panel in the page flow, not a popup over it: a popup could hide the Approve
+button of a call with a deadline. For the same reason it never opens by itself. `Guide` reopens it. "Seen" is one localStorage flag; storage
+that throws means the welcome shows again, nothing else. Snippets carry placeholders, never the page's own token (the Inbox URL's query is dropped).
+Limits: English only; the proxy must run on the agent's computer from a copy of this repository (there is no package to install).
+Tests: vitest (tour: every step's target exists in the source; connectAgent; Guide); e2e/onboarding.spec.ts (keyboard only, phone
+size, the call stays clickable during the tour); e2e/inbox-onboarding.spec.ts (the snippets read from the page start a real proxy whose call is
+approved); live workflow O7. Mutants OB1-OB3.

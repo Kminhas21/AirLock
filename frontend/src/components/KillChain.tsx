@@ -352,7 +352,7 @@ export function KillChain({ onDecision }: KillChainProps) {
   const nodes = useSessionStore((s) => s.nodes);
 
   return (
-    <div className="panel kill-chain-panel">
+    <div className="panel kill-chain-panel" data-tour="chain">
       <h2 className="panel-title">Kill Chain</h2>
       {nodes.length === 0 ? (
         <p className="panel-placeholder">

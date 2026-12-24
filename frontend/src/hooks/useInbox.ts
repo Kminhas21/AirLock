@@ -21,7 +21,7 @@ const LEGACY_TOKEN = import.meta.env.VITE_SENTINEL_WS_TOKEN;
 /** Legacy build-time token mode: no sign-in UI, no auth frame. */
 export const LEGACY_MODE = Boolean(LEGACY_TOKEN);
 
-const INBOX_URL = buildInboxUrl({
+export const INBOX_URL = buildInboxUrl({
   url: import.meta.env.VITE_SENTINEL_INBOX_WS_URL || sameOriginWsUrl("/inbox/ws", import.meta.env.PROD, typeof window !== "undefined" ? window.location : null) || undefined,
   token: LEGACY_TOKEN,
 });

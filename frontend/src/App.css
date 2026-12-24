@@ -772,3 +772,37 @@
 [data-guard] button[aria-disabled="true"] { opacity: 0.4; cursor: wait; }
 .node-alert-badge { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 3px; background: #b91c1c; color: #fff; }
 button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+
+/* ===== WELCOME + GUIDED TOUR (panels in the page flow: they never cover a call) ===== */
+.guide-open { margin: 4px 20px 4px auto; padding: 5px 12px; }
+.guide-panel { display: flex; align-items: center; gap: 16px 24px; padding: 12px 20px; background: #172033; border-bottom: 1px solid #1d4ed8; flex-shrink: 0; }
+.guide-text { flex: 1; min-width: 0; }
+.guide-title { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: #f3f4f6; }
+.guide-text p { margin: 0; font-size: 13px; line-height: 1.5; color: #d1d5db; max-width: 85ch; }
+.tour .guide-text { min-height: 62px; } /* the page below does not jump from step to step */
+.guide-count { font-size: 12px; font-weight: 500; color: #93c5fd; }
+.guide-buttons { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+.guide-primary, .guide-secondary { padding: 7px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.guide-primary { border: 1px solid #1d4ed8; background: #1d4ed8; color: #fff; font-weight: 600; }
+.guide-secondary { border: 1px solid #4b5563; background: transparent; color: #e5e7eb; }
+.guide-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
+.connect-agent { font-size: 13px; line-height: 1.6; color: #d1d5db; }
+.connect-agent summary { cursor: pointer; }
+.connect-agent { padding: 12px 16px; border: 1px solid #2a2d37; border-radius: 6px; }
+.connect-agent ol { margin: 8px 0 0; padding-left: 22px; }
+.connect-agent li { margin-bottom: 12px; padding-left: 4px; }
+.guide-snippet pre { margin: 6px 0; padding: 10px; max-width: 100%; overflow-x: auto; background: #0f1117; border: 1px solid #2a2d37; border-radius: 6px; font-size: 12px; line-height: 1.5; }
+.app[data-tour-step="run"] [data-tour="run"],
+.app[data-tour-step="chain"] [data-tour="chain"],
+.app[data-tour-step="drift"] [data-tour="drift"],
+.app[data-tour-step="inbox"] [data-tour="inbox"],
+.app[data-tour-step="pending"] [data-tour="pending"],
+.app[data-tour-step="resolved"] [data-tour="resolved"],
+.app[data-tour-step="connect"] [data-tour="connect"],
+.app[data-tour-step="tabs"] [data-tour="tabs"] { outline: 2px solid #60a5fa; outline-offset: -2px; border-radius: 6px; }
+@media (max-width: 800px) {
+  .guide-panel { flex-direction: column; align-items: flex-start; position: sticky; top: 0; z-index: 5; padding: 10px 12px; }
+  .guide-panel:not(.tour) { position: static; }
+  .app[data-tour-step] [data-tour] { scroll-margin-top: 190px; } /* below the tour panel, which stays on screen */
+  .guide-open { margin-right: 12px; }
+}

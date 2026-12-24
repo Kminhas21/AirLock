@@ -1,6 +1,9 @@
 # Operator UI (Inbox): what a held call shows and what you can do with it
 
 ## Finding your way
+- **First visit.** A welcome line offers a 7-step tour ("Show me around") and the recorded demo. The tour is a panel under the tabs, not a popup, so waiting calls stay in reach; it opens the right
+  tab and rings the part it talks about. Enter goes on, Escape ends it. **Guide** (top right) opens it again. That you saw it is remembered in this browser only.
+- **Connect an agent** (Inbox, below the lists): a `proxy.json` with this server's address and the entry for the agent's MCP settings, each with a copy button. They hold placeholders, never a real token.
 - **Two tabs.** *Session* runs the built-in demo agent; *Inbox* holds the calls of the agents you connected through the proxy. Both stay connected whichever is open: each tab shows
   the number of calls waiting for you, and so does the browser title, e.g. `(2) SENTINEL`.
 - **No API key?** Session > "Recorded demo" plays a recorded run through the real approval gate. It is the default when the server has no model (`/health`: `demo_agent.live` is false).
