@@ -16,7 +16,7 @@ final message are then the ones the monitor itself inserts between its fixed lin
     U+202A-202E, isolates U+2066-2069, word joiner, ...) and lone surrogates (Cs) are REMOVED;
   * the result is stripped and truncated to ``limit`` characters INCLUDING a final ellipsis "…".
 
-Limits (characters, documented in docs/configuration.md "Alert text safety"): TOOL 80, TOKEN 120 (destination token), PARTY 60, ID 60,
+Limits (characters, documented in docs/configuration.md "Alert texts are safe to render"): TOOL 80, TOKEN 120 (destination token), PARTY 60, ID 60,
 NOTE 160, KIND 20, EFFECT 200 (an effect string / earlier denied proposal), FEATURE 40, REASON 1000 (a fallback reason: it keeps
 the exception text, which can be long), DEFAULT 200.
 """
