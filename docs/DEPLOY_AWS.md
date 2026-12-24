@@ -115,7 +115,7 @@ Same script, a simpler console, flat pricing.
 
 ## Part 2. After the script
 
-**Sign in.** Open `https://sentinel.example.com`, click **Sign in**, paste the admin token (operator `admin`, tenant `default`).
+**Sign in.** Open `https://sentinel.example.com`, go to the **Inbox** tab, paste the admin token (operator `admin`, tenant `default`) and click **Sign in**.
 
 **Check the sign-in lockout sees real addresses** (the script checks this automatically; this is the by-hand version): from your
 phone, sign in with a wrong token 5 times; then sign in from your computer with the right one. It must work. If your computer is

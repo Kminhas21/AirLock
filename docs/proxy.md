@@ -17,7 +17,7 @@ alert always holds the call, even an allow-listed one.
    (optional per server: `prefix`, `env`, `cwd`, `trust_read_only_hint`; optional `backend`, default `ws://127.0.0.1:8080/proxy/ws`)
 4. Point your agent at the proxy instead of the server, passing the token through the MCP client's env:
    `{"command": "python", "args": ["-m", "sentinel_proxy", "--config", "/path/proxy.json"], "env": {"SENTINEL_WS_TOKEN": "<secret>"}}`
-   (run from the repo root, or install the repo on PYTHONPATH). Install the dependency: `pip install -r requirements-proxy.txt`.
+   (use the Python of the virtual environment where you installed the requirements, and add `"PYTHONPATH": "/path/to/AirLock"` to `env`: the repo is not an installable package). Install the dependency: `pip install -r requirements-proxy.txt`.
 
 ## What you will see
 - A card per held call: server, tool, the exact arguments (numbered lines; huge arguments disable Approve), any monitor alert, a countdown.
@@ -30,7 +30,7 @@ alert always holds the call, even an allow-listed one.
 - Monitor history is per proxy session: a restarted proxy starts with an empty denied history. Keep `session_id` stable, and note a second live proxy with
   the same id is rejected.
 - Token limit: it keeps out processes that cannot read your environment. Anything with full access to your account can read it.
-- Not covered yet: HTTP/SSE downstream servers, tools/list_changed, multi-user, hosted deployment. See DECISIONS D16.
+- Not covered: HTTP/SSE downstream servers, tools/list_changed. Several operators: `docs/identity.md`; hosting: `docs/DOCKER.md`. See DECISIONS D16.
 
 ## Auto-allowed path calls run kernel-confined (DECISIONS D31)
 Path prediction (D29 B4) is gone. Every `proxy_call` carries `confinable` (bool): true only when the server has a `sandbox` with `runtime`, the host has

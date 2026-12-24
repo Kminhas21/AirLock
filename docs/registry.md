@@ -210,7 +210,7 @@ unchanged). Switch them on per deployment:
 SENTINEL_MONITOR=registry_learned      # or: registry   (frozen D9 / frozen D8)
 SENTINEL_REGISTRY=/etc/sentinel/registry.json
 # optional
-SENTINEL_REGISTRY_MODEL=eval/results_registry/frozen_registry_models.json   # the default
+# SENTINEL_REGISTRY_MODEL=/abs/path/frozen_registry_models.json   # default: eval/results_registry/ in the repo (a relative value is resolved from server/)
 SENTINEL_MONITOR_THRESHOLD=0.7          # UNCALIBRATED override, see below
 ```
 
