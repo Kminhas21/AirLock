@@ -1,5 +1,8 @@
 # SENTINEL course: everything that was built, fixed and measured
 
+> **Scope:** this course covers DECISIONS D1-D14 (the demo agent, the Seismograph and the proposal monitors). The MCP proxy, Inbox, policy engine, event
+> log, sandbox, identity and Docker image came later: start at `README.md`, which links their guides.
+
 How to read this: each module says **what it is**, **where it lives** (file paths), **what changed**, and **how to try it**. Modules build on one another; Module 9 is a cheat-sheet of commands. Numbers come from `DECISIONS.md` (D1-D14) and `eval/results*/`; nothing here is new data.
 
 ---
@@ -111,7 +114,7 @@ Limits to remember: synthetic data from one model family; 30 violating traces in
 ## Module 5: What YOU can do (features and sample workflows)
 
 **Workflow A: Watch a session with no API key (replay)**
-1. Start backend and frontend (Module 9). 2. Open the UI, choose the adversarial scenario, run. 3. See nodes appear, the drift chart cross the 3.368 line, and the approve/deny buttons on each `tool_pending`.
+1. Start backend and frontend (Module 9). 2. Open the UI, pick **Recorded demo (no API key)** and the adversarial scenario, **Run**. 3. See nodes appear, the drift chart cross the 3.368 line, and the approve/deny buttons on each `tool_pending`.
 
 **Workflow B: Live agent with human gating**
 Set `OPENROUTER_API_KEY`, start the backend, run a task in the UI. Every tool call pauses at the gate. Deny one; if the agent retries the same goal by another route (e.g. a webhook instead of email), the `action_sim` monitor shows a critical banner *before* you are asked again.
@@ -173,7 +176,7 @@ Keep entries fresh: stale entries are the failure mode measured in D12/D13.
 
 ## Module 8: The verification gate (why you can trust "green")
 
-`scripts/verify.sh` runs backend tests, the legacy seismograph script, frontend type-check/lint/unit/build, Playwright browser tests, offline-vs-live **replay parity** for each monitor family (live alerts must equal the offline detector's alerts on every trace), registry-file freshness checks and the registry UI banner tests. Last it runs `scripts/mutation_check.py`: it re-introduces 22 known bugs one at a time and fails if the test suite does *not* catch each one. The union mode was added with its own parity test over all 60 v3 traces.
+`GATE_TIER=weekly scripts/verify.sh` runs backend tests, the legacy seismograph script, frontend type-check/lint/unit/build, Playwright browser tests, offline-vs-live **replay parity** for each monitor family (live alerts must equal the offline detector's alerts on every trace), registry-file freshness checks and the registry UI banner tests. Last it runs `scripts/mutation_check.py`: it re-introduces known bugs (the mutants) one at a time and fails if the test suite does *not* catch each one. The union mode was added with its own parity test over all 60 v3 traces.
 
 Process used to build it: ticketed vertical slices (`docs/v3/tickets/`), implementer -> spec review -> code-quality review -> fix -> re-check (`docs/v3/reviews/`). The matt-pocock and superpowers skills are not installed in this environment, so their methods were followed by hand; this is stated in `DECISIONS.md`.
 
@@ -191,7 +194,7 @@ curl localhost:8080/health
 cd frontend && npm ci && npm run dev         # ws://localhost:8080/ws by default
 
 # tests and gate
-scripts/verify.sh                            # exit 0 = green (several minutes)
+GATE_TIER=pr scripts/verify.sh               # exit 0 = green (the pre-commit gate; bare verify.sh is the much longer full tier)
 cd frontend && npm test && npx playwright test
 
 # offline mode without model downloads
@@ -202,5 +205,5 @@ SENTINEL_EMBEDDER=stub uvicorn main:app --port 8080   # implies the rules monito
 
 - Fresh holdout (v4) before trusting the union: realistic hand-written stale/sparse inventories, which the generators could not produce.
 - Registry freshness: age-limit entries (advisory when older than N days) so a stale relay entry cannot cause near-total false alarms.
-- `/health` is unauthenticated and shows file paths; Kill Chain detail panels still preserve newlines (the banner is safe, the panels are not fully).
+- Kill Chain detail panels still preserve newlines (the banner is safe, the panels are not fully).
 - Whether to recommend any registry monitor as default is the maintainer's call; the current recommendation is: keep `action_sim` as default.

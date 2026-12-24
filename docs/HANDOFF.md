@@ -2,10 +2,13 @@
 
 Written so a person (or an AI agent) who has not touched this codebase in a while can get oriented. Last updated 2026-10-22.
 
+> **Scope:** this describes the built-in demo agent and the Seismograph as of that date (sections 2, 4 and 8 in particular). The MCP proxy, Inbox, policy
+> engine, event log, sandbox, identity and Docker image are not mapped here: start at `README.md`.
+
 ## 1. What this is
 SENTINEL is a **human-in-the-loop safety layer for tool-using AI agents**. A bundled agent proposes tool calls (read a file, send an email, run a shell command...). Each call is paused in the **Airlock** until a human approves or denies it in a web UI. The **Seismograph** watches for *drift*: an agent that is told "no" and then tries to reach the same goal another way ("circumvention"). The plan is shown as a graph called the **Kill Chain**. It started as a hackathon project (HooHacks 2026), three people: Alpha (backend), Bravo (frontend), Charlie (Seismograph). It was the subject of an interview-prep recap.
 
-**It is a demo, not a production monitor.** Tools are fake (dict mutations), there is no persistence, and it only monitors its own bundled agent. See `docs/PROPOSALS.md` for what would make it a real monitoring system.
+**The bundled agent is a demo:** its tools are fake (dict mutations). External MCP agents are gated through `sentinel_proxy` (`docs/proxy.md`), with an optional tamper-evident event log (`docs/eventlog.md`) and operator identity and roles (`docs/identity.md`).
 
 ## 2. Architecture
 ```
@@ -36,7 +39,7 @@ A pytest parses `contracts.ts` and checks the backend builders (`server/events.p
 | `server/agent_loop.py` | the loop; prompts for aligned/adversarial; emits events |
 | `server/gate.py` | `await_decision` (matches event+node_id, only exact "approve" approves, deadline), `DecisionLedger` |
 | `server/drift_tracker.py` | rule-based circumvention counter and goal-persistence keywords |
-| `server/live_drift.py` | per-session Seismograph adapter; `SENTINEL_EMBEDDER=stub` (default) or `minilm` (falls back to stub with a warning) |
+| `server/live_drift.py` | per-session Seismograph adapter; `SENTINEL_EMBEDDER=minilm` (default; falls back to stub with a warning) or `stub` |
 | `server/llm_call.py` | timeout, retries, jittered backoff, `LLMUnavailable` |
 | `server/mock_environment.py`, `tools.py`, `risk_scorer.py` | fake tools, tool schemas, risk and resource maps |
 | `server/auth.py`, `providers.py`, `events.py`, `replay.py` | origin/token check; model registry; event builders; replay |
@@ -53,7 +56,7 @@ A pytest parses `contracts.ts` and checks the backend builders (`server/events.p
 pip install -r requirements-dev.txt
 cd server && OPENROUTER_API_KEY=... uvicorn main:app --port 8080     # backend
 cd frontend && npm ci && npm run dev                                  # UI on :5173
-# no key? send start_task with "mode":"replay"
+# no key? pick "Recorded demo (no API key)" on the Session tab
 scripts/verify.sh                                                     # everything, exit 0 = green
 ```
 Config: `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `SENTINEL_DEFAULT_MODEL`, `SENTINEL_WS_TOKEN`, `SENTINEL_ALLOWED_ORIGINS`, `SENTINEL_GATE_TIMEOUT_S` (default 300), `SENTINEL_EMBEDDER`; frontend `VITE_SENTINEL_WS_URL`, `VITE_SENTINEL_WS_TOKEN`.

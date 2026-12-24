@@ -902,3 +902,14 @@ revocation, the unwind timeout, a sign-in not held up by a slow unwind, the regi
 downgrade close a running `/ws` with auth_error + 1008 and stop the session, unrelated change keeps it, a client disconnect mid-session unregisters without an audit record, legacy mode untracked);
 tests/e2e/test_identity_end_to_end.py `test_revoking_an_operator_stops_their_open_demo_agent_session` (real backend, `identity_cli
 revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / SessionSignIn vitest. Mutants WV1-WV11, FWV1-FWV3.
+
+## D47: docs-reality: the documented first run works, and documented settings reach the process
+Problem: an audit of the docs against the running code found the README quick start crashing (`server/requirements.txt` lacked numpy and scikit-learn,
+which `main.py` imports), no path from the README to a first approval, docs saying the server downloads MiniLM (it loads local files only), a
+denied-effect walkthrough that used one proxy session per call, and `docker-compose.yml` silently dropping settings the docs tell you to set.
+Decision: `server/requirements.txt` declares what the server imports at startup. Compose passes the documented settings as `${NAME:-}`; empty means unset.
+The README says what the product is and gives one path to a first approval; the settings and monitor reference moved to `docs/configuration.md`.
+COURSE, HANDOFF and PROPOSALS keep their text with a scope note and corrected false statements.
+Tests: tests/test_requirements_declared.py (imports recorded while `main` is imported, against what that requirements file installs),
+tests/docker/test_static.py (every `.env.example` setting reaches the hub), tests/server/test_empty_settings.py, tests/server/test_docs_t08.py (now reads
+docs/configuration.md).
