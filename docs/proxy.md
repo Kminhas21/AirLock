@@ -31,7 +31,9 @@ alert always holds the call, even an allow-listed one.
 - Monitor history is per proxy session: a restarted proxy starts with an empty denied history. Keep `session_id` stable, and note a second live proxy with
   the same id is rejected.
 - The values of a call's `secrets` are replaced by `[REDACTED]` in the result summary and errors sent to the hub and in the server's stderr, before the text is cut to
-  length; each line (of 4 characters or more) of a multi-line value such as a PEM key is replaced too. The result returned to the agent is not changed.
+  length; each line (of 4 characters or more) of a multi-line value such as a PEM key is replaced too. This is a text search for the value as you configured it: a
+  secret that a server prints JSON-escaped, URL-encoded, wrapped or already shortened is not found, and a common line of a multi-line value (`enabled: true`) is
+  redacted wherever it occurs. The result returned to the agent is not changed.
 - Token limit: it keeps out processes that cannot read your environment. Anything with full access to your account can read it.
 - Not covered yet: HTTP/SSE downstream servers, tools/list_changed, multi-user, hosted deployment. See DECISIONS D16.
 

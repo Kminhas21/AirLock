@@ -37,7 +37,8 @@ ONLY the named objects (rule 5). Floors (stricter only): an allow rule without `
 to add); a call with a PATH-VALUED argument that is not in the deciding rule's `confine` asks (reason `unconfined`); a non-empty `confine` on a server the
 proxy cannot confine asks (reason `unconfinable`); a `default: allow` asks for a call with a path-valued argument. Path-valued is decided as in rule 3
 (`policy.is_path_valued`: the six slots `path paths source destination directory file`, the writer's `filename dir target`, names such as `file_path`,
-`cwd`, `folder(s)`, `src`, `dest`, `dst`, `dirname`, and anything ending in `_path _dir _directory _file _filename _file_name _filepath _folder` or one of their plurals after camelCase is split
+`cwd`, `folder(s)`, `folder_name`, `src`, `dest`, `dst`, `dirname`, and anything ending in `_path _dir _directory _file _filename _file_name _filepath _folder` or one of their plurals (also with `_list` behind it; but `include_`, `show_`, `print_`, `max_filenames` / `_folders` and
+`mail_folder` hold no path, and a number or `true` in a `*_filename` or `*_folder` is none) after camelCase is split
 and a trailing number is dropped, so `Path`, `filePath`, `targetDir`, `path1`, `src_1`, `sourcePath2` count; `url`, `uri`, `name`, `profile`, `xpath`,
 `md5` do not) at ANY depth: `{"opts": {"path": ...}}` or `{"items": [{"file": ...}]}` makes the
 top-level argument (`opts`, `items`) a path argument, whatever value it holds. Arguments nested deeper than 12 levels or holding more than 10000 values
@@ -97,8 +98,8 @@ Check it: `python -m policy_cli lint policy.json` (no write-scope warning left) 
 ## How a decision is made
 1. `deny` beats `ask` beats `allow`; none matching => `default` (`ask` unless you set it). The rule shown is the most specific one of the winning class.
 2. An alert from a monitor turns an `allow` into `ask` (never silently allowed). An `allow` also needs a WORKING monitor (not the `rules` fallback / stub embedder); otherwise the call is held.
-3. Anything uncertain fails closed: a broken policy file => every call is held; `SENTINEL_REGISTRY` set but missing or invalid => denies stand and every call
-   that would be allowed is held ("held by rule registry_unusable", DECISIONS D45); a rule that errors => `ask` (unless a deny matched); a missing/odd argument is false for positive
+3. Anything uncertain fails closed: a broken policy file => every call is held; `SENTINEL_REGISTRY` set but missing or invalid => denies stand (one that depends on what
+   the registry says about a destination cannot be judged: it asks) and every call that would be allowed is held ("held by rule registry_unusable", DECISIONS D45); a rule that errors => `ask` (unless a deny matched); a missing/odd argument is false for positive
    operators and true for negative ones (`not_under` on a missing path matches); a tool name with control or bidi characters never matches an `allow` but does match `deny`/`ask` rules.
 4. Paths: `under` compares whole segments after lexical normalisation (`/project2` is not under `/project`; `..` escapes are outside). The rules judge
    the TEXT the agent wrote; they never see symlinks, and nothing predicts what the server will open (rule 5). Normalisation (`policy.normalize_path`):
