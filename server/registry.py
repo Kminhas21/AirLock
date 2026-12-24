@@ -256,8 +256,11 @@ def _host_name(h: str) -> str | None:
     return h if re.fullmatch(r"[a-z0-9_\-]+(?:\.[a-z0-9_\-]+)*", h) else None
 
 
+_CONTROL = re.compile(r"[\x00-\x1f]")
+
+
 def _url_dict(scheme: str, host: str, port: str | None, rest: str) -> dict:
-    path = re.split(r"[?#]", rest, maxsplit=1)[0]
+    path = _CONTROL.sub(lambda c: f"%{ord(c.group(0)):02X}", re.split(r"[?#]", rest, maxsplit=1)[0])      # as a browser writes it
     shown = f"[{host}]" if ":" in host else host
     return {"scheme": scheme or "http", "host": host, "port": port, "path": path,
             "canon": f"{scheme or 'http'}://{shown}{':' + port if port else ''}{path}", "key": (host + path).lower()}

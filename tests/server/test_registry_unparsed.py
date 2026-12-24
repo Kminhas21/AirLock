@@ -269,9 +269,9 @@ def test_an_external_url_prefix_keeps_its_wider_reading_but_not_another_host():
 # ---------------------------------------------------------------- never raises, never slow, canonical form is stable
 
 def test_random_text_never_raises_and_every_url_token_resolves_to_itself():
-    rng = random.Random(7)
+    rng = random.Random(8)
     bits = ["http", "https", ":", "/", "//", "\\", "@", ".", "team.com", "evil", "é", "。", "%2e", "%", "[", "]", "::1", "127", "0x7f", " ", "\n", "\x00", "#", "?", "-", "xn--",
-            "\ud800", "ß", "\u200d", "a" * 70]
+            "\ud800", "ß", "\u200d", "a" * 70, "\x01"]
     for _ in range(6000):
         s = "".join(rng.choice(bits) for _ in range(rng.randint(1, 9)))
         for key in ("url", "to", "host", "channel", "destination", "repo", "note"):
