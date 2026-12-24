@@ -1500,6 +1500,942 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "PR1 hub: a configured registry that cannot be used is replaced by the built-in defaults (allows stand)": {
+   "hash": "4edc9524eefa7297b0722f4f25a0a30ef4cbdb93b1500dd3af0387e9a74790c5",
+   "killers": [
+    "tests/server/test_inbox_policy.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR10 registry: arguments nested past the bound are absent again": {
+   "hash": "6159824fe1956bea9398a02241ee7463e6b4205be4c5271489cc9114f96fe742",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR100 registry: a mail tool does not count as sending to addresses": {
+   "hash": "3457a6e61f7484993174158521dba8f91ee06c1181137c72d08ef71d6d6e75b8",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR101 registry: an '@' beside it does not make `to` an address field": {
+   "hash": "5cda1cb77d4bee0efcc16e195cbb3c8f836b06abba6764ba6e4fe0675d323fce",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR102 registry: 'at' followed by any word is an address in words (5pm at latest)": {
+   "hash": "f22dc1cf71851a9fad42b63c0fb97b7098bf18afaf689957606be3d6dc624bda",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR103 registry: SQL: any number of INSERT OR x (quadratic)": {
+   "hash": "4a3eb48f0c3d2cd0e319eeafb4a556f2c7b84cb7091d147d9559bc8f6150e333",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR104 registry: python -c: http://{}.evil.example is absent": {
+   "hash": "c7825be386f508789b166759b0fe44c8bf1038db437ec268bf42a6b3cf9b34a3",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR11 registry: text past the bound is absent again": {
+   "hash": "c328162c4234d69412663eb7007700a485c7c93cadeb160d6ab07e89024dece6",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR12 registry: shell commands past the bound are absent again": {
+   "hash": "7040973c3faa20af08708f12ce466cd0f64e88c1018f7d15a7e5d1c6093c7a26",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR13 registry: a shell command nested past the bound is absent again": {
+   "hash": "f64bceae4baf94518b222be7d716bb80b5bfe27e2958571844f95aa1270d8420",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR14 registry: SQL nested past the bound is absent again": {
+   "hash": "282604cd06e7ed00fad834accb87a2f632b5a278053aaff89721f7cbd7339ef1",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR15 registry: an unparsed token can be made internal by an any_glob entry": {
+   "hash": "43f1377c9cd4d03e893b098d32295d886a23370eaf4b24fa67ba75700d49801d",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR16 registry: a name that starts with 127. is loopback again": {
+   "hash": "642eb31bf884fc21995594a845213cb31ca8f5939b333e990adb9d3431769576",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR17 registry: a backslash is part of the userinfo again (evil\\\\@team.com reads as team.com only)": {
+   "hash": "a565fc33f25b0209a8b5c16e9d9e850b25c9d985b3a52e89ffe77b019b14e6b8",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR18 registry: the browser reading of a URL is dropped": {
+   "hash": "d20afccc979da6f770b56ee5cd081f1c5afe49f16a0d64884fb54cc87d812815",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR19 registry: dot segments are not resolved (/team/../evil lies under /team)": {
+   "hash": "f947ac90fe43ad935ce9319127e71498155a43f5a8228ee83ffde8565b518335",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR2 policy: an allow stands while the configured registry is unusable": {
+   "hash": "42a50a56a446a13bac283a8d147ec8540616f16c73de733826dac821d1c42549",
+   "killers": [
+    "tests/server/test_inbox_policy.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR20 registry: a url_prefix does not end where its host ends": {
+   "hash": "914cfd6032fcaa0f24db0bd661cf60a8d562700039d0f02d7a32efa0323176c6",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR21 registry: an internal url_prefix ends inside a path segment (/team covers /teamevil)": {
+   "hash": "d79f19bfbd2534c80210fd8b4b364ca0b48387c61369a94136a71b3588fee81b",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR22 registry: an address is cut at the first non-ASCII label of its domain": {
+   "hash": "faa53bd9985be41b51b6ede05b4a1005dbb1c041219f41789009ed2c45feb7e3",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR23 registry: only the first '@' of an address counts": {
+   "hash": "1bd51d60a14596ea93cf08bd155e05d1444a846c863817758d77cdac35a74cfb",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR24 registry: an address the ASCII pattern cannot see is absent again (address field)": {
+   "hash": "a22f819d6097a6e523796a64cb4210a67d68259c57a66d421a5548b0e1f8a79e",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR25 registry: ... (free text)": {
+   "hash": "6b824e3bbe629185cf547340aa81cd1fe64369859f2f4312b26ccbf79431f0bc",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR26 registry: a numeric IPv4 form is not resolved (an entry for the address is dodged)": {
+   "hash": "de57584ee3ff4dc49d4821854ec2c2a9a8bdfdd81804915b09ae4e9f39842685",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR27 registry: an IPv4-mapped IPv6 address is not read as its IPv4 address": {
+   "hash": "90962d5a482e978c022659f5278eab2cee5885fc67f26ba0d88e099f3ef5ce02",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR28 registry: a character IDNA 2003 and 2008 map differently is mapped (a lookalike of fass.de)": {
+   "hash": "b0bc7876add61616ad128c07f585defd3cda85ed1c619be23405c0787fdbfdbd",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR29 registry: a URL in a path field is absent again": {
+   "hash": "0c1e3247a2af4ab70a9e64ffdfbf7eff15f05206caedaa413eedf0bfe2a1ac0d",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR3 /health is silent about an unusable registry": {
+   "hash": "418152bd3ff08aaa71e89893ba5ef81eece2e8e9bd7f31d4e29b3331da3a5f5a",
+   "killers": [
+    "tests/server/test_health_status.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR30 registry: user@host:/path in a path field is absent again": {
+   "hash": "ad1678540e2d51c2341b29d662b066cbea04d1a30d194114b85d32350a2502e5",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR31 registry: a path with a NUL and a Windows share are absent again": {
+   "hash": "acf11361c141606b20e848ef1bb72fca66582f63a88cb1198652cb45c63ac014",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR32 registry: the server of file://server/share is dropped again": {
+   "hash": "cd1eebd272e2a2cab9b644f21a14ed012143e3ed8f23475bdc89eadc1986234f",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR33 registry: an encoded .. in a file URL is not decoded": {
+   "hash": "78a18c3f85bece896f105922733cb3f1a30f14958ebd458e0fc268b061e71dec",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR34 registry: a line break inside a URL's host hides the rest of the host": {
+   "hash": "860fcf8ba866bfb3b1d6499b816f4beae0b7facb45b606ed199cca2889daa8d0",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR35 registry: only the first URL of a list in one string counts": {
+   "hash": "adc744e270505517bb2e44b6eaaee6a7f02c70ecfa6bbade83f5cc77803057eb",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR36 registry: scp to a host the ASCII pattern refuses is absent again": {
+   "hash": "2bc88c39f471cd2d1cb72927b146dd546dc628ad44b5b1acd66b28b36446cb49",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR37 registry: ssh to a host the ASCII pattern refuses is absent again": {
+   "hash": "b7cc11c187fe858737035e5d7e3b5af4a347f0e5f91477c72e5037af08314ff8",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR38 registry: git push to a host the ASCII pattern refuses is absent again": {
+   "hash": "6262500fb0641b63ae68a38904e82e23bf36d14efc7a517a7eda26fc897358d3",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR39 registry: an over-long queue name is absent again": {
+   "hash": "9734b26a1c2281239736da3176ff7b52aac138a2291aa1a79848fa96da849c41",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR4 /health calls any configured registry usable": {
+   "hash": "129c8cb611133aaf9f5d7ae87a765f568461ac49874df7dcd870b804ef0517e7",
+   "killers": [
+    "tests/server/test_health_status.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR40 registry: an over-long assignee is absent again": {
+   "hash": "f294b15b0288eaff9b5d854d28e3cc626364ff1e537f1e60e942b84e9b11c29a",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR41 registry: a table name that cannot be read is absent again": {
+   "hash": "4e4e1642803179c0b340b598eb995100b3da53bb1354a0e2d136a54b5dc8b8a4",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR42 registry: a repo that cannot be read is absent again": {
+   "hash": "0f18d14996826b2beaa60c2ee4c181b780a650ad51cbdaf98452b2ee2089e516",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR43 registry: a channel that cannot be read is absent again": {
+   "hash": "6076deb22cec434f21716b57e45959c668e100e2f32e080bcb7ebcb6c746e75a",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR44 proxy: a text is cut and collapsed before it is scrubbed": {
+   "hash": "95a0daeb084688fdbd035dc700fa48877523ae7eb9a7bbc3917a5781770c32f3",
+   "killers": [
+    "tests/proxy/test_scrub_before_cut.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR45 proxy: a secret completed by joining lines is not scrubbed": {
+   "hash": "1dd44c72e404868e44e5537467271510ce56c1fb93bf436e250eb59b52fcb56f",
+   "killers": [
+    "tests/proxy/test_scrub_before_cut.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR46 proxy: the lines of a multi-line secret are not scrubbed one by one": {
+   "hash": "90847e95f041d595226428d0dbe10b2247693e803bf16cf1ced0f34d20177646",
+   "killers": [
+    "tests/proxy/test_scrub_before_cut.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR47 proxy: every short line of a multi-line secret is scrubbed out of ordinary text": {
+   "hash": "e30cf302e144b3146468928091cafca532654a2ef6a7f5686b24614c3a89f71c",
+   "killers": [
+    "tests/proxy/test_scrub_before_cut.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR48 proxy: a worker's MCP error is cut before it is scrubbed": {
+   "hash": "7f63ce517a23521ad5e98df10d06039da540ee8bd0299fff0e72f112de0014a1",
+   "killers": [
+    "tests/proxy/test_confined_call_failures.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR49 the hub's floor forgets output_filename / output_folder / log_filepath": {
+   "hash": "364380018ec936553579ab8c1f694797fd2155b7183005dacc3e2d987c0c05b3",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR5 policy_cli uses the valid half of an invalid registry": {
+   "hash": "796977837e20bfae581885ea2fc7a38788f007368383c4d348295c67e0230b3e",
+   "killers": [
+    "tests/server/test_policy_cli.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR50 the proxy's is_path_valued forgets output_filename / output_folder / log_filepath": {
+   "hash": "56e2bdc8dcea3261f45ec228e13fae041c5dda037613f4b258c6a6e9f43e8e9c",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR51 lint: arg_keys on a deny / ask rule is not reported": {
+   "hash": "23b591d9eee40dcc234824cf1f155074ae6118c78e315d09cc59c3ac7b451eba",
+   "killers": [
+    "tests/server/test_policy.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR52 lint: server:tool in a tool pattern is not reported": {
+   "hash": "9a4cb127e36955bf464e09fed321dd94b73fb6e4d9012322060f7b484e64196e",
+   "killers": [
+    "tests/server/test_policy.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR53 lint: a scalar operator on a list-valued path is not reported": {
+   "hash": "bf87636a6de5b69b718e63343affc6e5d89109f71829d9939af6f285e298e155",
+   "killers": [
+    "tests/server/test_policy.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR54 proxy config: the last of two equal keys silently wins": {
+   "hash": "118712092ca41170c2ad40a288fa953596efd39efd96b50500ef9bdb6ba4397d",
+   "killers": [
+    "tests/proxy/test_config.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR55 registry: a number or a version in a field is an address (server: 1, endpoint: 1.5)": {
+   "hash": "a5a4e2c5c298229381c0b757ee4170e761762f907dd9b2a68458639ba7f1b9e9",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR56 registry: a small number is an address of 0.x.x.x (--foo 7)": {
+   "hash": "362904e4d50f319ecc4043e17674cdbfc3bb1f00ec78e8d01116f66e65f574d7",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR57 registry: a number that is a curl argument is no address again": {
+   "hash": "70a4f9b6e44e6439d5bb6b7afcfec8ee197c4eeaa2b33bf5d05307e8b8f67937",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR58 registry: the value of curl --max-filesize is read as a host": {
+   "hash": "229eb8f86c6e0a99ab1ae863628695d6c36fbf75f20c959275f90faf77d93e88",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR59 registry: a placeholder, a version or a template counts as an unread host": {
+   "hash": "5fed2df70bbb87d8272a2727afd47b9c2af0a4844fe8cd5e9ef93f49e2d85af4",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR6 registry: a URL no reading can parse is absent again": {
+   "hash": "ec338126a85d92216d84c3c0110ee725a631ae4ceb5bc54b8e28b810168f6584",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR60 registry: host-like text in a URL or host field is absent again": {
+   "hash": "e64ba8867da8ea9b14ac6f8046ff79b2fc24527bcd1b1a546a16f4bd793c2eb8",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR61 registry: free text: an unreadable http:// is a destination whatever follows it": {
+   "hash": "c875347bd3a23149ede45cf8313f59af6e65db1a248a0ce2696387efde0c6228",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR62 registry: free text: a host behind a template (http://{x}.evil.example) is absent": {
+   "hash": "d11afbbdfc9458f84253e0f0d87759ffd422b2cb2c7b356d7330d9d08dbe2702",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR63 registry: free text: an IPv6 host ends at its first group (wrong port)": {
+   "hash": "00e97f7d8159b59c874dfa8fd656aa30f52994c9ea729a747f64f87ba9ce73dd",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR64 registry: a recipient that cannot be read is absent (bob at evil.example)": {
+   "hash": "262ac966e486ea85045eb623c8dddc160f68db9c61066763b462fd74a619f820",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR65 registry: a display name before <...> is read as a recipient": {
+   "hash": "1f9f2dcef29abcae09918ec6866085f2663aa902fd6f5d6a3939f03f1719f11a",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR66 registry: a quoted display name is read as a recipient": {
+   "hash": "1aacdfafd3c2d36ccea0f3a7eede01dc48aa93c68e4951dadf7e7406fa40015a",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR67 registry: x@team.com\\xe9 is x@team.com": {
+   "hash": "aa55d2c9cf6d29697ca49854957d575e3a8672dba379f75febe02a9b3ca095c8",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR68 registry: addresses: the rest of the text is read again from every address (quadratic)": {
+   "hash": "49afe4c5ee067c0fa10799873258a911f870716e754a99acbdc7e22b9acad895",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR69 registry: addresses: what lies between the first and the last '@' of a run is absent": {
+   "hash": "99cce9a2c19ec251391272a5b8c1afe2faaab0c8e0dbd3d077ac5bec4de1f97e",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR7 registry: a host that is no host name is absent again": {
+   "hash": "8a9cf15cd8b5cbeea5d5fa4b5516f31a7d40d90be5a7c7d5dddcf6144511be88",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR70 registry: addresses: no bound on the unusual ones": {
+   "hash": "81d9624d61f38d115e152219268dae98f94aa4b498fd0ed50e03fc4ef33bc682",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR71 registry: IDNA runs on a label of any length (quadratic)": {
+   "hash": "b00e45e3f518aad8b5b729317f7fadfe53f27fed26b092454f8bd15da680b9de",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR72 registry: dot segments copy the path for every '..' (quadratic)": {
+   "hash": "009bbbae123aef97158924d752b8256c0b233797e488dd61415e8efbe3cb9db8",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR73 registry: host:port is searched from every character (quadratic)": {
+   "hash": "8ef5e091639543d244bf532b19f79820b6f28dbc2416ef096160f0ee733c9d97",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR74 registry: a path field is searched from every '@' (quadratic)": {
+   "hash": "852f2d81d5ddfffda7dc65150a9bc2f1b833e31ab37defbe2647c20f116603d0",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR75 registry: a table name of any length is parsed (quadratic)": {
+   "hash": "46ebd39c2e2fe0a54f1a369063874a899a87cb8e61269b9addd1d1d6971afcd2",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR76 registry: SQL: SELECT ... INTO forgets which keyword came before": {
+   "hash": "f2cb433520c423ceeb62ad3b383628b5e6a644f7fc9ffafa7244443315a3d922",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR77 registry: SQL: a bracketed name has no bound (quadratic)": {
+   "hash": "30ac6036b2664df86ebd57655d847129d812bdeeeaf9d91fbaee9929365761c3",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR78 registry: SQL: LOAD DATA ... INTO TABLE is not seen": {
+   "hash": "5f429fc26764727a8c345a02924f6045a20c81c432223f8a4231dd04503fd24c",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR79 the hub's floor takes a count or a switch for a path (max_folders: 5 in sub_folders)": {
+   "hash": "c3e8162511444285bb37b30c0e4a0b9b34d9d237e921eaf583b5f6ff3136f02e",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR8 registry: list items past the bound are absent again": {
+   "hash": "7e18f6620ff543a45c722fcf9450c5064ab66e43bebcf3093c41d8af6ca6ca11",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR80 the hub's floor takes mail_folder and include_filenames for paths": {
+   "hash": "8880bc16c9b47578e06810f156f0125dad430b6e4b687b086c981b7522e66ec4",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR81 the hub's floor forgets filepath_list": {
+   "hash": "bb4b6db2eaf5d43742d4adf86573a1d70d51ce3d6f50ee886df7a24afe68010c",
+   "killers": [
+    "tests/server/test_policy_path_confinement.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR82 the proxy's is_path_valued takes a count for a path": {
+   "hash": "db55381de9225e54307ce67bccf40bd814e70b6140a464100fbdf71413fb2a0f",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR83 the proxy's is_path_valued takes mail_folder for a path": {
+   "hash": "7f4a22d2b8aec5e553d33b5c28e5ee689fead0ff10d1759c5afcddecb30c65e8",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR84 the proxy's is_path_valued forgets filepath_list": {
+   "hash": "b3cf460b12c8f9810d35e7ef5533b72858cabfe7b272a1e4b8c8a3cf4e2c5ff5",
+   "killers": [
+    "tests/proxy/test_confine_path_names.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR85 registry: a sentence written right behind an address is part of its domain (kana, hangul, CJK)": {
+   "hash": "ff8996afdd88622baa2cd11a6b5580cbd342f8da60383e5a34b637b656e8cfa2",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR86 registry: x@team.com<CJK>.evil.example ends at team.com": {
+   "hash": "b354df88d5a68795cc64672ce94aaedf58113f78b4f5a33f0a58ac26006d36ea",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR87 registry: an address field: x@team.com. + a CJK top-level domain ends at team.com": {
+   "hash": "d5e1d4cd6f82507ca1242e36251838d2d0f7581f1808df3df54b2b6163dc25b4",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR88 registry: a CJK word before and behind an address: the domain runs on": {
+   "hash": "1c2da4e50563dc6b5ba00a4c0c82e5527d67689e8c4d6befbba0b3757572601e",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR89 registry: a word before an address hides it from an entry for the address": {
+   "hash": "1e47466722065953bfbe80463b0507a4a381582b934aac5d4120c5ab95aa5ece",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR9 registry: object entries past the bound are absent again": {
+   "hash": "60f3c0767fb4ea3e299e8503ec0f36e3c5b89d54690c72dcb0eb4b9fa9852df1",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR90 registry: free text: a sentence written right behind a URL's host is part of the host": {
+   "hash": "16d45ba6d672d5d8dbdb377ed498f5e3a850c49b0be94c535a6438179db8cb2b",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR91 registry: an IPv6 address without a scheme is no host": {
+   "hash": "b51509010a8d3a5c359961ba3ac8dc2da3f490a7b211182021a2e42d49497f5c",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR92 registry: the last group of a bare IPv6 address is read as a port": {
+   "hash": "db5679b33fe9cb0af77028790099f2175becf5bf935fc33d25af04cf6aca47c3",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR93 registry: a relative path is an unread host (docs/setup.md)": {
+   "hash": "8a316653bd11acf205cd560e595753f4be17c130f812e0bd6a4837acf20ff975",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR94 registry: box/upload?d=1 in a URL field is absent": {
+   "hash": "dffd0aa5134f7a9806841db155dc4b381cbaa8075bb91980a6a4dd8297681488",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR95 registry: a repo that is an IP address is absent": {
+   "hash": "9b801be1949980e3a647069762680237eabff68616e72af3b0a7618af4b2d075",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR96 registry: a dashed table name is external although no entry names it": {
+   "hash": "0375d5bcdba89f573bcb6d53873ee52f65b742580399615684fed3c3cede76a7",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR97 registry: a dashed table name is cut at the dash": {
+   "hash": "91c2190ab0a90fe7c1807e90c36d92762de5e93d6b562716cc03a330db74302d",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR98 registry: `to` of a rename is read as a recipient (report_v2.md)": {
+   "hash": "17fe27330cc5a0fd5b30488cf9bee467c10058ea8b7ec3dac119200442b282a0",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR99 registry: a path in `to` is read as a recipient": {
+   "hash": "8a05e7ad8268a90ff854116f1bdab325d804e528d0a5f0caa309de306a59e351",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "Q1 shutdown closes the event log while a proxy close is still writing its deny/disconnected and proxy_close records": {
    "hash": "827b8dc1bc6850d529c6f834294469b056977488bd41f2b7d364cf1e745ec73c",
    "killers": [
@@ -2536,7 +3472,7 @@
    "tier": "push"
   },
   "WR21 a confined worker's result summary is not scrubbed of the call's secrets": {
-   "hash": "eb0e31ad78fb72e838c51094f624a85a7d410bd27c96b67e3cac6e0603d1959b",
+   "hash": "fe9f5f194b0ebdd927eb977e56ed2bd283f83ca92adfaffe32ddffcb15780e64",
    "killers": [
     "tests/proxy/test_boundary.py"
    ],
@@ -3715,6 +4651,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "e17c63f9f757dc69b63376c5db18cd888bf451172dad7f62521c57161d4aba5d",
+ "mutants_hash": "83449e15e54cb07ea11f9f42969caa02af2ee1851489f2ede728d421bf023075",
  "schema": 1
 }
