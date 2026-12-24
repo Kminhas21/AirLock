@@ -18,6 +18,8 @@ export async function fakeProxy(sessionId: string, token = process.env.INBOX_TOK
     decisions,
     call: (callId: string, args: unknown = { path: `/tmp/${callId}` }, tool = "write_file") =>
       send({ event: "proxy_call", call_id: callId, server: "fs", tool, args, auto: false }),
+    /** args as JSON text: a number JSON.stringify could not write */
+    callRaw: (callId: string, args: string) => ws.send(`{"event":"proxy_call","call_id":"${callId}","server":"fs","tool":"pay","args":${args},"auto":false}`),
     cancel: (callId: string) => send({ event: "proxy_cancel", call_id: callId, reason: "client_cancelled" }),
     close: () => ws.close(),
   };

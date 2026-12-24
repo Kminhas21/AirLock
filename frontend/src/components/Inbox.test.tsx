@@ -116,13 +116,15 @@ describe("Inbox", () => {
   });
 
   it("arguments the browser cannot show exactly: says so, Approve off, Deny on", () => {
-    state.pending = [call({ args: JSON.parse('{"amount":9007199254740993}') })];
+    state.pending = [call({ args: JSON.parse('{"amount":1e999}') })];
     const html = render();
     expect(html).toContain('data-testid="inbox-inexact"');
     expect(html.match(/<button[^>]*inbox-approve[^>]*>/)![0]).toContain("disabled");
     expect(html.match(/<button[^>]*inbox-deny[^>]*>/)![0]).not.toContain("disabled");
-    state.pending = [call()];
-    expect(render()).not.toContain("inbox-inexact");
+    state.pending = [call({ args: { amount: 9007199254740992 }, args_text: '{"amount": 9007199254740993}' })];
+    const rounded = render();
+    expect(rounded).toContain("9007199254740993");
+    expect(rounded).not.toContain("inbox-inexact");
   });
 
   it("a countdown never shows more than the whole timeout when the clock tick is older than the call", () => {

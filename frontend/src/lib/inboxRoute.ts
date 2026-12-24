@@ -186,6 +186,8 @@ export interface PendingCall {
   server: string;
   tool: string;
   args: unknown;
+  /** The exact arguments as JSON text; the hub sends it only when the browser would round an integer in `args`. */
+  args_text?: string | null;
   auto: boolean;
   alerts: InboxAlert[];
   deadline_s: number;
@@ -486,6 +488,7 @@ function parsePending(v: unknown, now: number, sessionFallback?: string): Pendin
     server: str(v.server) ?? "",
     tool,
     args: v.args ?? {},
+    args_text: typeof v.args_text === "string" ? v.args_text : null,
     auto: v.auto === true,
     alerts: parseAlerts(v.alerts),
     deadline_s,

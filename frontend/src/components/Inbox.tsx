@@ -108,7 +108,7 @@ function PendingCard({
   onRuleRequest: (verdict: Verdict, scope: Scope) => boolean;
 }) {
   const noteId = useId();
-  const { text: argsText, inexact } = argsView(call.args);
+  const { text: argsText, inexact } = argsView(call.args, call.args_text);
   const hiddenChars = panelView(argsText, MAX_ARGS_PANEL).hiddenChars;
   const unseen = hiddenChars > 0 || inexact !== null;
   const decide = (e: MouseEvent, decision: InboxDecision, withNote?: string) => {

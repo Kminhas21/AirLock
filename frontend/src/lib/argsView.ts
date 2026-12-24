@@ -7,13 +7,13 @@ export interface ArgsView {
   inexact: string | null;
 }
 
-/** JSON.parse turns 9007199254740993 into 9007199254740992 and 1e999 into Infinity (printed as null). */
-function hasInexactNumber(root: unknown): boolean {
+/** 1 followed by 400 zeros is Infinity after JSON.parse, and printed as null. */
+function hasInfiniteNumber(root: unknown): boolean {
   const todo: unknown[] = [root];
   while (todo.length > 0) {
     const v = todo.pop();
     if (typeof v === "number") {
-      if (!Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v))) return true;
+      if (!Number.isFinite(v)) return true;
     } else if (typeof v === "object" && v !== null) {
       for (const x of Object.values(v)) todo.push(x);
     }
@@ -21,10 +21,12 @@ function hasInexactNumber(root: unknown): boolean {
   return false;
 }
 
-export function argsView(args: unknown): ArgsView {
+/** exact: the hub's `args_text`, sent only when JSON.parse rounds an integer in `args` (beyond 2^53): it has the real digits. */
+export function argsView(args: unknown, exact?: string | null): ArgsView {
+  if (typeof exact === "string") return { text: exact, inexact: null };
   try {
     const text = JSON.stringify(args, null, 2) ?? "";
-    return { text, inexact: hasInexactNumber(args) ? "it has a number too large for the browser to show exactly" : null };
+    return { text, inexact: hasInfiniteNumber(args) ? "it has a number too large for the browser" : null };
   } catch {
     return { text: "(arguments could not be displayed)", inexact: "the browser could not display it" };
   }

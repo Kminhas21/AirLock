@@ -199,6 +199,18 @@ test("with a full list the page stays usable when a call goes", async ({ page })
   }
 });
 
+test("a number the browser would round is shown digit for digit", async ({ page }) => {
+  const p = await fakeProxy("safe-digits");
+  try {
+    await openInbox(page);
+    p.callRaw("big", '{"amount": 9007199254740993}');
+    await expect(card(page, "big").locator('[data-testid="inbox-args"]')).toContainText("9007199254740993");
+    await expect(card(page, "big").locator('[data-testid="inbox-approve"]')).toBeEnabled();
+  } finally {
+    p.close();
+  }
+});
+
 test("the keyboard is never delayed, and its focus stays in the list after a decision", async ({ page }) => {
   const p = await fakeProxy("safe-7");
   try {
