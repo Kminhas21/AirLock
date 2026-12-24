@@ -20,7 +20,7 @@ test("a server without a model offers the recorded demo, and it runs through the
   while (Date.now() < end && (await page.locator(".run-button").innerText()) !== "Run") {
     if ((await page.locator(".btn-deny").count()) > 0) {
       await expect(page.locator(".btn-deny").first(), "the waiting call is on screen without scrolling the graph").toBeInViewport();
-      await page.locator(".btn-deny").first().click().catch(() => undefined);
+      await page.locator(".btn-deny").first().click({ timeout: 2_000 }).catch(() => undefined); // decided a moment ago: it goes away
     }
     await page.waitForTimeout(150);
   }
