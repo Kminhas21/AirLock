@@ -643,6 +643,15 @@
    "runner": "vitest",
    "tier": "push"
   },
+  "FR16 a revocation this socket heard first is forgotten while it closes": {
+   "hash": "619c12686887ea0a91647281082cbaeebf1d38df4b6dcad8d55aa95118170b83",
+   "killers": [
+    "frontend/src/lib/sessionSocket.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "FR2 a mouse click on a button that has not settled is accepted": {
    "hash": "bea668642cbbc01e27ef2a8899f1d2bac7486e5e4cf8a07200fba64dae3e1211",
    "killers": [
@@ -680,7 +689,7 @@
    "tier": "push"
   },
   "FR6 a revocation seen first by the Inbox closes the Session socket as a lost connection": {
-   "hash": "cdf9574dc52fd024260f27b8153809b6193699112b7ab05d83916f461b522440",
+   "hash": "9de640274863dcf2b31513548c6895cbba3cc63036ebfe3feb2c54e4a8ce73cf",
    "killers": [
     "frontend/src/lib/sessionSocket.test.ts"
    ],
@@ -4255,6 +4264,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "241e9e921dd84356ce475363b54968f8675b8d130787523bb3dcc2cdd6735f59",
+ "mutants_hash": "eb0fed4aafc47fb68fe66990a03d4c6e87991e311c5b999cc1b0bdcedbda3a5b",
  "schema": 1
 }
