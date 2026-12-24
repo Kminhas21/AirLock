@@ -43,6 +43,11 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Mapping
 
+try:
+    import fcntl
+except ImportError:                                     # not a POSIX system: no log lock
+    fcntl = None
+
 log = logging.getLogger("sentinel.eventlog")
 
 SCHEMA_VERSION = 2                                      # v2: per-record HMAC column `mac` (review finding B9)
@@ -186,6 +191,8 @@ def _clean(v: Any, b: _Budget, depth: int) -> Any:
                 break
             key = k if isinstance(k, str) else str(k)
             key = key[:256]
+            if depth == 0:
+                b = _Budget(MAX_NODES)                      # per payload field: huge args never use up the tenant's or the alerts' share
             out[key] = REDACTED if _secret_key(key) else _clean(val, b, depth + 1)
         return out
     if isinstance(v, (list, tuple)):
@@ -226,8 +233,36 @@ def scrub(text: Any, secrets) -> Any:
     return text
 
 
+def _stub(raw: bytes) -> dict:
+    return {"_truncated": True, "_orig_bytes": len(raw), "_orig_sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def _stub_largest(cleaned: dict, size: int, max_bytes: int) -> "dict | None":
+    """Replace the largest top-level fields by digest stubs, one at a time, until the payload fits: the bulk (args, writes, links ...) goes,
+    the small fields that say WHICH call it was (server, tool, tenant, policy, alerts) stay.  `_truncated` lists the replaced fields.
+    None when even that does not fit (thousands of small fields)."""
+    texts = {k: canonical_json(v).encode("ascii") for k, v in cleaned.items()}
+    out, cut = dict(cleaned), []
+    for k in sorted(texts, key=lambda k: (-len(texts[k]), k)):
+        stub = _stub(texts[k])
+        size -= len(texts[k]) - len(canonical_json(stub))
+        out[k] = stub
+        cut.append(k)
+        if size + len(canonical_json({"_truncated": cut})) <= max_bytes:
+            out["_truncated"] = sorted(cut)
+            return out if len(canonical_json(out)) <= max_bytes else None
+    return None
+
+
+def field_truncated(payload: Any, name: str) -> bool:
+    """Is payload[name] a digest stub written by sanitize_payload (not the value itself)?"""
+    cut = payload.get("_truncated") if isinstance(payload, Mapping) else None
+    return isinstance(cut, list) and name in cut
+
+
 def sanitize_payload(payload: Any, max_bytes: int = 65536) -> dict:
-    """Redact secret-looking keys, cut long strings, replace an oversize payload by a digest stub.  Applied BEFORE hashing."""
+    """Redact secret-looking keys, cut long strings, replace the bulky fields of an oversize payload by digest stubs (the whole payload only
+    when that is not enough).  Applied BEFORE hashing."""
     if payload is None:
         payload = {}
     if not isinstance(payload, Mapping):
@@ -241,7 +276,7 @@ def sanitize_payload(payload: Any, max_bytes: int = 65536) -> dict:
         raise EventLogError(f"payload cannot be serialised ({type(e).__name__})") from None
     raw = text.encode("utf-8")
     if len(raw) > max_bytes:
-        return {"_truncated": True, "_orig_bytes": len(raw), "_orig_sha256": hashlib.sha256(raw).hexdigest()}
+        return _stub_largest(cleaned, len(raw), max_bytes) or _stub(raw)
     return cleaned
 
 
@@ -305,6 +340,37 @@ def _no_const(name):
 
 def _norm_sql(s: Any) -> str:
     return " ".join(str(s).split()).replace(" (", "(").replace("( ", "(").replace(" )", ")")
+
+
+def lock_log(path: str) -> Any:
+    """Take the log's writer lock (`<db>.lock`, flock) without waiting and return the open file that holds it; close it to unlock.  Raises
+    EventLogError when another process, or another store in this one, holds it.  The kernel drops it when the holder dies, so a crash leaves
+    no stale lock (the empty file stays; never delete it while a hub runs).  Its own file, NOT the database: closing any descriptor of the
+    database would drop SQLite's own locks in this process.  Read-only commands never take it.  None where flock does not exist."""
+    if fcntl is None:
+        return None
+    lp = os.path.realpath(path) + ".lock"
+    flags = os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW
+    try:
+        try:
+            fd = os.open(lp, flags | os.O_CREAT | os.O_EXCL, 0o600)
+            if os.geteuid() == 0 and os.path.exists(path):      # a CLI run as root must not lock the hub's own user out
+                st = os.stat(path)
+                os.fchown(fd, st.st_uid, st.st_gid)
+        except FileExistsError:
+            fd = os.open(lp, flags)
+    except OSError as e:
+        raise EventLogError(f"cannot open the lock file {lp}: {e}") from None
+    fh = os.fdopen(fd, "r+b", buffering=0)                  # a file object: a store that is dropped unclosed unlocks too
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        raise EventLogError(f"event log {path} is in use by another process (a running hub?): stop it first") from None
+    except OSError as e:
+        fh.close()
+        raise EventLogError(f"cannot lock {lp}: {e} (the event log needs a local disk)") from None
+    return fh
 
 
 def _connect(path: str, readonly: bool) -> sqlite3.Connection:
@@ -621,12 +687,13 @@ def verify_file(path: Any, *, key: "bytes | None" = None, anchor_path: Any = Non
         conn.close()
 
 
-def migrate_file(path: Any, *, key: "bytes | None" = None, anchor_path: Any = None, accept_unsealed_tail: bool = False) -> dict:
+def migrate_file(path: Any, *, key: "bytes | None" = None, anchor_path: Any = None, accept_unsealed_tail: bool = False,
+                 lock: Any = None) -> dict:
     """Upgrade a schema v1 log (written before per-record MACs) to v2 IN PLACE, explicitly (CLI `migrate`, hub stopped).
 
     Adds the `mac` column and, when keyed, stamps every record with its MAC.  Hashes, seqs and the head do not change, so an
     archive's link from `log_continues` still matches.  Refuses (EventLogError, nothing changed) when: the log does not verify
-    under the v1 rules; it is in use; keyed and its last record is not a checkpoint with a valid MAC (records after the last
+    under the v1 rules; it is in use (`lock_log`; `lock`: the caller already holds it); keyed and its last record is not a checkpoint with a valid MAC (records after the last
     v1 checkpoint - or the whole log when it has none - were authenticated by nothing and could have been rebuilt without the
     key, review B9) unless `accept_unsealed_tail` (the operator vouches for them; the count is returned and logged); the key
     does not match the log (a keyed v1 log needs the key; an unkeyed one cannot be adopted with a key).
@@ -638,6 +705,14 @@ def migrate_file(path: Any, *, key: "bytes | None" = None, anchor_path: Any = No
         raise EventLogError(f"key must be bytes of at least {MIN_KEY_LEN} bytes")
     if not os.path.isfile(p):
         raise EventLogError(f"cannot read {p}: no such file")
+    if lock is None:
+        try:
+            held = lock_log(p)
+        except EventLogError as e:
+            raise EventLogError(f"{e}; nothing was changed") from None
+        if held is not None:
+            with held:
+                return migrate_file(p, key=key, anchor_path=ap, accept_unsealed_tail=accept_unsealed_tail, lock=held)
     conn = _connect(p, readonly=False)
     try:
         try:
@@ -723,6 +798,7 @@ class EventStore:
         self._conn: "sqlite3.Connection | None" = None
         self._ro = False
         self._closed = False
+        self._log_lock: Any = None              # lock_log(): held from open() to close()
         self._since_cp = 0
         self._last_cp_time = 0.0
 
@@ -745,10 +821,27 @@ class EventStore:
 
     _schema_problems: list = []
 
-    def open(self) -> dict:
+    def open(self, *, lock: Any = None) -> dict:
+        """Open for writing, holding the log's writer lock (`lock_log`) until close().  `lock`: one the caller already holds (rotate);
+        the store owns it from here on."""
         with self._lock:
             if self._conn is not None or self._closed:
                 raise EventLogError("event log already opened or closed")
+            self._log_lock = lock if lock is not None else lock_log(self._path)
+            try:
+                return self._open_locked()
+            except BaseException:
+                if self._conn is None:
+                    self._unlock()
+                raise
+
+    def _unlock(self) -> None:
+        fh, self._log_lock = self._log_lock, None
+        if fh is not None:
+            fh.close()
+
+    def _open_locked(self) -> dict:
+        with self._lock:
             p = self._path
             try:
                 if not os.path.exists(p):
@@ -815,7 +908,8 @@ class EventStore:
         if version != LEGACY_SCHEMA_VERSION:
             return
         try:
-            out = migrate_file(self._path, key=self._key, anchor_path=self._anchor_path, accept_unsealed_tail=False)
+            out = migrate_file(self._path, key=self._key, anchor_path=self._anchor_path, accept_unsealed_tail=False,
+                               lock=self._log_lock)
         except EventLogError as e:
             raise EventLogError(f"event log {self._path} is schema v{version} (written before per-record MACs) and cannot be "
                                 f"migrated automatically: {e}. {MIGRATE_HINT}; add --accept-unsealed-tail only if you trust "
@@ -847,6 +941,7 @@ class EventStore:
                 finally:
                     self._conn = None
                     self._closed = True
+                    self._unlock()
 
     def _require(self) -> sqlite3.Connection:
         if self._conn is None:
