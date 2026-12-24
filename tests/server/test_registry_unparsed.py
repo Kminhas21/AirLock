@@ -303,6 +303,7 @@ SLOW = {
     "idn-mail": lambda n: {"to": "a@" + "".join(chr(0x4E00 + i % 20000) for i in range(n)) + ".com"},
     "dots": lambda n: {"url": "http://a.com/" + "a/" * (n // 4) + "../" * (n // 4)}, "table": lambda n: {"table": "[" * n},
     "path": lambda n: {"destination": "a@b.co!" * (n // 7)},
+    "word": lambda n: {"url": "x, " + "a" * n},      # one long word, looked at for host:port
 }
 SLOW_SQL = {"select": "SELECT ", "load": "LOAD DATA ", "copy": "COPY ", "copy-to": "COPY TO ", "bracket": "UPDATE [", "insert": "INSERT INTO [", "insert-or": "INSERT OR ", "update-or": "UPDATE OR x "}
 UNITS = ["a@b.co!", "a@b.co ", "\u00e9@\u00e9.", "x@a.", "@", "@a.", "a.", "a-", "#", "/a", "/", "../", "https://", "https:", "https://a\n", "http://[::1", "http://{", "a:1 ", " ", "\n", ";",
