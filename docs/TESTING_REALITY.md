@@ -124,6 +124,21 @@ verified with 5,879 events. The hub is single-process by design, so this is its 
   (`CLAUDE_TEST_MODEL`, `CLAUDE_TEST_BUDGET_USD`). `scripts/realdeps_setup.sh` installs the pinned servers into `.realdeps/` (`npm ci --ignore-scripts`, re-run only when
   the lockfile changes). `python scripts/check_live_coverage.py` checks the map statically; add `--junit DIR` after running the stages with `--junitxml=DIR/x.xml`.
 
+## Generated checks (D49)
+
+A hand-written test covers the case somebody thought of. These state a rule and try it on generated input; the seeds are fixed, so a failure repeats.
+
+| File | Rule |
+|---|---|
+| `test_policy_every_case.py` | all 768 combinations of what a verdict depends on give the documented verdict, rule, reason and confinement; one more reason for care never loosens it |
+| `test_registry_unparsed.py` (`no_spelling`) | no spelling of an outside URL is allowed, alone or next to an internal address |
+| `test_hub_random_orders.py` | in any order of call, approve, deny, cancel and disconnect: one proposal and one decision per call, the first answer wins, the agent is told once and the same as the log, nobody approves what they were not shown, an alert or a credential is never auto-approved, a decision the disk refuses is never an approval, nothing crosses two tenants with the same ids |
+| `test_eventlog_random_use.py` | the log equals a plain list after appends, repeats, restarts, crashes and a second writer; an edited, deleted, swapped or cut-off record is noticed; with a key also a rewrite that recomputes every public hash |
+| `test_generated_paths_and_secrets.py` | a path ends where the kernel would end; policy and proxy find the same path arguments; a new deny or ask rule never loosens a decision; no secret stays in scrubbed text |
+
+A few seconds in every run; the `full` tier repeats them with many more seeds. By hand: `RANDOM_ORDER_SEEDS=5000 GENERATED_CASES=50000 python -m pytest tests/server/test_hub_random_orders.py ...`.
+A new rule needs a sabotage first: break the code on purpose and see the test fail (a rule nothing can break proves nothing).
+
 ## Hunting flaky tests locally (`scripts/flake_hunt.sh`)
 
 A real CI run is a bad place to find a test-side race. `scripts/flake_hunt.sh` is a local tool (not in verify.sh, not in any CI tier) that runs a pytest
@@ -178,7 +193,7 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
 |---|---|---|---|
 | `push` | every push | preflight, mutation targets current, static live-coverage map, **backend pytest, fast** (every test without a `slow`/`research`/`reality`/`claude_live` marker, pytest-xdist), seismograph script, frontend typecheck/lint/unit/build | 66 s wall |
 | `pr` | pull request; **the local pre-commit gate** | **backend pytest, slow** (`slow` marker: the process-based files and the action_sim parity), the four reality stages + live coverage proven, browser e2e, action_sim replay parity, browser inbox/policy/operator/boundary/identity, **changed-files mutants** (`mutation_check.py --changed-since $GATE_BASE`) | 777 s (13 min) to the mutation stage; mutants: 182 s for a change to gate files only (22 mutants), 1538 s when tests/ changed (all 149: the review-round run took 2328 s, about 39 min) |
-| `full` | nightly | the whole mutation check (replaces the changed-files one); Docker (`RUN_DOCKER_TESTS=1`), journeys (`RUN_JOURNEY_TESTS=1`) and the real Claude Code client (`RUN_CLAUDE_TESTS=1`) when opted in, as before | about 45 min (estimate, not run: pr without its mutants ~12.5 min + mutation check ~25 min + Docker, journeys, Claude ~5 min) |
+| `full` | nightly | **generated checks, deep** (D49, about 35 s); the whole mutation check (replaces the changed-files one); Docker (`RUN_DOCKER_TESTS=1`), journeys (`RUN_JOURNEY_TESTS=1`) and the real Claude Code client (`RUN_CLAUDE_TESTS=1`) when opted in, as before | about 45 min (estimate, not run: pr without its mutants ~12.5 min + mutation check ~25 min + Docker, journeys, Claude ~5 min) |
 | `weekly` | weekly | **research** (below): `backend pytest, research`, the five non-default replay-parity stages (learned D7, registry D8, registry_learned D9, registry_learned_e D9b, union D9c), the three registry-UI stages and the two "replay registry is current" checks | about 58 min (estimate, not run: full + research pytest ~1 min + research browser stages ~12 min) |
 
 * **Default is `full`.** A bare `bash scripts/verify.sh` runs what it ran before, minus the research stages (now `weekly`). An unknown tier

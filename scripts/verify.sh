@@ -32,6 +32,11 @@ run "backend pytest, fast (unmarked tests, parallel)" $XD -m "$GATE_PYTEST_PUSH"
 if at_tier pr; then
   run "backend pytest, slow (process-based files, parallel)" $XD -m "$GATE_PYTEST_PR" ${GATE_JUNIT_DIR:+--junitxml=$GATE_JUNIT_DIR/backend-slow.xml}
 fi
+if at_tier full; then
+  # the same generated checks as in the fast stage, many more seeds (DECISIONS.md D49)
+  run "generated checks, deep (random orders of events, random log use, random paths and secrets)" env RANDOM_ORDER_SEEDS=600 GENERATED_CASES=10000 \
+    $XD tests/server/test_hub_random_orders.py tests/server/test_eventlog_random_use.py tests/server/test_generated_paths_and_secrets.py
+fi
 if at_tier weekly; then
   run "backend pytest, research (opt-in detectors D7-D9c, parallel)" $XD -m "$GATE_PYTEST_WEEKLY" ${GATE_JUNIT_DIR:+--junitxml=$GATE_JUNIT_DIR/backend-research.xml}
 fi
