@@ -2149,7 +2149,7 @@
    "tier": "push"
   },
   "PR109 registry: a URL in `to` is absent where the call sends no mail": {
-   "hash": "666c8450264acaad733800302ef71a93a60a41f75c54d1a864899d570ffeefa2",
+   "hash": "b3bb810eacc0e01ce6e57ca6abd8f6d202eb5a1674157de49a3c0b714ebb84a8",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -2204,6 +2204,42 @@
   },
   "PR114 registry: a URL in `to` hides the address in it": {
    "hash": "3708afc02f17a5a4b3c5da6d0a78f0f4ed355b50eac3bc44b3936cf0e8965263",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR115 registry: a tab inside `http:` hides the URL": {
+   "hash": "4353b23a405d2d9ae8b57f6cd532298959aed129a386eb4660fbbd06d10afba0",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR116 registry: http:/3405803783 and https:3405803783 are not read as a browser reads them": {
+   "hash": "cc6fbf10725ad44c2555f73189f234ee47108611fe317c84a4249cc7f8cf90f2",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR117 registry: a second URL without slashes is not split off a list": {
+   "hash": "0eb5aa55d811f0f2fcf07541746d38e6ed7b7f17c214bef8dac030ed7881faef",
+   "killers": [
+    "tests/server/test_registry_unparsed.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "PR118 registry: `to` sends only '://' to the URL reader": {
+   "hash": "56e0749da39cd7a8154344d526fbb5b6714ae1120caecb744a64823311298f62",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -2266,7 +2302,7 @@
    "tier": "push"
   },
   "PR18 registry: the browser reading of a URL is dropped": {
-   "hash": "d20afccc979da6f770b56ee5cd081f1c5afe49f16a0d64884fb54cc87d812815",
+   "hash": "0f87d0d28be6e4469c9736108b51b0047af169844889d1c6d3b9d29f01619c4a",
    "killers": [
     "tests/server/test_registry_unparsed.py"
    ],
@@ -5290,6 +5326,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "325e148812813ca6c0a38521017064abcb3cf297564b0d3a14995cf7db4d80df",
+ "mutants_hash": "1b9454162ba17c6b36c356435df936e0c0a4afd4ac9bd688320ade28df451d93",
  "schema": 1
 }
