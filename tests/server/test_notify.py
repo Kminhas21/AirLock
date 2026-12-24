@@ -388,7 +388,7 @@ async def test_circuit_opens_and_recovers(srv):
     srv.handler = reply(500)
     for _ in range(5):
         assert (await n.send(c, EV)).reason == "http_5xx"
-    assert n.circuit_state("c") == "open"
+    assert n.circuit_state(c, EV["tenant"]) == "open"
     count = len(srv.requests)
     r = await n.send(c, EV)
     assert (r.ok, r.reason, r.attempts) == (False, "circuit_open", 0) and len(srv.requests) == count
@@ -400,7 +400,7 @@ async def test_circuit_opens_and_recovers(srv):
     now["t"] += 61
     srv.handler = Srv.ok
     assert (await n.send(c, EV)).ok
-    assert n.circuit_state("c") == "closed"
+    assert n.circuit_state(c, EV["tenant"]) == "closed"
     assert (await n.send(c, EV)).ok
 
 
