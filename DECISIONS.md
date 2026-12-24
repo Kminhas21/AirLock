@@ -902,3 +902,43 @@ revocation, the unwind timeout, a sign-in not held up by a slow unwind, the regi
 downgrade close a running `/ws` with auth_error + 1008 and stop the session, unrelated change keeps it, a client disconnect mid-session unregisters without an audit record, legacy mode untracked);
 tests/e2e/test_identity_end_to_end.py `test_revoking_an_operator_stops_their_open_demo_agent_session` (real backend, `identity_cli
 revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / SessionSignIn vitest. Mutants WV1-WV11, FWV1-FWV3.
+
+## D44: hub-review2: frames no browser can parse, bulky log records, the log's writer lock, notification channels, the time left on a card
+Ten findings of a second review of the approval hub, each reproduced by a failing test first (tests/server/test_hub_review2.py).
+* **H1 / H2, one call could blind every operator.** Python's `json` accepts more than a browser can be sent: a lone surrogate (`"\ud800"`) made the
+  UTF-8 encoding of the frame fail, which CLOSED every Inbox of the tenant and every new one (the call was in the snapshot); `NaN`, `Infinity` or
+  `1e999` made `JSON.parse` drop the live card and the whole snapshot; arguments nested to within a few levels of the parser's own limit (9994 of 9997
+  on Python 3.13) parsed but could not be encoded inside a snapshot. Decision: the human approves what the browser shows and the proxy runs what
+  the agent sent, so a call whose tool name or arguments cannot be shown EXACTLY is denied `invalid` (the proxy knows the reason; the hub's log says why)
+  before the monitor, the policy, the log or a UI sees it; never shown with replacements. An unusable `call_id` closes the link (no reply could name it, and
+  the proxy denies its calls when the link goes); such names in a hello are `bad_hello`. Everything else (boundary names, links, old log records, scores the
+  server computes) is display only: `_for_ui`, the last step before a broadcast or a snapshot, sends the payload untouched when it is standard JSON and
+  otherwise a copy with U+FFFD / "nan" / "[DEPTH]". An operator's note cut in the middle of an emoji still denies. Considered: refusing such frames in
+  `parse_frame`: it would close the link and deny every other call in flight, and could not name the offending one.
+* **H3, bulky calls lost their identity in the audit log.** A payload over 64 KB was replaced WHOLE by a digest stub, so padding the arguments removed server,
+  tool, tenant and alerts from the record (and the restart denial from its tenant's history). Now the largest top-level fields become stubs, one at a
+  time, until the record fits (`_truncated`: the list of replaced fields, written by the hub, so an agent cannot fake it); the whole stub remains only for thousands of
+  small fields. The node budget is per field: arguments with over 100,000 nodes used up the share of the fields after them, the tenant included. Old records verify and read as before.
+  `policy-test` counts a call with cut arguments as `ask` where the policy says allow; `replay` skips it (as before); `show` says what was cut.
+* **H4, rotate / migrate under a running hub.** Only a writer in mid-transaction was noticed; an idle hub went on writing into the archived file. A store
+  opened for writing now holds `flock` on `<db>.lock` until it is closed; `rotate` (until its new log is complete) and `migrate` take the same lock
+  and refuse with exit 1. A second hub on one log is refused as well: its start-up denied the first one's held calls (`restart`), whose real decisions were then
+  dropped as duplicates. A separate file, because closing any descriptor of the database drops SQLite's own POSIX locks in that process. The kernel
+  releases it on a crash; the file is never deleted (deleting it would let two processes lock two files). Read-only commands never touch it, so they work beside
+  the hub and in a read-only directory. Containers sharing a volume on one host share the lock. Run as root, a CLI gives a lock file it creates to the log's owner.
+* **H5 / H9, circuit breaker.** Keyed by channel NAME: tenant A's dead `oncall` webhook silenced tenant B's. The key is now the tenant and the whole channel
+  configuration (a corrected url starts closed). A half-open probe that was cancelled (the hub's own 30 s bound) stayed "probing" for ever; it is released on every way out.
+* **H6, cached channels.** The hub kept the first channel object it built, so an edited or removed webhook stayed in use until a restart. The cache now belongs
+  to one identity store and is dropped when the store differs, checked on every (synchronous) lookup, so nothing in flight can put an old one back. During an
+  outage of the file the last usable store names the channels.
+* **H7, `deadline_s`** is the time left of the timeout the call was held with, at least 0.1 (the UI reads 0 as "unknown", 300 s). Before, a reloaded page showed the full timeout again.
+* **H8, a reused call id** (same session id and call id as an earlier connection, known only to the log) got no answer; now deny `duplicate`, and its
+  `proxy_result` is ignored instead of being filed under the earlier call.
+* **H10, `inbox_resolved` carries `server` and `tool`**: a call decided by the policy or auto-approved never had an `inbox_pending`, so the UI could not name it.
+Limits: numbers a browser rounds (integers beyond 2^53) are still shown rounded. A cut `args` or `writes` keeps only size and digest. A hub from before this
+change takes no lock, so `rotate` / `migrate` do not notice an idle one. No flock (Windows): no lock; a file system that refuses flock: the log does not open.
+A notification already being sent when the identity file changes finishes. The notifier's 8 send slots are shared by all tenants: until their breaker opens, many
+notifications to one hanging webhook can make another tenant's fail as `busy` (not changed here).
+Tests updated because the behaviour changed: the five oversize-stub tests of test_eventlog.py, the crash simulation of test_eventlog_keyed.py (releases
+the lock, as the kernel would), test_inbox_eventlog.py `test_duplicate_call_proposed_event_is_denied_as_a_duplicate`, the exact `inbox_resolved` frames.
+Mutants HR1 to HR30.
