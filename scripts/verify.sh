@@ -148,7 +148,11 @@ if at_tier full; then
   fi
 elif at_tier pr; then
   BASE="${GATE_BASE:-@origin}"
-  run "mutation check, changed files only (mutants of changed targets and of changed killer tests since $BASE)" python scripts/mutation_check.py --changed-since "$BASE"
+  if [ "${GATE_MUTATION_FULL:-inline}" = external ]; then      # CI: the sharded job runs the selection beside this one
+    run "mutation check, changed files only: runs in the sharded CI job \`mutation\`; this stage re-proves the targets" python scripts/mutation_check.py --check-targets
+  else
+    run "mutation check, changed files only (mutants of changed targets and of changed killer tests since $BASE)" python scripts/mutation_check.py --changed-since "$BASE"
+  fi
 fi
 if [ "${GATE_LIST:-0}" = 1 ]; then echo; echo "GATE: LISTED (GATE_TIER=${GATE_TIER:-full}; nothing ran)"; exit 2; fi
 echo; [ $fail -eq 0 ] && echo "GATE: GREEN" || echo "GATE: RED"

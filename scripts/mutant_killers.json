@@ -3975,6 +3975,42 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "T62 a mutant its known test does not catch is never shown to the whole suite": {
+   "hash": "ccd556c597a83b093cc6770b599610f1f6fb7b391b63742235b5922792e8483d",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T63 the shard of a PR's selection is ignored (every job runs all of it)": {
+   "hash": "ade19d3373a5cc7de60e45789560153da7eef57eca73235bb429dd61f920af8d",
+   "killers": [
+    "tests/test_mutation_check.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T64 the PR gate job neither runs its mutants nor names the job that does": {
+   "hash": "96c213f23fbdaa414cdbedaae4c68eace1ba2387fa918ef689608b26d36190a2",
+   "killers": [
+    "tests/test_gate_tiers.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "T65 a dispatch runs only the changed mutants, and still counts as a full proof": {
+   "hash": "2531b2a4f2b9b73889268532a816662e8c2565b483a68b341a83ad6d25f5d184",
+   "killers": [
+    "tests/test_gate_tiers.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "T7 the reality stages and the live-coverage proof are skipped at pr": {
    "hash": "d3536f5a9ad6696433d29336f86a805846ce08a61a78a2e3991293e9d9a902f5",
    "killers": [
@@ -5335,6 +5371,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "9ba75e9c3337ce24c25b664d13d87a1bd6f4e2c3b1b56589863d6d66c8cae5ff",
+ "mutants_hash": "f758d71dd93300d96b21df6a3c6bd5a3cd788f7375bf91fc5bd47d172d6eb1ab",
  "schema": 1
 }

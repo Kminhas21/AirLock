@@ -237,7 +237,7 @@ def test_every_tier_from_pr_up_runs_the_mutation_check_or_names_the_job_that_doe
             names = [n for n, _ in listed(tier, tmp_path, **ext)[1] if n.startswith("mutation check")]
             assert len(names) == 1, (tier, ext, names)
             if ext:
-                assert "CI job `mutation`" in names[0] or tier == "pr"
+                assert "CI job `mutation`" in names[0], tier
 
 
 def test_the_ci_workflow_has_a_sharded_resumable_mutation_job_and_the_gate_job_delegates_to_it():
@@ -246,22 +246,20 @@ def test_the_ci_workflow_has_a_sharded_resumable_mutation_job_and_the_gate_job_d
     jobs = wf["jobs"]
     assert set(jobs) >= {"gate", "mutation"}
     mut = jobs["mutation"]
-    assert mut["strategy"]["matrix"]["shard"] == [1, 2, 3, 4] and mut["strategy"]["fail-fast"] is False
-    # measured on GitHub (runs 44400641698, 44414893564, 44466951686, 44477505120, 44488473730; 4 shards each): slowest shard job 46.5 min, typical 30-41.
-    # Enough headroom (1.5x the slowest) but short: a hung shard is cancelled instead of burning runner minutes (the verdict log is cached, a rerun resumes)
-    # re-measured 2026-12 (343-361 mutants): slowest completed shard job 69 min and one shard per run over 75 (DECISIONS.md tooling)
-    assert 1.5 * 69 <= mut["timeout-minutes"] <= 120, mut["timeout-minutes"]
+    assert mut["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5, 6] and mut["strategy"]["fail-fast"] is False
+    assert 40 <= mut["timeout-minutes"] <= 60, mut["timeout-minutes"]                          # about twice the expected 20 min: a hung shard is cancelled, a rerun resumes
     text = CI.read_text()
-    assert "--shard ${{ matrix.shard }}/4" in text and "--log" in text and "--jobs 3" in text or "GATE_MUTATION_JOBS: \"3\"" in text
+    assert "--shard ${{ matrix.shard }}/6" in text and "--log" in text and "--jobs 3" in text or "GATE_MUTATION_JOBS: \"3\"" in text
     assert "actions/cache" in text and "mutation-log" in text                                  # a rerun resumes from the verdict log
     cond = mut["if"]
-    assert "schedule" in cond and "full" in cond and "weekly" in cond                            # scheduled or by hand, never on a push or a PR
+    assert "schedule" in cond and "workflow_dispatch" in cond                            # scheduled or by hand, or on a PR (its selection); never on a push
+    assert cond.startswith("github.event_name == 'pull_request' ||") and "inputs.tier != 'push'" in cond, cond
     # cost control: on the schedule ONLY the Sunday (weekly) cron runs the ~160 runner-minute mutation shards, not every night; by hand it can be switched off
     assert "github.event.schedule == '23 2 * * 0'" in cond and "inputs.mutation" in cond, cond
     assert "'23 2 * * 0'" in text and wf[True]["workflow_dispatch"]["inputs"]["mutation"]["default"] is True
     steps = " ".join(str(s.get("run", "")) + str(s.get("env", "")) for s in jobs["gate"]["steps"])
     assert "GATE_MUTATION_FULL" in steps and "external" in steps
-    assert "GATE_MUTATION_JOBS" in steps and "GATE_MUTATION_MAX" in steps                      # the pr tier: parallel and capped
+    assert "GATE_MUTATION_MAX" in steps                                                         # the pr tier: capped, in seconds
     t = jobs["gate"]["timeout-minutes"]
     # measured: push 3.1 min; the full-tier gate job 25-29 min (without the mutation check); the pr tier up to 47 min with its mutants run serially
     assert "push' && 15" in t and t.rstrip(" }").endswith("|| 60"), t               # 60: measured 25-29 min (full), about 45 estimated for weekly, pr up to 47
@@ -281,7 +279,24 @@ def test_the_pr_tier_finds_a_green_full_mutation_run_for_the_pr_head_and_fails_c
     names = [s.get("name", "") for s in steps]
     assert names.index(look["name"]) < names.index("Gate")              # before the gate runs, so the check can use it
     gate_env = next(s for s in steps if s.get("name") == "Gate")["env"]
-    assert gate_env["GATE_MUTATION_MAX"] == "150"                        # the cap itself is unchanged: only a proof for the same commit lifts it
+    assert int(gate_env["GATE_MUTATION_MAX"]) >= 600                   # every mutant fits the shards; above it only a proof lifts the cap
+
+
+def test_a_pr_shard_runs_the_prs_selection_and_a_dispatch_always_runs_every_mutant():
+    """The lookup takes a green DISPATCH as proof that every mutant was checked, so a dispatch must never run a selection, whatever its tier."""
+    import yaml
+    jobs = yaml.safe_load(CI.read_text())["jobs"]
+    gate, mut = jobs["gate"]["steps"], jobs["mutation"]["steps"]
+    step = next(s for s in mut if s.get("name", "").startswith("Mutation check, shard"))
+    assert step["env"]["CHANGED_SINCE"] == "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}"
+    assert '${CHANGED_SINCE:+--changed-since "$CHANGED_SINCE"}' in step["run"]
+    look = [next(s for s in steps if "green full mutation run" in s.get("name", "")) for steps in (gate, mut)]
+    assert look[0] == look[1]                                            # the same proof rule in both jobs
+    assert step["env"]["GATE_MUTATION_MAX"] == next(s for s in gate if s.get("name") == "Gate")["env"]["GATE_MUTATION_MAX"]      # and the same cap
+    n = len(jobs["mutation"]["strategy"]["matrix"]["shard"])
+    assert f'"$ok" = {n} ]' in look[0]["run"] and f"[1-{n}]" in look[0]["run"]                   # the proof wants every shard
+    checkout = next(s for s in mut if "checkout" in s.get("uses", ""))
+    assert checkout["with"]["fetch-depth"] == 0                          # a shallow clone has no base to diff against
 
 
 def test_the_pr_tier_checks_the_mutation_selection_first_and_only_there(tmp_path):
@@ -310,7 +325,7 @@ def test_the_proof_lookup_passes_the_branch_as_a_field_not_inside_the_url(tmp_pa
     bin_.mkdir()
     log = tmp_path / "gh.log"
     (bin_ / "gh").write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a" >> "$GH_LOG"; done\nprintf -- "--\\n" >> "$GH_LOG"\n'
-                             'case "$*" in *"/jobs"*) echo 4 ;; *) printf "11\\t%s\\n" "$HEAD_SHA" ;; esac\n')
+                             'case "$*" in *"/jobs"*) echo 6 ;; *) printf "11\\t%s\\n" "$HEAD_SHA" ;; esac\n')
     (bin_ / "gh").chmod(0o755)
     (bin_ / "git").write_text("#!/bin/sh\nexit 1\n")
     (bin_ / "git").chmod(0o755)

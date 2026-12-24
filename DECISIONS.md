@@ -1095,10 +1095,23 @@ Prompted by a look at proof-checked languages (Rattle): the tool does not read P
 reader with a browser's parser on generated strings found an allow that four reviews and 7,500 tests had missed (D45), so the same is now done for the
 verdict logic (all 768 combinations), the hub's order of events, the event log, paths and secrets (table in docs/TESTING_REALITY.md).
 * **No new dependency.** Plain `random.Random(seed)`: it repeats exactly and costs the mutation check nothing. Price: no automatic shrinking; the assertion prints seed and steps.
-* **The hub's schedule is part of the seed.** `asyncio.to_thread` and every send are replaced by versions that give way a random number of times, so a race repeats. Not covered: policy mode, a gate timeout, an identity reload, roles (their own tests), real threads, real sockets, several processes (tests/load).
+* **The hub's schedule is part of the seed.** `asyncio.to_thread` and every send are replaced by versions that give way a random number of times, so a race repeats for one seed and one PYTHONHASHSEED (Python's hash order also moves the hub's tasks; the assertion says so). Not covered: policy mode, a gate timeout, an identity reload, roles (their own tests), real threads, real sockets, several processes (tests/load).
 * **No serious bug found in the hub, the log, the paths or the scrubbing**: 600 orders and log histories and 10,000 inputs per rule in every full run. Evidence, not a proof.
   One narrow limit: of two secrets that OVERLAP in a text, a piece of one stays (`abcdefgh` with secrets `abcdef` and `cdefgh` leaves `ab`). Not fixed: finding every overlap costs text x secrets, and the agent chooses both.
 * Each rule was seen failing: 32 sabotages (a second answer wins, a cancel is lost, broadcast across tenants, the reply sent before the log, an alert ignored, the short secret replaced first, ...).
   Two rules were too weak at first and one was wrong (it counted a cancel sent before its call); only the sabotages and the deep run showed it.
+  After the merge seed 12 failed in about 1 run of 7: two gaps in the TEST'S bookkeeping (a click that reached the hub just before the agent's hang-up; an id asked again after a
+  reconnect), not in the hub. One hash order per deep run had hidden them. Fixed, then 15,766 runs over 12 hash orders without a failure.
   The first version was itself reviewed with 47 new sabotages and missed 31: no alerts, credentials, results or full disk in the hub runs, no rule that the agent is told, a tampered
   payload that failed on its format and not on its hash, only the verdict compared. 13 of those are now caught here; the rest are other tests' job or named above.
+
+## D50: the known catching test runs first, and a pull request's mutants run beside its tests
+The planted-bug (mutation) check had outgrown its limits: 590 mutants in four shards took 93-148 min against 110, and in a PR they queued behind ~20 min of
+tests in one job with a 60-min limit, so 129 selected mutants did not fit and a big PR needed a separate full run that takes hours.
+* **Order, not verdict.** Each mutant first meets the test file `scripts/mutant_killers.json` names for it; if that passes, the whole suite follows as before. A wrong
+  map costs time, never a wrong "caught" for a surviving mutant, because a kill still needs a named failing test and the unmutated suite is proved green first.
+  Accepted: a test file that fails only when run ALONE would read as a kill (as with the name-based order before it).
+* **One sharded job for both uses.** A PR runs its selection, a dispatch and the Sunday cron run every mutant. A dispatch never runs a selection, because a green one is taken as proof
+  that everything was checked (mutant T65). Six shards: each spends about 8 min on the unmutated suite, so more would add runner time and save little.
+* **The cap stays** (900, above today's 596) as a loud stop for a list that outgrows the shards. Mutants T62-T65.
+* Rejected: longer limits only (hides the growth), and skipping mutants on a PR (weaker).

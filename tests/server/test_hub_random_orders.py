@@ -1,7 +1,7 @@
 """The Inbox hub and the event log under random orders of events, each checked against rules that must hold in EVERY order.
 
 A seed decides everything: the steps, and how often each background step (worker thread, network send) lets others run first, so a failure
-replays exactly (the assertion names the seed and the steps).  Two tenants use the SAME session id and call ids on purpose.
+replays with the same PYTHONHASHSEED (the assertion names the seed and the steps).  Two tenants use the SAME session id and call ids on purpose.
 Not covered: policy mode, gate timeouts, identity reloads (their own tests), real threads and sockets (tests/load)."""
 import asyncio
 import json
@@ -84,9 +84,11 @@ class Run:
         self.hub = self.world.hub
         self.hub._monitor_factory = Monitor
         self.conn = {}               # tenant -> (connection number, session, proxy peer)
+        self.left = {}               # tenant -> the connection it hung up last
         self.proxies = []            # (tenant, connection number, peer)
         self.ui = {}
         self.asked = {}              # (tenant, call id) -> (connection number, kind) of its first proxy_call
+        self.kinds = {}              # the same per connection: a call cancelled before it was recorded may be asked again after a reconnect
         self.sent = {}               # (tenant, connection, call id) -> {"approve"/"deny"/"cancel": [(started, finished)]}, only what could count
 
     def tick(self):
@@ -126,7 +128,7 @@ class Run:
             await self.pause(40)
             return
         if op in ("drop", "leave") and tenant in self.conn:
-            _n, s, _peer = self.conn.pop(tenant)
+            _n, s, _peer = self.left[tenant] = self.conn.pop(tenant)
             closing = asyncio.create_task(self.hub.proxy_closed(s))
             self.tasks.append(closing)
             if rng.random() < 0.5:                           # else the agent is back while its old connection is still being closed
@@ -138,7 +140,8 @@ class Run:
             if rng.random() < 0.3:
                 await self.connect(tenant)
             else:                                             # nobody of this tenant is connected: the other tenant's same-named call must not feel it
-                await self.click(tenant, cid, rng.choice(["approve", "deny"]))
+                decision, (number, s, _peer) = rng.choice(["approve", "deny"]), self.left[tenant]
+                await self.timed((tenant, number, cid), decision, s, self.click(tenant, cid, decision))      # its hang-up may not have reached the hub yet: then it counts
             return
         number, s, _peer = self.conn[tenant]
         key = (tenant, number, cid)
@@ -147,6 +150,7 @@ class Run:
             assert await self.hub.proxy_hello(peer, hello("s1"), self.world.principal("agent", AGENT[tenant])) is None      # a live session is not taken over
         elif op in KINDS:
             self.asked.setdefault((tenant, cid), (number, op))
+            self.kinds.setdefault((tenant, number, cid), op)
             await self.hub.handle_proxy_frame(s, call(cid, args={"who": f"{tenant}-only", "alert": op == "auto-alert"}, **KINDS[op]))
         elif op == "result":
             await self.hub.handle_proxy_frame(s, {"event": "proxy_result", "call_id": cid, "status": "ok", "summary": f"{tenant}-only"})
@@ -223,8 +227,9 @@ class Run:
                     out.append(f"{key}: approved to the agent, not in the log")
                     continue
                 if m["reason"] == "auto":
-                    if self.asked[key][1] != "auto":
-                        out.append(f"{key}: approved by itself although it was a {self.asked[key][1]}")
+                    kind = self.kinds[tenant, number, m["call_id"]]
+                    if kind != "auto":
+                        out.append(f"{key}: approved by itself although it was a {kind}")
                     continue
                 done = self.sent.get((tenant, number, m["call_id"]), {})
                 if rec.payload.get("operator") != OPERATOR[tenant] or not done.get("approve"):
@@ -268,7 +273,7 @@ class Run:
 async def test_the_rules_hold_in_every_order_of_events(seed, monkeypatch, tmp_path):
     run = Run(seed, monkeypatch, tmp_path)
     await asyncio.wait_for(run.play(), 30)
-    assert run.problems() == [], (seed, run.steps)
+    assert run.problems() == [], (f"seed {seed}; to replay it, try PYTHONHASHSEED=0, 1, 2 ... (it also changes the order; now: {os.environ.get('PYTHONHASHSEED', 'random')})", run.steps)
 
 
 async def test_the_random_runs_reach_the_cases_that_matter(monkeypatch, tmp_path):
