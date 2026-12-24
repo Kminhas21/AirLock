@@ -167,7 +167,7 @@ def test_switches_counts_and_mailboxes_are_no_paths(args):
     assert P.path_values(args) == ([], True) and pol(default="allow").evaluate_call("fs", "t", args, confinable=True).verdict == "allow"
 
 
-@pytest.mark.parametrize("args", [{"include_folders": ["/etc"]}, {"with_folders": "~/x"}, {"mail_folder": "/var/mail"}, {"opts": {"show_filenames": "/etc/shadow"}}])
+@pytest.mark.parametrize("args", [{"include_folders": ["/etc"]}, {"with_folders": "~/x"}, {"include_folders": ["../x"]}, {"mail_folder": "/var/mail"}, {"opts": {"show_filenames": "/etc/shadow"}}])
 def test_such_a_name_with_an_absolute_value_is_a_path(args):
     assert P.path_values(args)[0] and pol(default="allow").evaluate_call("fs", "t", args, confinable=True).verdict == "ask"
 

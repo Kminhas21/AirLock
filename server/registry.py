@@ -29,6 +29,7 @@ import json
 import os
 import posixpath
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Iterable, NamedTuple
 from urllib.parse import unquote
@@ -42,6 +43,7 @@ KINDS = ("internal", "external", "relay")
 MATCH_KEYS = ("email", "email_glob", "domain", "host", "url_prefix", "channel", "channel_glob",
               "path_prefix", "path_glob", "db_table", "repo", "queue", "any_glob")
 UNPARSED = "unparsed"     # token kind of a destination that could not be read; no entry and no default can match it (D45)
+TABLE_NAME = "table_name"  # a `table` argument with a '-': a db_table when an entry names it, else nothing (Registry.resolve)
 TOKEN_KINDS = ("email", "url", "host", "channel", "handle", "path", "db_table", "repo", "queue", "assignee", "remote")
 
 # Built-in defaults.  Keys a registry omits fall back to these; an explicit empty list switches a default off.
@@ -160,17 +162,18 @@ _SPECIAL = {"http", "https", "ws", "wss", "ftp"}     # schemes a browser-style p
 
 
 _DOTS = ".\u3002\uff0e\uff61"
-_LATIN = "0-9A-Za-z\u00aa-\u052f\u1e00-\u1fff\uff10-\uff5a"      # Latin, Greek, Cyrillic: a letter that can pass for part of the name before it
-_OTHER = f"(?:(?![{_LATIN}_])\\w)"                                 # kana, hangul, CJK, ...: text is written right behind an address
-# team.com + text of a script written without spaces (or its punctuation)
-_PROSE = re.compile(rf"((?:localhost|[A-Za-z0-9.\-]*\.[A-Za-z]{{2,}})(?::\d+)?)(?={_OTHER}|[{_DOTS}](?:{_OTHER}|$)|[\uff0c\u3001\uff1b\uff1a\uff01\uff1f\uff09\u300d\u300f\u3011\u300b])")
+# hangul, kana, CJK: written without spaces, so a sentence goes on right behind an address.  No other script: a letter of it may be part of the name.
+_CJK = "\u1100-\u11ff\u3005\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af"
+_PROSE = re.compile(rf"((?:localhost|[A-Za-z0-9.\-]*\.[A-Za-z]{{2,}})(?::\d+)?)[\u3002\uff0c\u3001]?(?:[{_CJK}]|$)")      # team.com + text, team.com\u3002 + text
 
 
 def _cut_prose(h: str, strict: bool) -> str:
-    """`h` (a host as cut out of a text) without the sentence that goes on right behind it.  Not when a dot and a further name follow:
-    team.com.<name> is another host.  `strict` (a field for addresses): any script counts as a name there, in prose only a Latin one."""
+    """`h` (a host as cut out of a text) without the sentence that goes on right behind it (team.com\uc5d0\uac8c).  Not cut when in doubt: a dot and a
+    name, or a port, anywhere behind it (team.com.\u4e2d\u56fd, also spelled with compatibility letters) make it another host.  `strict` (a field
+    for addresses): so does an ideographic full stop and any name."""
     m = _PROSE.match(h)
-    return m.group(1) if m and not re.search(rf"[{_DOTS}]" + (r"\w" if strict else f"[{_LATIN}]"), h[m.end():]) else h
+    rest = unicodedata.normalize("NFKC", h[m.end(1):]) if m else ""
+    return m.group(1) if m and not re.search(r"\.\w|:|\u3002" + (r"\w" if strict else r"[a-z0-9]"), rest, re.I) else h
 
 
 def _hostlike(h: str) -> bool:
@@ -384,7 +387,7 @@ def _canon(tk: str, value: Any) -> str:
         return _canon_channel(v) if tk == "channel" else ("@" + v.lower().lstrip("@"))
     if tk == "path":
         return _norm_path(v) or v
-    if tk == "db_table":
+    if tk in ("db_table", TABLE_NAME):
         return _canon_table(v) or v.lower()
     if tk == "repo":
         return _canon_repo(v) or v.lower()
@@ -402,7 +405,7 @@ _APPLIES = {
     "url_prefix": {"url"},
     "channel": {"channel", "handle"}, "channel_glob": {"channel", "handle"},
     "path_prefix": {"path"}, "path_glob": {"path"},
-    "db_table": {"db_table"}, "repo": {"repo"}, "queue": {"queue", "assignee"},
+    "db_table": {"db_table", TABLE_NAME}, "repo": {"repo"}, "queue": {"queue", "assignee"},
     "any_glob": set(TOKEN_KINDS),
 }
 _KIND_RANK = {"relay": 3, "external": 2, "internal": 1}
@@ -803,8 +806,9 @@ class Registry:
     def resolve(self, tool: Any, args: Any, scan_text: bool = False) -> Resolution:
         toks = destinations(tool, args, scan_text=scan_text)
         resolved = [ResolvedToken(t, self.resolve_token(t.kind, t.value)) for t in toks]
-        # a table with a '-' (user-events, my-proj.dataset.events) counts only when an entry names it: such names were never read as tables
-        resolved = [r for r in resolved if not (r.token.kind == "db_table" and "-" in r.token.value and r.resolution.entry_id in ("default", "unknown"))]
+        # a `table` argument with a '-' (user-events, my-proj.dataset.events) counts only when an entry names it: such names were never read as tables
+        resolved = [r if r.token.kind != TABLE_NAME else ResolvedToken(Token("db_table", r.token.value), r.resolution)
+                    for r in resolved if r.token.kind != TABLE_NAME or r.resolution.entry_id not in ("default", "unknown")]
         reaches = set()
         registered = False
         ext_unknown = self.defaults.get("unknown") == "external"
@@ -1052,13 +1056,13 @@ _HOST_IN = re.compile(r"[^\s.\u3002\uff0e\uff61][.\u3002\uff0e\uff61][^\W\d_]{2}
 
 def _names_a_host(s: str, is_address: bool = False) -> bool:
     """`s` (no reading finds a host in it) still tries to name one: something in it looks like a host, or something follows its `scheme://`.
-    Not a plain word, number, version or placeholder ("none", "N/A", "http://..."), not a relative reference (/docs, #top, ../a, docs/setup.md), not a
-    data: / about: URL.  (box/upload?d=1 has no dot, but a query: it is sent somewhere.)  `is_address`: the place holds nothing but addresses (a curl argument), so any punctuation counts."""
+    Not a plain word, number, version or placeholder ("none", "N/A", "http://..."), not a relative reference (/docs, #top, ../a, docs/setup.md, api/search?q=a.b), not a
+    data: / about: URL.   `is_address`: the place holds nothing but addresses (a curl argument), so any punctuation counts."""
     t = _browser_form(s.strip())[:MAX_TEXT]
-    if re.match(r"/(?!/)|[?#]|\.{1,2}/|(?:data|about):", t, re.I) or not is_address and re.fullmatch(r"[\w\-]+(?:/[\w.~\-]+)+(?:#\S*)?", t):
+    if re.match(r"/(?!/)|[?#]|\.{1,2}/|(?:data|about):", t, re.I) or not is_address and re.fullmatch(r"[\w\-]+(?:/[\w.~\-]+)*/?(?:[?#]\S*)?", t):
         return False
     m = re.match(r"(?:[a-z][a-z0-9+.\-]*:)?//+([^/?#]*)", t, re.I)
-    return bool(m and re.search(r"\w", m.group(1)) or re.match(r"[\w\-]{2,}/[^\s?]*\?\S", t) or _HOST_IN.search(t) or is_address and re.search(r"[./:@%]|[^\x00-\x7f]", t) and not re.fullmatch(r"[\d.]+", t))
+    return bool(m and re.search(r"\w", m.group(1)) or _HOST_IN.search(t) or is_address and re.search(r"[./:@%]|[^\x00-\x7f]", t) and not re.fullmatch(r"[\d.]+", t))
 
 
 _ADDR = "\\s<>()\\[\\],;:\"|/\\\\"
@@ -1100,7 +1104,7 @@ def _emails(s: str, strict_key: bool) -> list[tuple[int, int, str, str]]:
             odd(m.end(), end, m.group(0), tail.rsplit("@", 1)[-1], s[m.start():m.start() + 200])
             if tail.count("@") > 1:                                # what lies between the first and the last is not read one by one
                 found.append((m.end(), end, UNPARSED, s[m.start():m.start() + 200]))
-        elif re.match(rf"[{_LATIN}]", tail) or re.search(rf"[{_DOTS}]\w", tail):       # x@team.com\u00e9, x@team.com.\u00e9vil.de
+        elif re.match(r"[^\W_]", tail) or re.search(rf"[{_DOTS}]\w", tail):       # x@team.com\u00e9, x@team.com.\u00e9vil.de
             local, _, dom = m.group(0).rpartition("@")
             odd(m.start(), end, local, dom + tail, s[m.start():end])
         else:
@@ -1122,7 +1126,7 @@ def _emails(s: str, strict_key: bool) -> list[tuple[int, int, str, str]]:
             found.append((start, end, "handle", "@" + dom.lower()))
         elif strict_key or (local and re.search(r"[^.\u3002\uff0e\uff61][.\u3002\uff0e\uff61][^\W\d_]", dom)):
             odd(start, end, local, dom, rest[start:end])
-            if m := re.search(rf"{_OTHER}([A-Za-z0-9._%+'\-]+)$", local[-200:]):      # text written right before it: the shorter address too
+            if m := re.search(rf"[{_CJK}]([A-Za-z0-9._%+'\-]+)$", local[-200:]):      # text written right before it: the shorter address too
                 odd(start, end, m.group(1), dom, rest[start:end])
     found.sort(key=lambda x: x[0])
     return found
@@ -1135,7 +1139,7 @@ def _has_text(v: Any) -> bool:
 
 # ---- key-name driven handlers ------------------------------------------------
 
-_AT_WORD = re.compile(rf"\w%40\w|\w\s*[\[(]at[\])]\s*\w|\w\s+at\s+[\w\-]{{1,63}}[{_DOTS}]\w", re.I)      # an address in words
+_AT_WORD = re.compile(rf"\w%40\w|\w\s*[\[(]at[\])]\s*\w|\w\s+at\s+[\w\-]{{1,63}}[{_DOTS}][^\W\d_]{{2}}", re.I)      # an address in words
 _DOTTED = re.compile(rf"[^\s{_DOTS}][{_DOTS}][^\W\d_]{{2}}|\d\.\d+\.\d+\.\d")
 _MAIL_TOOL = re.compile(r"mail|smtp|invite", re.I)
 
@@ -1150,6 +1154,10 @@ def _sends_to_addresses(tool: Any, args: dict) -> bool:
 
 
 def _h_email(s, out):
+    if "://" in s or s.lstrip().startswith("//"):                 # upload(to="https://...")
+        _h_url(s, out)
+        if not re.search(r"[\s,;]", s.strip()):
+            return
     got = _emails(s, True)
     for _start, _end, kind, v in got:
         out.add(kind, v)
@@ -1254,8 +1262,8 @@ def _h_table(s, out):
         if t:
             out.add("db_table", t)
             return
-    if len(s) <= 1000 and re.fullmatch(r"[\w$\-]+(?:\.[\w$\-]+){0,3}", s.strip()) and _canon_table(s):     # user-events: see Registry.resolve
-        out.add("db_table", s.strip().lower())
+    if len(s) <= 1000 and re.fullmatch(r"""[\w$"`\[\].\-]+""", s.strip()) and _canon_table(s):     # user-events: see Registry.resolve
+        out.add(TABLE_NAME, s.strip().lower())
     elif s.strip() and not (len(s) <= 1000 and re.fullmatch(r"""[\w$"`\[\]\s./*\-]+""", s.strip())):
         out.add_unparsed(s)
 
@@ -1361,11 +1369,11 @@ _HANDLE_RE = re.compile(r"(?<![\w@.])@([^\W\d_](?:[\w.\-]*\w)?)")
 _PATH_RE = re.compile(r"(?<![\w.:/~@%+\-])(~?(?:/[\w.~+%\-@]+)+/?)")
 
 
-def _text_url(s: str, m: re.Match) -> str:
-    """The URL that _TEXT_URL_RE found in the text `s`; '' when it names no host (http://..., http://{host}:{port})."""
+def _text_url(s: str, m: re.Match, prose: bool = True) -> str:
+    """The URL that _TEXT_URL_RE found in the text `s` (`prose`: else it is code, where no sentence goes on behind a host); '' when it names no host (http://..., http://{host}:{port})."""
     u = m.group(0).rstrip(".,;:!?")
     a = re.match(r"([^:]*:[/\\]*)([^/\\?#]*)", u)
-    if a and not u.isascii() and (host := _cut_prose(a.group(2), False)) != a.group(2):      # http://team.com + a sentence without a space
+    if prose and a and not u.isascii() and a.end() == len(u) and (host := _cut_prose(a.group(2), False)) != a.group(2):      # http://team.com + a sentence without a space
         return a.group(1) + host
     if not _url_readings(u, False):                                # http://{x}.evil.example: judge it with what the pattern cut off
         more = re.match(r"(?:\}|<\w{1,60}>)[^\s/?#'\"`<>()]*|", s[m.end():m.end() + 300]).group(0)
@@ -1820,7 +1828,7 @@ def _segment(words: list[str], out: _Out, depth: int) -> None:
     elif name.startswith("python") or name in _URL_SCAN_CMDS:
         for w in args:
             for m in _TEXT_URL_RE.finditer(w[:MAX_TEXT]):
-                if u := _text_url(w, m):
+                if u := _text_url(w, m, prose=False):
                     out.add_url(u, schemeless_ok=False)
 
 
