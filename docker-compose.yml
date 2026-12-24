@@ -24,6 +24,15 @@ services:
       SENTINEL_POLICY: ${SENTINEL_POLICY:-builtin:starter}      # shipped starter: plain reads auto-allowed, everything else asked (docs/policy.md)
       SENTINEL_EVENT_LOG: /var/lib/sentinel/events.db
       SENTINEL_LOG_KEY: ${SENTINEL_LOG_KEY:-}
+      # optional; empty means unset
+      SENTINEL_GATE_TIMEOUT_S: ${SENTINEL_GATE_TIMEOUT_S:-}
+      SENTINEL_POLICY_WRITABLE: ${SENTINEL_POLICY_WRITABLE:-}
+      SENTINEL_PUBLIC_URL: ${SENTINEL_PUBLIC_URL:-}
+      SENTINEL_REGISTRY: ${SENTINEL_REGISTRY:-}                 # a path INSIDE the container: mount the file (docs/DOCKER.md)
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}               # demo agent (Session tab) only
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}                     # localhost here is the container itself
+      SENTINEL_DEFAULT_MODEL: ${SENTINEL_DEFAULT_MODEL:-}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - sentinel-data:/var/lib/sentinel

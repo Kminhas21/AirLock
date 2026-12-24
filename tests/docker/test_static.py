@@ -138,6 +138,19 @@ def test_compose_has_no_hard_coded_credentials():
 
 # ------------------------------------------------------------------------------------------------------------------------------------ scripts
 
+def test_every_setting_offered_in_the_example_env_file_reaches_the_container():
+    """Compose passes only what `environment:` names (there is no env_file): a setting missing there is silently ignored (DECISIONS D47)."""
+    offered = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]+)=", (ROOT / ".env.example").read_text(), re.M))
+    assert {"OPENROUTER_API_KEY", "OLLAMA_BASE_URL", "SENTINEL_REGISTRY", "SENTINEL_PUBLIC_URL", "SENTINEL_GATE_TIMEOUT_S",
+            "SENTINEL_POLICY_WRITABLE"} <= offered
+    env = COMPOSE["services"]["sentinel"]["environment"]
+    offered -= set(COMPOSE["services"]["sentinel"]["build"]["args"])        # EMBEDDINGS etc. act at build time
+    missing = sorted(offered - set(env))
+    assert not missing, f"offered in .env.example but not passed to the hub by docker-compose.yml: {missing}"
+    for name in offered:
+        assert env[name].startswith("${" + name + ":-"), (name, env[name])
+
+
 def test_shell_scripts_have_valid_syntax_and_are_executable():
     for rel in ("docker/entrypoint.sh", "scripts/docker/backend_tests.sh"):
         p = ROOT / rel
