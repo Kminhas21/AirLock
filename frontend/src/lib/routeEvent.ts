@@ -17,6 +17,8 @@ export interface EventHandlers {
   setIsRunning: (running: boolean) => void;
   /** Shown to the user (Session tab error region): an `error` event or a session that did not finish normally. */
   onError: (message: string) => void;
+  /** Shown to the user, not as an error: what a normally finished run says about its ending (the recorded demo stopping early). */
+  onNote: (message: string) => void;
   onUnknown: (data: unknown) => void;
 }
 
@@ -49,6 +51,8 @@ export function routeEvent(data: unknown, h: EventHandlers): void {
       if (typeof msg.reason === "string" && msg.reason !== "finished") {
         const text = typeof msg.message === "string" && msg.message.trim() ? `: ${msg.message.trim()}` : ".";
         h.onError(`Session ended (${msg.reason})${text}`);
+      } else if (msg.reason === "finished" && typeof msg.message === "string" && msg.message.trim()) {
+        h.onNote(msg.message.trim());
       }
       break;
     case "error":

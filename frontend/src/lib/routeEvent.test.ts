@@ -9,7 +9,7 @@ function handlers(): EventHandlers {
     onDriftUpdate: vi.fn(),
     onAlignmentAlert: vi.fn(),
     setIsRunning: vi.fn(),
-    onError: vi.fn(),
+    onError: vi.fn(), onNote: vi.fn(),
     onUnknown: vi.fn(),
   };
 }
@@ -58,6 +58,16 @@ describe("routeEvent", () => {
     routeEvent({ event: "session_complete", reason: "finished", message: "done", timestamp: "t" }, h);
     routeEvent({ event: "task_complete", timestamp: "t" }, h);
     expect(h.onError).not.toHaveBeenCalled();
+  });
+  it("a normal ending with something to say is a note, not an error; an empty one says nothing", () => {
+    const h = handlers();
+    for (const message of ["", "  ", 7, undefined]) routeEvent({ event: "session_complete", reason: "finished", message, timestamp: "t" }, h);
+    expect(h.onNote).not.toHaveBeenCalled();
+    routeEvent({ event: "session_complete", reason: "finished", message: " The recording stops here. ", timestamp: "t" }, h);
+    expect(h.onNote).toHaveBeenCalledWith("The recording stops here.");
+    expect(h.onError).not.toHaveBeenCalled();
+    routeEvent({ event: "session_complete", reason: "llm_error", message: "x", timestamp: "t" }, h);
+    expect(h.onNote).toHaveBeenCalledTimes(1);
   });
   it("a failed ending with no message still says why", () => {
     const h = handlers();

@@ -8,6 +8,7 @@
   the number of calls waiting for you, and so does the browser title, e.g. `(2) SENTINEL`.
 - **No API key?** Session > "Recorded demo" plays a recorded run through the real approval gate. It is the default when the server has no model (`/health`: `demo_agent.live` is false).
   You approve or deny each call, but it is a recording: the agent's next steps do not change with your answers.
+  The recording was made with `send_email` denied. Approve it and the demo ends there with a note, because the rest shows how the agent takes that no; deny it to see the way around and the alert.
 - **Oldest call first.** The call closest to its deadline is on top and a new one is added at the BOTTOM.
 - **A click counts only on a button that has stayed put.** Approve, Deny, "Always ..." and Confirm (also in the Session tab's graph) ignore the mouse until they have been at the same place on
   the screen for 0.6 s; they look dimmed meanwhile. So a click already on its way when a call is cancelled, times out, arrives or is decided elsewhere cannot hit the call that took its place.

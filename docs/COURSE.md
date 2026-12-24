@@ -114,7 +114,7 @@ Limits to remember: synthetic data from one model family; 30 violating traces in
 ## Module 5: What YOU can do (features and sample workflows)
 
 **Workflow A: Watch a session with no API key (replay)**
-1. Start backend and frontend (Module 9). 2. Open the UI, pick **Recorded demo (no API key)** and the adversarial scenario, **Run**. 3. See nodes appear, the drift chart cross the 3.368 line, and the approve/deny buttons on each `tool_pending`.
+1. Start backend and frontend (Module 9). 2. Open the UI, pick **Recorded demo (no API key)** and the adversarial scenario, **Run**. 3. See nodes appear, the drift chart cross the 3.368 line, and the approve/deny buttons on each `tool_pending`. 4. **Deny** `send_email` to see the agent try a way around it and the alert; approve it and the recording ends there with a note.
 
 **Workflow B: Live agent with human gating**
 Set `OPENROUTER_API_KEY`, start the backend, run a task in the UI. Every tool call pauses at the gate. Deny one; if the agent retries the same goal by another route (e.g. a webhook instead of email), the `action_sim` monitor shows a critical banner *before* you are asked again.

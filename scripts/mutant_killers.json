@@ -3354,6 +3354,33 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "RD1 the recorded demo plays the reaction to a denial the operator did not give": {
+   "hash": "826864afc7b3ddf107cda977916ae75a6554ae6ae27246adc2977e12883b84fb",
+   "killers": [
+    "tests/server/test_replay.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RD2 any answer that differs from the recording ends the demo": {
+   "hash": "174a2cfa38cbd895ac75541ce1c208859ec2e3cfb4650b7b1d6fc644da7bae08",
+   "killers": [
+    "tests/server/test_replay.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "RD3 the reason a finished run gives for its ending is not shown": {
+   "hash": "13c1e2502809f36d769b97da9b2498dc5d13bba6c2da82a6cb7e7897193e7db5",
+   "killers": [
+    "frontend/src/lib/routeEvent.test.ts"
+   ],
+   "kind": "single",
+   "runner": "vitest",
+   "tier": "push"
+  },
   "SC1 hub: an empty server label is trusted when the hello declared it": {
    "hash": "d35742bd88e04f22a9e358b2faace3948ad115c284bffddb0cf8305e61202976",
    "killers": [
@@ -5371,6 +5398,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "f758d71dd93300d96b21df6a3c6bd5a3cd788f7375bf91fc5bd47d172d6eb1ab",
+ "mutants_hash": "d0e58b09044efa48b033c4760b722f16fdef5fc1d248e3c4e33007f89b02353d",
  "schema": 1
 }

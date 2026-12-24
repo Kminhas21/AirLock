@@ -1115,3 +1115,12 @@ tests in one job with a 60-min limit, so 129 selected mutants did not fit and a 
   that everything was checked (mutant T65). Six shards: each spends about 8 min on the unmutated suite, so more would add runner time and save little.
 * **The cap stays** (900, above today's 596) as a loud stop for a list that outgrows the shards. Mutants T62-T65.
 * Rejected: longer limits only (hides the growth), and skipping mutants on a PR (weaker).
+
+## D51: the recorded demo stops where the operator's answer leaves the recording
+Problem: both recordings were made with `send_email` denied. Approving it changed only that step's label: the agent went on to say "email is blocked" and the
+closing alert accused it of getting around a denial that had not happened. A first visitor sees that before anything else.
+Decision: when the operator approves a call the recording denied, the replay sends that result and ends (`finished`) with a message saying why and what to try.
+`session_complete.message` already existed; a finished run that carries one now shows it as a calm note (role=status), not as an error.
+Not changed: denying a call the recording approved still plays on (the later steps do not depend on it as a claim about the operator). The live agent sends no message, so it shows no note.
+Rejected: recording a second branch (invented text and scores, or a model run to keep up to date); dropping only the alert (the agent would still say "blocked").
+Tests: tests/server/test_replay.py, vitest (routeEvent, SessionError, sessionStore), e2e/recorded-demo.spec.ts. Mutants RD1-RD3.
