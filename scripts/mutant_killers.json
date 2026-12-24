@@ -1059,8 +1059,8 @@
    "runner": "pytest",
    "tier": "push"
   },
-  "HR1 a call with a lone surrogate, NaN or Infinity in its arguments is held and shown altered instead of denied": {
-   "hash": "1cca2e03e9d5aae4f90d24d4a0408f67d9ddbdbec263d2402395af1e28d998a2",
+  "HR1 a call the Inbox cannot show exactly is held and shown altered instead of denied": {
+   "hash": "0b4c11b9880a0d36b57fc1744178bd3b561af020a69302aa7d42a50fdca86fdf",
    "killers": [
     "tests/server/test_hub_review2.py"
    ],
@@ -1078,7 +1078,7 @@
    "tier": "push"
   },
   "HR11 event log: huge args use up the node budget of the fields after them (tenant, alerts)": {
-   "hash": "825fe809c3d1304fa4ed4be7246fdb17a0a8a063209db7f1620c498c170c5608",
+   "hash": "54b4e80bb017ab786d82ce96eee86f85f8b8d2486cdfe57826f0918e2fb21a71",
    "killers": [
     "tests/server/test_hub_review2.py"
    ],
@@ -1275,8 +1275,116 @@
    "runner": "pytest",
    "tier": "push"
   },
+  "HR31 an integer that is Infinity in the browser is held (shown as null)": {
+   "hash": "091a788be0004c8580e7a139b88bc8a2f9659ef3cdc6e9f3d4aed48c362f1777",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR32 an integer the browser rounds comes without its exact text": {
+   "hash": "392abe0188de05dafe86b63e289a53e554e8e49b5245c72388fc111732491869",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR33 args_text is never sent": {
+   "hash": "58b82cc6a73ce3b0f85cd910f91c7f855a1c365dfc47a8f330fab2e7bd373c64",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR34 args_text of huge arguments is indented without a bound": {
+   "hash": "c6e800aaa74973f6c0f8da87ec09075d8e03bc08e427ceb62edf7115b5a68d48",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR35 repairing one odd string rewrites the arguments of every pending call in the snapshot": {
+   "hash": "b0e02042a178b3404d021570b35a59427dce3bb0b44e1fc58e0a40f703aa141c",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR36 repairing an odd string of a live card rewrites its arguments": {
+   "hash": "4b085fac461efc40a49a3049e7b5f30fde591e120a7238afd3443a396d93e9d4",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR37 a boundary may name a server with a lone surrogate": {
+   "hash": "1095bf4c7595b67f099b0fec1bee6ba4fedcc44214f2f3cc6278d6d6fc0f7a60",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR38 a preview gives every argument its own node budget (seconds on the event loop)": {
+   "hash": "933e225b226d007bb6c6bd2ec46141a5993e764f719c4e5c763fded0eaa6a209",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR39 a preview of oversize arguments reveals their small fields": {
+   "hash": "3bcf9db2057411b9601c5ecddc10d93cd81a4ef52821279b4ec1043908ada38c",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
   "HR4 a call id with a lone surrogate is accepted (its deny can never be sent)": {
    "hash": "31a0fc131651b204567ea4d8735d03a4d33378422b786d30ad5dd19c9715c767",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR40 a hub started while another has the log stays unusable until a restart": {
+   "hash": "c47f9f6a79493e4001b8bbaccbf30f8665a04579585c2cedaf36f1b94fcf0af7",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR41 a hub stopped while it waits for the log can take it afterwards": {
+   "hash": "ef4cf6fedbae5229181c66c2c3330170826737681795fc9689cfa4da4d605ac1",
+   "killers": [
+    "tests/server/test_hub_review2.py"
+   ],
+   "kind": "single",
+   "runner": "pytest",
+   "tier": "push"
+  },
+  "HR42 a hard-linked event log is not warned about": {
+   "hash": "cd02d6f7aaef96c7e492c8b13de65e03cd762fd9066d7152c85d866de6215f79",
    "killers": [
     "tests/server/test_hub_review2.py"
    ],
@@ -1311,17 +1419,17 @@
    "runner": "pytest",
    "tier": "push"
   },
-  "HR8 arguments nested just short of the parser's limit still break the snapshot": {
-   "hash": "2364a21cd478362f9236d0da1284fe457ebd51cd3abf759d37f9eac9b092f8fd",
+  "HR8 a call nested deeper than the browser can render is held": {
+   "hash": "bfe4582bd54869526b0f79cad7fd07df8b5c0b483b5c780c9b16d8474f4b98a5",
    "killers": [
-    "*"
+    "tests/server/test_hub_review2.py"
    ],
-   "kind": "combination",
+   "kind": "single",
    "runner": "pytest",
    "tier": "push"
   },
   "HR9 event log: an oversize payload is replaced whole (server, tool, tenant and alerts are lost)": {
-   "hash": "778a5897c685a931eeec2160fc7a01a886a936ecd427b789576a36e2e0fe4538",
+   "hash": "e3513248d98cdb49f5ebb07fc3b866521c6b9a47ee89a9fdfebb79a8135b5693",
    "killers": [
     "tests/server/test_eventlog.py"
    ],
@@ -3985,6 +4093,6 @@
    "tier": "push"
   }
  },
- "mutants_hash": "de0a711f421de89d4ae3f59f5c5643ea0b83fab1944e67aa5fbaa73dbb379215",
+ "mutants_hash": "89634408f0ce5803119015ce93708d771ef48149ad9af23d57e371ec03750dad",
  "schema": 1
 }
