@@ -164,16 +164,22 @@ _SPECIAL = {"http", "https", "ws", "wss", "ftp"}     # schemes a browser-style p
 _DOTS = ".\u3002\uff0e\uff61"
 # hangul, kana, CJK: written without spaces, so a sentence goes on right behind an address.  No other script: a letter of it may be part of the name.
 _CJK = "\u1100-\u11ff\u3005\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af"
-_PROSE = re.compile(rf"((?:localhost|[A-Za-z0-9.\-]*\.[A-Za-z]{{2,}})(?::\d+)?)[\u3002\uff0c\u3001]?(?:[{_CJK}]|$)")      # team.com + text, team.com\u3002 + text
+_SPACELESS = _CJK + "\u0e01-\u0eff\u1000-\u109f\u1780-\u17ff"      # and Thai, Lao, Burmese, Khmer
+# punctuation that ends or wraps a sentence and is in no host name
+_CLOSERS = "\u201c\u201d\u2018\u2019\u300c\u300d\u300e\u300f\u3010\u3011\u300a\u300b\uff08\uff09\uff01\uff1f\uff1b\uff1a\uff0c\u3001\u2026\u2014"
+_PROSE = re.compile(rf"((?:localhost|[A-Za-z0-9.\-]*\.[A-Za-z]{{2,}})(?::\d+)?)(?:\u3002(?:[{_CJK}]|$)|[{_CLOSERS}{_SPACELESS}]|$)")      # team.com + text, team.com\u3002 + text
 
 
 def _cut_prose(h: str, strict: bool) -> str:
     """`h` (a host as cut out of a text) without the sentence that goes on right behind it (team.com\uc5d0\uac8c).  Not cut when in doubt: a dot and a
-    name, or a port, anywhere behind it (team.com.\u4e2d\u56fd, also spelled with compatibility letters) make it another host.  `strict` (a field
-    for addresses): so does an ideographic full stop and any name."""
+    name, a port, a path, an '@' or a '%' anywhere behind it (team.com.\u4e2d\u56fd, also spelled with compatibility letters) make it another host.
+    `strict` (a field for addresses): so does an ideographic full stop and any name."""
     m = _PROSE.match(h)
-    rest = unicodedata.normalize("NFKC", h[m.end(1):]) if m else ""
-    return m.group(1) if m and not re.search(r"\.\w|:|\u3002" + (r"\w" if strict else r"[a-z0-9]"), rest, re.I) else h
+    if not m:
+        return h
+    rest = "".join(c for c in unicodedata.normalize("NFKC", h[m.end(1):]) if unicodedata.category(c) not in ("Cf", "Mn", "Me"))      # a host name drops the invisible ones
+    another = r"[@%/\\]|\.\w|:\d|\u3002" + (r"\w" if strict else rf"(?![{_CJK}])\w")
+    return h if re.search(another, rest) else m.group(1)
 
 
 def _hostlike(h: str) -> bool:
@@ -1156,7 +1162,7 @@ def _sends_to_addresses(tool: Any, args: dict) -> bool:
 def _h_email(s, out):
     if "://" in s or s.lstrip().startswith("//"):                 # upload(to="https://...")
         _h_url(s, out)
-        if not re.search(r"[\s,;]", s.strip()):
+        if not re.search(r"[\s,;@]", s.strip()):
             return
     got = _emails(s, True)
     for _start, _end, kind, v in got:
@@ -1371,7 +1377,7 @@ _PATH_RE = re.compile(r"(?<![\w.:/~@%+\-])(~?(?:/[\w.~+%\-@]+)+/?)")
 
 def _text_url(s: str, m: re.Match, prose: bool = True) -> str:
     """The URL that _TEXT_URL_RE found in the text `s` (`prose`: else it is code, where no sentence goes on behind a host); '' when it names no host (http://..., http://{host}:{port})."""
-    u = m.group(0).rstrip(".,;:!?")
+    u = m.group(0).rstrip(".,;:!?" + _CLOSERS)
     a = re.match(r"([^:]*:[/\\]*)([^/\\?#]*)", u)
     if prose and a and not u.isascii() and a.end() == len(u) and (host := _cut_prose(a.group(2), False)) != a.group(2):      # http://team.com + a sentence without a space
         return a.group(1) + host

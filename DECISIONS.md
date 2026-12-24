@@ -980,9 +980,11 @@ Seven findings of the second policy / registry / proxy review, each fixed test-f
   was read again from every address; `\s+(?=...)` backtracked; the idna codec is quadratic, so a label over 63 or a name over 255 characters is refused first),
   and neither did older code (`"SELECT " * 28000` ran over 30 s: `SELECT .. INTO`, `LOAD DATA`, `COPY` are now found keyword by keyword). A test compares the
   CPU time of n and 8n characters for each known shape and for 50 repeated units in every field, SQL and shell.
-* **Scripts without spaces.** `bob@team.com에게` and `http://team.com。谢谢` end where the ASCII name ends: hangul, kana or CJK text behind it is the sentence going on.
+* **Scripts without spaces.** `bob@team.com에게` and `http://team.com。谢谢` end where the ASCII name ends: hangul, kana, CJK, Thai, Lao, Burmese or Khmer text behind it is the sentence going on.
   In doubt it is another host: any other script (`x@team.comé`), and any of that text with a dot and a name, a port or a path behind it, read after NFKC (`team.com.中国/x`,
-  `team.com。𝐞𝐯𝐢𝐥.𝐞𝐱`). An earlier version cut those too and read them as team.com. What is left: `http://team.com。中国` at the end of a text is a sentence or a host; it reads as a sentence.
+  `team.com。𝐞𝐯𝐢𝐥.𝐞𝐱`). An earlier version cut those too and read them as team.com. What is left: `http://team.com。中国` (or `team.com中。中国`) at the end of a text is a sentence or a host; it reads as a sentence.
+  A fourth review got past the cut once more (`team.com中@3405803783`, `%2e`) and found that a closing quote or bracket made an internal URL external: an `@`, `%` or path
+  behind the cut now makes it another host, invisible characters are dropped first, and closing punctuation is trimmed. Mutants PR111-PR114.
   In an address field an ideographic full stop always continues the host.
 * **F3, lookalikes.** `127.` is loopback only for an IPv4 address; a backslash ends the host for browsers and not for others, so BOTH readings are tokens;
   likewise tabs and line breaks inside a host, several `@`, and `.` / `..` / `%2e` path segments (`/team/../evil` is under `/evil`). An address runs to the

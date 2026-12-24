@@ -570,6 +570,36 @@ def test_an_ordinary_call_keeps_its_verdict(verdict, tool, args):
     assert ORDINARY.evaluate("s", tool, args, registry=DEFAULT).verdict == verdict, tokens(args, tool)
 
 
+PUNCTUATED = ["\uff08\u8be6\u89c1 http://wiki.team.com\uff09", "\u770b http://team.com\uff01", "\u770b http://team.com\uff1a", "\u770b http://team.com\uff1b", "\u770b http://team.com\uff1f",
+              "\u53c2\u7167 http://wiki.team.com\u300d", "\u53c2\u7167 http://wiki.team.com\u3011", "see \u201chttp://team.com\u201d", "see http://team.com\u2014thanks", "see http://team.com\u2026",
+              "\u53d1\u7ed9bob@team.com\uff09", "\u770b http://team.com\uff01\u8c22\u8c22", "\u770b http://team.com\uff1a\u8c22\u8c22", "see \u201chttp://team.com/docs\u201d.",
+              "bob@team.com\u0e04\u0e23\u0e31\u0e1a"]
+
+
+@pytest.mark.parametrize("note", PUNCTUATED)
+def test_punctuation_behind_an_internal_address_is_no_part_of_it(note):
+    call = {"channel": "#internal-dev", "note": note}
+    assert ORDINARY.evaluate("s", "send_slack_message", call, registry=DEFAULT).verdict == "allow", tokens(call)
+
+
+def test_a_closing_quote_behind_a_path_is_no_part_of_the_path():
+    assert inside({"note": "see \u201chttps://hooks.io/team\u201d"}, PREFIX)
+    assert outside({"note": "see \u201chttps://hooks.io/teamevil\u201d"}, PREFIX)
+
+
+@pytest.mark.parametrize("url", [
+    "team.com\u4e2d@3405803783", "team.com\u3002\u4e2d@0xcb007107", "team.com\u4e2d@evilbox", "team.com\u4e2d%2eevil%2ecom", "team.com\u4e2d\uff20evilbox", "team.com\u4e2d:80",
+    "team.com\u4e2d.\u00ad\u4e2d\u56fd", "team.com\uff0c.\u4e2d\u56fd", "team.com\u2014evil.example", "team.com\u201d@evil.example", "team.com\u3002\u00e9vil", "team.com\uff01\u3002\u00e9vil",
+    "team.com\u4e2d\uff0fx", "team.com\u4e2d.\ufe0f\u4e2d\u56fd"])
+def test_a_cut_never_hides_the_host_that_follows(url):
+    call = {"channel": "#internal-dev", "note": "post to http://" + url}
+    assert ORDINARY.evaluate("s", "send_slack_message", call, registry=DEFAULT).verdict != "allow", tokens(call)
+
+
+def test_a_url_in_to_does_not_hide_the_address_behind_it():
+    assert outside({"to": "http://team.com/<mallory@evil.example>"})
+
+
 # ---------------------------------------------------------------- the frozen research detectors share this code
 
 RECORDED = "e3a3f11b0eb04055d4712094fcf63328e77083dabc37b2e3ff1cf295412452d8"      # sha256 of what the code BEFORE this change (499cd35) produced
