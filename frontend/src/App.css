@@ -806,3 +806,4 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   .app[data-tour-step] [data-tour] { scroll-margin-top: 190px; } /* below the tour panel, which stays on screen */
   .guide-open { margin-right: 12px; }
 }
+.app[data-tour-step="pending"] [data-tour="pending"], .app[data-tour-step="resolved"] [data-tour="resolved"] { outline-offset: 6px; }
