@@ -221,12 +221,13 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   editing that helper module selects the 58 mutants its importers witness, not 6). A non-target `.py` source file selects nothing (see the limits
   below). A mutant killed by `"*"` (combination or unknown) is selected by any changed test file and by any support or doc change that reaches a
   reader. A changed top-level gate test (`tests/test_*.py`) also still selects every gate-script mutant (`scripts/*`, `tests/*.py`).
-  `--max-selected N` (env `GATE_MUTATION_MAX`, CI pr: 150) turns a selection above N into a loud RED, "too many mutants selected for the PR tier
-  (N > limit): run the nightly mutation workflow", instead of a silent timeout; the pr job runs the selection 4 at a time (`GATE_MUTATION_JOBS`).
+  `--max-selected N` (env `GATE_MUTATION_MAX`, CI pr: 900, so every mutant fits today) turns a selection above N into a loud RED, "too many mutants selected for the PR tier
+  (N > limit): run the nightly mutation workflow", instead of a silent timeout. In CI the selection runs in the sharded job `mutation`, beside the `gate` job
+  (`--shard i/6 --changed-since BASE`: the cap and the proof judge the whole selection, then each shard runs its part); locally it is the last stage of the tier.
   **The only way past the cap is evidence, never a label or a flag: a green full sharded run of the PR head or of an ANCESTOR of it (the proof base).**
   The pr job's step "Look for a green full mutation run of this PR head or of an ancestor of it" lists the `workflow_dispatch` runs of `ci.yml` on the PR
-  branch (newest first), keeps those whose commit is the head or satisfies `git merge-base --is-ancestor <run commit> <head>`, requires the four jobs named
-  exactly `mutation (1)`..`mutation (4)` to be green (a dispatch with `mutation` off has them skipped and never counts; schedule runs are not looked at),
+  branch (newest first), keeps those whose commit is the head or satisfies `git merge-base --is-ancestor <run commit> <head>`, requires the six jobs named
+  exactly `mutation (1)`..`mutation (6)` to be green (a dispatch runs EVERY mutant whatever its tier; only a pull request runs a selection, and those runs are not looked at) (a dispatch with `mutation` off has them skipped and never counts; schedule runs are not looked at),
   and exports `GATE_MUTATION_PROOF=<run id>:<commit>` and `GATE_HEAD_SHA=<PR head>`; an API error is "no proof", never a failed step. The branch name is
   passed as a `gh api -f` field (percent-encoded by gh), never pasted into the URL. `plan_pr` in
   `scripts/mutation_check.py` then applies it: a proof of the head itself re-runs nothing (`PROOF: ... this very commit`); a proof of an ancestor A moves the
@@ -243,7 +244,7 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   parent; any other well-formed sha proves nothing about this tree), an A that is not
   an ancestor (force-push, another branch), a mutant list at A that cannot be read. Measured by simulation on this branch (A = d216eeb, head = d75b9a7,
   the committed map at the head): the whole PR selects all 291 mutants, the changes since A select 124 (4 mutants were new or changed since A, all among
-  them), under the cap of 150.
+  them), under the cap of 150 of that time.
   **`--preflight`** (`mutation_check.py --preflight --changed-since BASE`, the pr tier's second stage "mutation selection preflight", before any test) computes
   the same selection with the same proof and cap in seconds and runs no mutant: a capped PR is RED there, not after the tier's ~25 minutes of tests. The final
   mutation stage stays; it is the one that runs the mutants.
@@ -251,8 +252,7 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   and `ci.yml` (so a PR that breaks them is "proven" by itself; the same holds for an exact-commit proof; the diff since A lists those files and re-runs their
   mutants, but a reviewer must still read them); (2) the argument that unchanged mutants stay killed is the same witness argument as for any PR (a non-target
   source change that stops a witness from killing is seen by the next full run, not by the PR); (3) the newest valid run is taken, not the nearest ancestor;
-  (4) the lookup trusts GitHub's run and job conclusions and the run's commit; (5) a change of the shard count between A and the head is not detected (the
-  four-job name check would still pass); (6) the lookup only sees dispatches on the PR's own branch name, so a proof run from a fork or a renamed branch is not found.
+  (4) the lookup trusts GitHub's run and job conclusions and the run's commit; (5) a proof made with MORE shards than the head has would pass the name check on a part of them (fewer shards do not pass); (6) the lookup only sees dispatches on the PR's own branch name, so a proof run from a fork or a renamed branch is not found.
   No usable map (missing, unreadable, other schema) falls back to the old rule: any change under `tests/` selects every mutant. Nothing
   selected = a quick pass that says so. A missing or unknown base ref is RED, never "nothing changed".
   **Deleted files count as changed, on purpose.** A deleted witness kills nothing any more, which is why the mutants it witnessed re-run: the
@@ -294,18 +294,18 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   runs the same check): it is RED when a mutant has no entry, its definition hash differs, an entry names a mutant that is gone, a killer file
   no longer exists, or the map's `mutants_hash` does not match. The fix is `python scripts/mutation_check.py --build-killer-map`, which
   re-attributes ONLY the missing/stale entries (`--rebuild-all` redoes all). Adding a mutant therefore means committing its map entry too.
-* **The full check in CI (`full` and `weekly`) is its own job.** It is hours of serial pytest runs, so `.github/workflows/ci.yml` runs it as the
-  job `mutation`: 4 shards (`--shard i/4`: sha256 of the mutant name mod 4, every mutant in exactly one shard), each 3 mutants at a time, timeout 75
-  min (1.6x the slowest measured shard job; short on purpose, a hung shard must not burn runner minutes), with every verdict appended to a cached log (`--log`, `actions/cache`) so a rerun of the same workflow run resumes. The `gate` job in those tiers
-  runs with `GATE_MUTATION_FULL=external`: its mutation stage only re-proves the targets and names the job. Locally `GATE_TIER=full bash
-  scripts/verify.sh` still runs the whole check unsharded (`GATE_MUTATION_JOBS=N` for N at a time; `GATE_MUTATION_SHARD=i/N` for one shard).
-  Measured on GitHub (runs 44400641698 and 44414893564, two runs x four shards, 4-core runners): shard JOB times 30-47 min (mutation step 28-45 min): run 1
-  36.7 / 41.2 / 30.1 / 46.5, run 2 31.9 / 41.1 / 29.9 / 33.1 (shards 1-4 in order of the job names; run 1 steps 35.7 / 39.4 / 28.7 / 44.8). The shard
-  sizes (69 / 67 / 75 / 76 mutants) do not explain the spread (the 75-mutant shard was fastest twice; shard 4 swung 32 -> 45 min between two runs), so the hash
-  split and `--jobs 3` stay; the timeout 75 is 1.6x the slowest. The full-tier `gate` job (without the mutation check) took 25-29 min, a push 3.1 min,
-  the pr tier 47 min with its mutants serial. **Runner-minute cost:** the 4 shards cost about 160 runner-minutes (4 x ~38), so on the schedule only the Sunday (weekly)
-  cron runs them, not every night (the nightly `full` run is the `gate` job alone, about 27 min); by hand `gh workflow run gate -f tier=full -f mutation=false` skips them.
-  All `gate` jobs but a push time out at 60 min.
+* **The mutation check in CI is its own job, `mutation`**, beside `gate`: 6 shards (`--shard i/6`: sha256 of the mutant name mod 6, every mutant in exactly
+  one shard), 3 mutants at a time, every verdict appended to a cached log (`--log`, `actions/cache`), so a rerun of the same workflow run resumes. A pull
+  request runs its selection; the Sunday (weekly) cron and a dispatch of any tier but `push` run every mutant (`-f mutation=false` skips them). The `gate` job
+  runs with `GATE_MUTATION_FULL=external`: its mutation stage only re-proves the targets and names the job. **A PR is green when `gate` and all six shards are.**
+  Locally `scripts/verify.sh` still runs the check itself (`GATE_MUTATION_JOBS=N` at a time; `GATE_MUTATION_SHARD=i/N` for one shard of the full check).
+  Every shard first runs the unmutated suite (about 8 min of its time), which is why more shards would save little.
+* **Why it is fast enough (D50).** Four shards took 93-148 min for 590 mutants (run 51607376684), over their limit of 110: each mutant met the tests whose NAME
+  resembles its file first, and some waited 5-13 min for the test that catches them. Now the test file the killer map names runs first (`witness_tests`).
+  It is an order, not a verdict: a mutant that file does not catch still meets the whole suite, and an outdated entry is no hint. Measured on a 4-core machine:
+  the six slowest went from 9-13 min to 1-23 s, 36 random ones took 10.5 s each on average. Expected, not yet measured on GitHub: about 20 min per shard with every
+  mutant selected (about 120 runner-minutes), so a PR takes as long as its slowest job, about 22 min, instead of the sum. Limits: 45 min a shard, 60 the `gate` job.
+  The full-tier `gate` job took 25-29 min, a push 3.1 min, the pr tier without mutants 19-22 min (runs 51595786525, 51557112525).
 * **What counts as a kill.** pytest exit 5 ("no tests collected": a group made only of tests deselected by the default `-m`, e.g. `tests/live`)
   is NOT a kill and the next group runs; a mutant reads KILLED only with a named failing test or a timeout (a hung mutant is killed), and a non-zero
   exit that names no test is RED ("inconclusive"), never a silent kill.
@@ -363,10 +363,11 @@ subset; the tiers nest, each runs everything the one before it runs. `.github/wo
   runs that FAIL where the sandbox is missing. Root-only tests (`needs_root`) still skip on a non-root runner.
 * **Mutation speed.** EVERY mutant whose target is under `scripts/` or `tests/` first meets the top-level `tests/test_*.py` (the gate's own
   tests, seconds), because those mutants' killers sit at the end of the collection order; a mutant that survives that quick pass still has
-  to survive the whole suite to count as a survivor. Other mutants run the whole suite directly, as before.
+  to survive the whole suite to count as a survivor. Before that, every mutant meets the test file the killer map names for it (`witness_tests`), and after it the
+  tests that name or mention its module; the whole suite always follows for a mutant none of them catches.
 * **CI** (`.github/workflows/ci.yml`, not run here: validated with actionlint 1.7.7 and a YAML load; tracked although `.gitignore` ignores
-  dotfiles, via `!.github/`, tested): one job, tier from the trigger, concurrency group per trigger and ref (a newer run cancels the
-  superseded one), timeouts 15 (push) / 120 (every other gate job) / 120 (each mutation shard) min, from the measured times in "The full check in CI" (the pr tier outgrew 50 when a PR that edited a test ran every mutant; the killer map now selects only the mutants that test witnesses), pip / npm / MiniLM / Playwright / `.realdeps` caches (the `.realdeps` key includes the exact
+  dotfiles, via `!.github/`, tested): two jobs (`gate`, and `mutation` in shards), tier from the trigger, concurrency group per trigger and ref (a newer run cancels the
+  superseded one), timeouts 15 (push) / 60 (every other gate job) / 45 (each mutation shard) min (see "Why it is fast enough"), pip / npm / MiniLM / Playwright / `.realdeps` caches (the `.realdeps` key includes the exact
   Python version and `scripts/realdeps_setup.sh`; the script pins `mcp-server-time` and rebuilds its venv when the interpreter does not run
   or the version is not the pin; that server's own dependencies are not pinned), `HF_HUB_OFFLINE=1` after the one model fetch, CPU torch,
   Chromium via `npx playwright install` with `CHROMIUM_PATH` from Playwright, the events file and junit (`GATE_JUNIT_DIR`: backend stages

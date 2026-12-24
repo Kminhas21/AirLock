@@ -795,6 +795,53 @@ def test_a_sharded_full_run_runs_only_its_mutants_and_every_shard_together_run_a
     assert sorted(sum(seen, [])) == sorted(m[0] for m in ms) and len(seen) == 3
 
 
+def test_a_sharded_pr_selection_is_split_and_the_cap_judges_the_whole_of_it(monkeypatch, capsys):
+    ms = [_m(f"M{i}", f"server/m{i}.py") for i in range(10)]
+    monkeypatch.setattr(mc, "MUTANTS", ms); monkeypatch.setattr(mc, "FRONTEND_MUTANTS", [])
+    monkeypatch.setattr(mc, "load_killer_map", lambda path=None: _map(ms))
+    monkeypatch.setattr(mc, "changed_files", lambda ref, root=None: {f"server/m{i}.py" for i in range(8)})
+    seen = []
+    monkeypatch.setattr(mc, "run_backend", lambda ms_, s, st: seen.append([m[0] for m in ms_]))
+    monkeypatch.setattr(mc, "run_frontend", lambda *a: None)
+    for i in (1, 2, 3):
+        assert mc.main(["--shard", f"{i}/3", "--changed-since", "main", "--max-selected", "8"]) == 0
+    assert sorted(sum(seen, [])) == [f"M{i}" for i in range(8)] and len(seen) == 3 and max(map(len, seen)) < 8
+    assert mc.main(["--shard", "1/3", "--changed-since", "main", "--max-selected", "7"]) == 1 and len(seen) == 3
+    assert "8 > 7" in capsys.readouterr().out
+
+
+def _witness_tree(tmp_path, monkeypatch, killers, entry_of=None):
+    m = _m("W", "server/zz_module.py")
+    monkeypatch.setattr(mc, "load_killer_map", lambda path=None: _map([entry_of or m], {"W": killers}))
+    for f in ("tests/server/test_known.py", "tests/server/test_other.py", "tests/docker/test_image_context.py"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("def test_x(): pass\n")
+    return m
+
+
+def test_the_known_catching_test_runs_first_and_the_whole_suite_still_follows(tmp_path, monkeypatch):
+    m = _witness_tree(tmp_path, monkeypatch, ["tests/server/test_known.py"])
+    calls = []
+    def run(cmd, **k):
+        calls.append([a for a in cmd if a.startswith("tests/")]); return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(mc.subprocess, "run", run)
+    assert mc.witness_tests(tmp_path, m) == ["tests/server/test_known.py"]
+    assert mc.run_suite_detail(tmp_path, m[1], first=mc.witness_tests(tmp_path, m))[0] == 0
+    assert calls == [["tests/server/test_known.py"], [mc.NESTED_SUITE_TEST], [mc.NESTED_SUITE_TEST]]      # it did not catch it: everything else runs (once deselected, once alone)
+
+
+@pytest.mark.parametrize("killers", [["*"], ["tests/server/test_gone.py"], ["tests/docker/test_image_context.py"]])
+def test_a_witness_that_cannot_be_run_first_is_no_hint(tmp_path, monkeypatch, killers):
+    assert mc.witness_tests(tmp_path, _witness_tree(tmp_path, monkeypatch, killers)) == []
+
+
+def test_an_outdated_or_missing_killer_map_gives_no_hint(tmp_path, monkeypatch):
+    m = _witness_tree(tmp_path, monkeypatch, ["tests/server/test_known.py"], entry_of=_m("W", "server/elsewhere.py"))
+    assert mc.witness_tests(tmp_path, m) == []
+    monkeypatch.setattr(mc, "load_killer_map", lambda path=None: None)
+    assert mc.witness_tests(tmp_path, m) == []
+
+
 # ---------------------------------------------------------------------------------------------------------------------------------------
 # Second review: exit code 5 ("no tests collected") is NOT a kill; a kill needs a named failing test or a timeout; a hung mutant is killed.
 # ---------------------------------------------------------------------------------------------------------------------------------------
@@ -842,10 +889,10 @@ def test_a_mutant_reads_killed_only_with_a_named_failing_test_or_a_timeout(monke
     def fake_tree(m):
         yield Path("/nonexistent")
     monkeypatch.setattr(mc, "mutated_backend_tree", fake_tree)
-    monkeypatch.setattr(mc, "run_suite_detail", lambda tree, rel: (4, "ERROR: usage: nothing named"))
+    monkeypatch.setattr(mc, "run_suite_detail", lambda tree, rel, **_k: (4, "ERROR: usage: nothing named"))
     status, line = mc._run_one_backend(_m("A"))
     assert status == "stale" and "inconclusive" in line                                   # exit 4 with no failing test: not a kill
-    monkeypatch.setattr(mc, "run_suite_detail", lambda tree, rel: (1, "FAILED tests/server/test_a.py::t - assert 0\n"))
+    monkeypatch.setattr(mc, "run_suite_detail", lambda tree, rel, **_k: (1, "FAILED tests/server/test_a.py::t - assert 0\n"))
     assert mc._run_one_backend(_m("A")) == ("killed", "KILLED    A   [tests/server/test_a.py]")
 
 
@@ -856,7 +903,7 @@ def test_a_hung_mutant_is_killed_by_its_timeout_and_a_logged_run_goes_on(monkeyp
     def fake_tree(m):
         yield Path("/nonexistent")
 
-    def hang(tree, rel):
+    def hang(tree, rel, **_k):
         raise subprocess.TimeoutExpired("pytest", 1800)
     monkeypatch.setattr(mc, "mutated_backend_tree", fake_tree)
     monkeypatch.setattr(mc, "run_suite_detail", hang)

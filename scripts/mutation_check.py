@@ -588,6 +588,14 @@ MUTANTS = [
      'if at_tier full; then\n  if [ "${GATE_MUTATION_' 'FULL', 'if at_tier weekly; then\n  if [ "${GATE_MUTATION_FULL', 1),
     ("T9 a stage listing exits 0 (could pass for a green gate)", "scripts/verify.sh",
      'nothing ran)"; exit 2; fi', 'nothing ran)"; exit 0; fi', 1),
+    ("T62 a mutant its known test does not catch is never shown to the whole suite", "scripts/mutation_check.py",
+     'group_by_dir(first or [])' ' + ([quick]', '[first] if first else ([quick]', 1),
+    ("T63 the shard of a PR's selection is ignored (every job runs all of it)", "scripts/mutation_check.py",
+     '        if a.' 'shard:            ', '        if False:            ', 1),
+    ("T64 the PR gate job neither runs its mutants nor names the job that does", "scripts/verify.sh",
+     '    run "mutation check, changed files only: runs in', '    : "mutation check, changed files only: runs in', 1),
+    ("T65 a dispatch runs only the changed mutants, and still counts as a full proof", ".github/workflows/ci.yml",
+     "CHANGED_SINCE: ${{ github.event_name == 'pull_request' && ", "CHANGED_SINCE: ${{ github.event_name != 'schedule' && ", 1),
     # T10-T14 mutate this file: their targets are split into adjacent literals so this list does not contain them a second time
     ("T10 changed-since ignores the branch's commits", "scripts/mutation_check.py",
      'return (_git(root, "diff", "--name-only", "--no-' 'renames", f"{ref}.' '..HEAD") | ', 'return (', 1),
@@ -1469,7 +1477,7 @@ def over_cap(selected: list, limit: int, changed: set[str], base: str, since_pro
     state = since_proof or ("no usable green full mutation run of this PR head or of an ancestor of it is known"
                             if not os.environ.get("GATE_MUTATION_PROOF") else "the given proof is not a green full run of this head or of a checkable ancestor of it")
     print(f"mutation check FAILED: too many mutants selected for the PR tier ({n} > {limit}): run the nightly mutation workflow ({why}); {state}.\n"
-          f"  To clear or REFRESH the proof, run the full sharded check on the current PR branch and re-run this job when its four `mutation` jobs are green:\n"
+          f"  To clear or REFRESH the proof, run the full sharded check on the current PR branch and re-run this job when all its `mutation` jobs are green:\n"
           f"    gh workflow run gate --ref <this PR's branch> -f tier=full\n"
           f"  (or GitHub: Actions > gate > Run workflow > branch = this PR's branch, tier = full, mutation = on). The PR tier then takes the newest green run\n"
           f"  of this head or of an ancestor of it as the proof base and re-runs only what changed since (scripts/mutation_check.py `plan_pr`;\n"
@@ -1547,17 +1555,26 @@ def parse_shard(text: str) -> tuple[int, int]:
     return i, n
 
 
-def run_suite_detail(tree: Path, rel: str = "", env: dict | None = None) -> tuple[int, str]:
+def witness_tests(tree: Path, m: tuple) -> list[str]:
+    """The test files the killer map says catch mutant `m`, to be run FIRST. Only a hint for ORDER, like `candidate_tests`: a mutant they do not
+    catch still meets the whole suite, so a wrong map costs time, never a verdict. No current entry (or no such file): no hint."""
+    e = ((load_killer_map() or {}).get("mutants") or {}).get(m[0])
+    if not _entry_ok(m, e) or e["runner"] != "pytest":
+        return []
+    return [k for k in e["killers"] if _is_pytest_test(k) and not k.startswith("tests/docker/") and (tree / k).is_file()]
+
+
+def run_suite_detail(tree: Path, rel: str = "", env: dict | None = None, first: list[str] | None = None) -> tuple[int, str]:
     """The default suite, serial, stopping at the first failure; (returncode, its output). A mutant of a gate script (scripts/*, tests/*.py)
     first meets the top-level tests/test_*.py, the gate's own tests (seconds): its only killers sit at the END of the collection order, so the
     whole suite would otherwise run before them. A mutant that survives that quick pass still has to survive the whole suite. (Not
-    pytest-xdist: with workers, -x does not stop early, each worker drains its queue.)"""
+    pytest-xdist: with workers, -x does not stop early, each worker drains its queue.) `first`: files run before all of that (`witness_tests`)."""
     quick = [str(f.relative_to(tree)) for f in sorted((tree / "tests").glob("test_*.py"))] if rel.startswith(GATE_SCRIPTS) else []
     env, out = env or suite_env(), ""
     cand = candidate_tests(tree, rel)
     # one pytest run per directory of candidates: tests/e2e/conftest.py and tests/proxy/conftest.py are both imported as `conftest`, so a run holding
     # files of both fails to collect one of them, and that mutant would read as KILLED by an ImportError
-    for paths in ([quick] if quick else []) + group_by_dir(cand) + [["--deselect", NESTED_SUITE_TEST], [NESTED_SUITE_TEST]]:
+    for paths in group_by_dir(first or []) + ([quick] if quick else []) + group_by_dir(cand) + [["--deselect", NESTED_SUITE_TEST], [NESTED_SUITE_TEST]]:
         p = subprocess.run([sys.executable, "-m", "pytest", "-x", "-q", "-rfE", "-p", "no:cacheprovider", *paths],
                            cwd=tree, capture_output=True, text=True, timeout=1800, env=env)
         out = p.stdout or ""
@@ -2139,7 +2156,7 @@ def _run_one_backend(m: tuple):
     killed); a non-zero exit that names no test is inconclusive (stale, RED), never a silent kill."""
     try:
         with mutated_backend_tree(m) as tree:
-            rc, out = run_suite_detail(tree, m[1])
+            rc, out = run_suite_detail(tree, m[1], first=witness_tests(tree, m))
     except StaleMutant as e:
         return "stale", str(e)
     except subprocess.TimeoutExpired:
@@ -2257,6 +2274,10 @@ def main(argv: list[str] | None = None) -> int:
         rc, backend, frontend, changed, base = plan_pr(a.changed_since, limit)
         if rc is not None:
             return rc
+        if a.shard:                            # the cap and the proof judge the WHOLE selection (above); this job then runs its part of it
+            total = len(backend) + len(frontend)
+            backend, frontend = [m for m in backend if in_shard(m[0], si, sn)], [m for m in frontend if in_shard(m[0], si, sn)]
+            print(f"mutation check: shard {si}/{sn}: {len(backend) + len(frontend)} of the {total} selected mutants")
         tests = sorted(f for f in changed if f.startswith("tests/") or _is_vitest_test(f) or _is_everything(f) or _vitest_shared(f))
         print(f"mutation check: {len(backend) + len(frontend)} of {len(MUTANTS) + len(FRONTEND_MUTANTS)} mutants selected by the changes "
               f"since {base} (targets: {sorted({m[1] for m in backend + frontend} & changed)}; tests changed: {tests[:10]}"
