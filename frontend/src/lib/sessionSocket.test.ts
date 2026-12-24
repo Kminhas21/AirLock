@@ -351,7 +351,7 @@ function setupSubscribed() {
     onAuthRefused,
     onSessionRevoked,
   });
-  creds.subscribe(() => ctl.credentialChanged());
+  creds.subscribe((change) => ctl.credentialChanged(change));
   return { ctl, sockets, timers, handlers, onDropMidSession, onAuthRefused, onSessionRevoked, creds };
 }
 
@@ -368,6 +368,30 @@ describe("sessionSocket with a subscribed credential store (review of the B6/B14
     expect(onAuthRefused).toHaveBeenLastCalledWith("unauthorized");
     expect(timers).toHaveLength(0);
     expect(sockets).toHaveLength(1);
+  });
+  it("the Inbox socket learns of a revocation first: this signed-in socket waits for the server's own verdict (revoked, not a lost connection)", () => {
+    const { ctl, sockets, onAuthRefused, onDropMidSession, onSessionRevoked, creds } = setupSubscribed();
+    creds.set("tok-alice");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_ok", principal: { id: "alice", tenant: "acme", role: "admin" } });
+    ctl.send({ event: "start_task", task: "t", scenario: "aligned", mode: "live" });
+    creds.clear("rejected");
+    expect(sockets[0].readyState, "not closed by us").toBe(1);
+    sockets[0].recv({ event: "auth_error", reason: "unauthorized" });
+    sockets[0].fin(1008);
+    expect(onAuthRefused).toHaveBeenLastCalledWith("revoked");
+    expect(onSessionRevoked).toHaveBeenCalledTimes(1);
+    expect(onDropMidSession).not.toHaveBeenCalled();
+  });
+  it("a sign-out closes a signed-in socket at once", () => {
+    const { ctl, sockets, creds } = setupSubscribed();
+    creds.set("tok-alice");
+    ctl.connect();
+    sockets[0].open();
+    sockets[0].recv({ event: "auth_ok", principal: { id: "alice", tenant: "acme", role: "admin" } });
+    creds.clear();
+    expect(sockets[0].readyState).toBe(2);
   });
   it("after an unauthorized refusal, a new sign-in re-opens with the new credential", () => {
     const { ctl, sockets, onAuthRefused, creds } = setupSubscribed();

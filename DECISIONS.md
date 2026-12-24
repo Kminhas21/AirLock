@@ -902,3 +902,26 @@ revocation, the unwind timeout, a sign-in not held up by a slow unwind, the regi
 downgrade close a running `/ws` with auth_error + 1008 and stop the session, unrelated change keeps it, a client disconnect mid-session unregisters without an audit record, legacy mode untracked);
 tests/e2e/test_identity_end_to_end.py `test_revoking_an_operator_stops_their_open_demo_agent_session` (real backend, `identity_cli
 revoke`, real event log); frontend sessionAuth / sessionSocket / sessionStore / SessionSignIn vitest. Mutants WV1-WV11, FWV1-FWV3.
+
+## D46: ui-first-run: a click decides the call it was aimed at, a waiting call is always announced, and a first visit works without a key
+Problem (review sweep of the UI in a real browser). (1) A new held call was put on TOP of the Inbox, so every card moved down one place and a click
+already on its way to one call approved another; the same after a call above was resolved. (2) The Inbox socket existed only while its tab was
+open: a call could wait, and time out, with nothing on the Session tab. (3) The live server sends `alignment_alert` BEFORE the `tool_pending` it
+is about, so the step was never marked, and the banner vanished after 8 s while the call still waited. (4) At 800 px and below, everything
+under the first screen was unreachable. (5) A disconnected Inbox said "No pending tool calls". (6) After `auth_error` the previous operator's
+history stayed on screen for the next one. (7) The details panel left the keyboard behind it: Tab + Enter approved a hidden call. (8) Run without
+an API key failed with "Unknown model ... Available: []", and the recorded demo that needs no key was not in the UI.
+Decision. Order: oldest first, new calls below. A card whose buttons moved ignores MOUSE decisions for 600 ms (lib/settle.ts, hooks/useSettling.ts;
+keyboard clicks have `detail` 0 and follow focus, so they pass); marked in a layout effect, before the browser can deliver a click on the new
+layout. App owns both sockets for the life of the page; tab badges, `document.title` and one polite live region count what waits. With both
+sockets open, a revocation can reach the Inbox socket first and drop the shared credential: `clear("rejected")` lets a signed-in Session socket
+wait for the server's own verdict (D43 "revoked") instead of closing itself as a lost connection; a sign-out still closes it at once.
+`auth_error` empties the Inbox store. "Unknown while disconnected" until a snapshot. "Always allow" is off while arguments are truncated, as Approve.
+Deny notes and the run form live above the tabs. The graph centres the waiting call at >= 80 % instead of fitting everything.
+Server: `/health` (public view) gains `demo_agent: {live: bool}` (is any model configured; no names, no key material); the no-model error names
+the two settings and the recorded demo; `/health` CORS follows SENTINEL_ALLOWED_ORIGINS (it was a fixed localhost list), GET only.
+Limits: the 600 ms rule protects against a click already in flight, not against approving without reading. A server whose `/health` cannot be read
+is treated as "unknown": live is offered and the old error path applies. The recorded demo does not react to decisions, and says so.
+Tests: vitest (inboxRoute, settle, viewTabs, graphView, serverInfo, sessionSocket, stores, TaskInput, Inbox, NodeDetail);
+tests/server/test_first_run.py; browser: e2e/first-run.spec.ts (stage "browser e2e"), e2e/inbox-safety.spec.ts (stage "browser inbox").
+Both click tests were seen failing with the order reversed and the settle time 0. Mutants FR1-FR10.

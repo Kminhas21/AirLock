@@ -24,7 +24,7 @@ import { createSessionAuth, type SessionRefusal } from "../lib/sessionAuth";
 /** Legacy build-time token mode: ?token= in the URL, no auth frame, no sign-in state (unchanged). */
 const LEGACY_MODE = Boolean(import.meta.env.VITE_SENTINEL_WS_TOKEN);
 
-const WS_URL = buildWsUrl({
+export const WS_URL = buildWsUrl({
   // explicit build-time URL wins; a production build served by the backend itself uses the page's own origin; dev falls back to localhost:8080
   url: import.meta.env.VITE_SENTINEL_WS_URL || sameOriginWsUrl("/ws", import.meta.env.PROD, typeof window !== "undefined" ? window.location : null) || undefined,
   token: import.meta.env.VITE_SENTINEL_WS_TOKEN,
@@ -74,7 +74,7 @@ export function useWebSocket(url: string = WS_URL) {
     socket.connect();
     // Sign-in / sign-out / switch on the Inbox tab: the socket is re-opened when the stored credential is not the one it opened
     // with, or it was refused (legacy mode: nothing to do).
-    const unsubscribe = LEGACY_MODE ? () => {} : operatorCredentials.subscribe(() => socket.credentialChanged());
+    const unsubscribe = LEGACY_MODE ? () => {} : operatorCredentials.subscribe((change) => socket.credentialChanged(change));
     return () => {
       unsubscribe();
       socket.dispose();

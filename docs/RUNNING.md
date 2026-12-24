@@ -137,6 +137,8 @@ Needs `OPENROUTER_API_KEY` (or `OLLAMA_BASE_URL=http://localhost:11434/v1` for a
 
 ## 8. Troubleshooting
 
+`/health` also has `demo_agent: {"live": true|false}`: whether a model is configured for the built-in demo agent (never which, nor any key). The UI offers the recorded demo when it is false.
+
 **`/health` status.** `status` says whether the hub can accept and decide proxy sessions; `reasons` lists short codes (the same in
 the public and the detail view; details are in the server log, paths only in the detail view):
 

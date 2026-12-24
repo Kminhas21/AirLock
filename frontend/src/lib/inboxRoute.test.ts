@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialInboxState, MAX_PENDING, MAX_RESOLVED, reduceInbox, type InboxState } from "./inboxRoute";
+import { initialInboxState, MAX_PENDING, MAX_SESSIONS, MAX_RESOLVED, reduceInbox, type InboxState } from "./inboxRoute";
 
 const NOW = 1_000_000;
 const pendingEv = (over: Record<string, unknown> = {}) => ({
@@ -17,7 +17,7 @@ const pendingEv = (over: Record<string, unknown> = {}) => ({
 const run = (events: unknown[], s: InboxState = initialInboxState) => events.reduce<InboxState>((a, e) => reduceInbox(a, e, NOW), s);
 
 describe("reduceInbox", () => {
-  it("inbox_snapshot replaces sessions and pending, newest first, and keeps resolved", () => {
+  it("inbox_snapshot replaces sessions and pending, oldest first, and keeps resolved", () => {
     const withResolved = run([pendingEv(), { event: "inbox_resolved", session_id: "s1", call_id: "c1", decision: "deny", reason: "human" }]);
     const s = reduceInbox(
       withResolved,
@@ -32,18 +32,18 @@ describe("reduceInbox", () => {
     );
     expect(Object.keys(s.sessions).sort()).toEqual(["a", "b"]);
     expect(s.sessions.a.servers).toEqual(["fs", "git"]);
-    expect(s.pending.map((p) => p.call_id)).toEqual(["2", "1"]);
-    expect(s.pending[0].session_id).toBe("a");
-    expect(s.pending[1].deadline_at).toBe(NOW + 10_000);
+    expect(s.pending.map((p) => p.call_id)).toEqual(["1", "2"]);
+    expect(s.pending[1].session_id).toBe("a");
+    expect(s.pending[0].deadline_at).toBe(NOW + 10_000);
     expect(s.resolved).toHaveLength(1);
   });
 
-  it("inbox_pending adds newest first, creates the session, ignores duplicates, defaults the deadline", () => {
+  it("inbox_pending adds BELOW (a new call never pushes the card under the cursor away), creates the session, ignores duplicates, defaults the deadline", () => {
     const s = run([pendingEv({ deadline_s: undefined }), pendingEv({ call_id: "c2", auto: true }), pendingEv({ tool: "evil" })]);
-    expect(s.pending.map((p) => p.call_id)).toEqual(["c2", "c1"]);
-    expect(s.pending[1].tool).toBe("write_file");
-    expect(s.pending[1].deadline_s).toBe(300);
-    expect(s.pending[0].auto).toBe(true);
+    expect(s.pending.map((p) => p.call_id)).toEqual(["c1", "c2"]);
+    expect(s.pending[0].tool).toBe("write_file");
+    expect(s.pending[0].deadline_s).toBe(300);
+    expect(s.pending[1].auto).toBe(true);
     expect(s.sessions.s1.state).toBe("open");
   });
 
@@ -160,7 +160,7 @@ describe("reduceInbox", () => {
     const events = Array.from({ length: MAX_PENDING + 5 }, (_, i) => pendingEv({ call_id: `c${i}` }));
     const s = run(events);
     expect(s.pending).toHaveLength(MAX_PENDING);
-    expect(s.pending[0].call_id).toBe(`c${MAX_PENDING + 4}`);
+    expect(s.pending[0].call_id).toBe("c0"); // the one closest to its deadline
   });
 
   it("keeps rule_id and policy_digest on pending and resolved; resolved falls back to the pending values", () => {
@@ -478,5 +478,29 @@ describe("reduceInbox", () => {
     expect(s.pending.map((p) => p.call_id)).toEqual(["h"]);
     expect(s.pending[0].server).toBe("");
     expect(s.pending[0].alerts).toEqual([]);
+  });
+
+  it("a call decided by a policy (never pending here) is named by the frame itself", () => {
+    const s = run([{ event: "inbox_resolved", session_id: "s1", call_id: "p", decision: "deny", reason: "policy", server: "fs", tool: "write_file" }]);
+    expect(s.resolved[0]).toMatchObject({ server: "fs", tool: "write_file" });
+    const known = run([pendingEv({ tool: "shown" }), { event: "inbox_resolved", session_id: "s1", call_id: "c1", decision: "deny", reason: "human", tool: "other" }]);
+    expect(known.resolved[0].tool, "what the operator saw wins").toBe("shown");
+  });
+
+  it("auth_error leaves nothing of the refused operator for the next person who signs in", () => {
+    const before = run([pendingEv(), pendingEv({ call_id: "c2" }), { event: "inbox_resolved", session_id: "s1", call_id: "c1", decision: "deny", reason: "human", note: "acme secret note" },
+      { event: "inbox_rule_result", ok: true, rule_id: "r" }]);
+    const s = reduceInbox(before, { event: "auth_error", reason: "unauthorized" }, NOW);
+    expect(s).toMatchObject({ sessions: {}, pending: [], resolved: [], ruleResult: null, principal: null, auth: { status: "required", reason: "unauthorized" } });
+  });
+
+  it("at the session cap the oldest closed session makes room; open ones never do", () => {
+    const open = (i: number, state: string) => ({ event: "inbox_session", session_id: `x${i}`, servers: [], state });
+    const full = run(Array.from({ length: MAX_SESSIONS }, (_, i) => open(i, i === 3 ? "closed" : "open")));
+    const s = reduceInbox(full, open(9999, "open"), NOW);
+    expect(Object.keys(s.sessions)).toHaveLength(MAX_SESSIONS);
+    expect(s.sessions.x9999).toBeDefined();
+    expect(s.sessions.x3).toBeUndefined();
+    expect(reduceInbox(s, open(10000, "open"), NOW)).toBe(s);
   });
 });

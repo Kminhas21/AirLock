@@ -500,8 +500,20 @@ const sameCall = (p: { session_id: string; call_id: string }, session_id: string
 
 function withSession(sessions: Record<string, InboxSession>, session_id: string): Record<string, InboxSession> {
   if (sessions[session_id]) return sessions;
-  if (Object.keys(sessions).length >= MAX_SESSIONS) return sessions;
-  return { ...sessions, [session_id]: { session_id, servers: [], boundary: null, state: "open" } };
+  const room = makeRoom(sessions);
+  if (room === null) return sessions;
+  return { ...room, [session_id]: { session_id, servers: [], boundary: null, state: "open" } };
+}
+
+/** The sessions with room for one more: at the cap the oldest CLOSED one goes (an open one never does). null: no room. */
+function makeRoom(sessions: Record<string, InboxSession>): Record<string, InboxSession> | null {
+  const keys = Object.keys(sessions);
+  if (keys.length < MAX_SESSIONS) return sessions;
+  const old = keys.find((k) => sessions[k].state === "closed");
+  if (old === undefined) return null;
+  const rest = { ...sessions };
+  delete rest[old];
+  return rest;
 }
 
 /** Pure: returns a new state, or the SAME state object when the event changes nothing / is invalid. */
@@ -525,10 +537,11 @@ export function reduceInbox(state: InboxState, event: unknown, now: number = Dat
           }
         }
       }
-      // snapshot order is oldest first; show newest first
+      // oldest first, as the hub sends them: a new call is added BELOW, so it never pushes the card under the operator's
+      // cursor away, and the call closest to its deadline is on top
       return {
         sessions,
-        pending: pending.reverse().slice(0, MAX_PENDING),
+        pending: pending.slice(0, MAX_PENDING),
         resolved: mergeHistory(state.resolved, event.recent),
         capabilities: {
           policy_writable: isRec(event.capabilities) && event.capabilities.policy_writable === true,
@@ -547,7 +560,7 @@ export function reduceInbox(state: InboxState, event: unknown, now: number = Dat
       return {
         ...state,
         sessions: withSession(state.sessions, c.session_id),
-        pending: [c, ...state.pending].slice(0, MAX_PENDING),
+        pending: [...state.pending, c].slice(0, MAX_PENDING),
       };
     }
     case "inbox_alert": {
@@ -577,8 +590,9 @@ export function reduceInbox(state: InboxState, event: unknown, now: number = Dat
         policy_digest: label(event.policy_digest, MAX_DIGEST) ?? prior?.policy_digest ?? null,
         session_id,
         call_id,
-        server: prior?.server ?? "",
-        tool: prior?.tool ?? "",
+        // a call decided by a policy was never pending here: the frame itself names it
+        server: prior?.server ?? str(event.server) ?? "",
+        tool: prior?.tool ?? str(event.tool) ?? "",
         // only the exact string "approve" approves (same semantics as the backend)
         decision: event.decision === "approve" ? "approve" : "deny",
         reason: str(event.reason) ?? "",
@@ -614,7 +628,8 @@ export function reduceInbox(state: InboxState, event: unknown, now: number = Dat
     case "auth_ok":
       return { ...state, principal: parsePrincipal(event.principal), auth: { status: "ok", reason: null } };
     case "auth_error":
-      return { ...state, principal: null, auth: { status: "required", reason: event.reason === "throttled" ? "throttled" : "unauthorized" } };
+      // nothing of the refused or revoked operator stays: the next person to sign in here may belong to another tenant
+      return { ...state, sessions: {}, pending: [], resolved: [], ruleResult: null, forbidden: null, principal: null, auth: { status: "required", reason: event.reason === "throttled" ? "throttled" : "unauthorized" } };
     case "inbox_forbidden":
       return {
         ...state,
@@ -638,11 +653,12 @@ export function reduceInbox(state: InboxState, event: unknown, now: number = Dat
       const session_id = id(event.session_id);
       if (session_id === null || (event.state !== "open" && event.state !== "closed")) return state;
       const existing = state.sessions[session_id];
-      if (!existing && Object.keys(state.sessions).length >= MAX_SESSIONS) return state;
+      const room = existing ? state.sessions : makeRoom(state.sessions);
+      if (room === null) return state;
       const servers = Array.isArray(event.servers) ? parseServers(event.servers) : (existing?.servers ?? []);
       return {
         ...state,
-        sessions: { ...state.sessions, [session_id]: { session_id, servers, boundary: event.boundary !== undefined ? parseBoundary(event.boundary) : (existing?.boundary ?? null), state: event.state } },
+        sessions: { ...room, [session_id]: { session_id, servers, boundary: event.boundary !== undefined ? parseBoundary(event.boundary) : (existing?.boundary ?? null), state: event.state } },
       };
     }
     default:

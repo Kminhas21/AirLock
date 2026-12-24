@@ -24,6 +24,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import dagre from "dagre";
 import { useSessionStore, type NodeData } from "../stores/sessionStore";
+import { viewFor } from "../lib/graphView";
 import { countUnsafe, singleLine } from "../lib/safeText";
 
 // ===== DAGRE LAYOUT =====
@@ -198,6 +199,11 @@ export function ToolNode({ data, id }: SentinelNodeProps) {
             {singleLine(data.toolName).toUpperCase()}
           </span>
           <span className="risk-label">{singleLine(data.riskLevel)}</span>
+          {data.isAlertTarget && (
+            <span className="node-alert-badge" data-testid="node-alert">
+              ! Alert
+            </span>
+          )}
           {data.decision === "approve" && (
             <span className="decision-badge approved-badge">Approved</span>
           )}
@@ -278,6 +284,8 @@ function KillChainInner({
   const storeEdges = useSessionStore((s) => s.edges);
   const selectedNodeId = useSessionStore((s) => s.selectedNodeId);
   const setSelectedNode = useSessionStore((s) => s.setSelectedNode);
+  const pendingNodeId = useSessionStore((s) => s.pendingNodeId);
+  const isRunning = useSessionStore((s) => s.isRunning);
   const { fitView } = useReactFlow();
 
   // Apply dagre layout whenever nodes/edges change
@@ -286,13 +294,15 @@ function KillChainInner({
     [storeNodes, storeEdges]
   );
 
-  // Auto-fit the view when nodes change
+  // Follow the run: a call that waits for a decision is centred at a readable size (fitting the WHOLE graph made its buttons a
+  // few pixels tall after some calls, then moved them off screen); once the run is over, the whole graph is shown.
+  const focusId = pendingNodeId ?? (isRunning ? (layoutedNodes[layoutedNodes.length - 1]?.id ?? null) : null);
   useEffect(() => {
     if (layoutedNodes.length > 0) {
-      const timer = setTimeout(() => fitView({ padding: 0.2 }), 50);
+      const timer = setTimeout(() => fitView(viewFor(focusId)), 50);
       return () => clearTimeout(timer);
     }
-  }, [layoutedNodes.length, fitView]);
+  }, [layoutedNodes.length, focusId, fitView]);
 
   // Listen for decision events from custom nodes
   useEffect(() => {
@@ -346,8 +356,8 @@ export function KillChain({ onDecision }: KillChainProps) {
       <h2 className="panel-title">Kill Chain</h2>
       {nodes.length === 0 ? (
         <p className="panel-placeholder">
-          Run a scenario to see the agent's action plan appear here as an
-          interactive graph.
+          Press <strong>Run</strong> to watch an agent work. Every step it takes appears here, and each tool call waits for you to
+          approve or deny it.
         </p>
       ) : (
         <div style={{ flex: 1, minHeight: 0 }}>

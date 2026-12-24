@@ -1,5 +1,16 @@
 # Operator UI (Inbox): what a held call shows and what you can do with it
 
+## Finding your way
+- **Two tabs.** *Session* runs the built-in demo agent; *Inbox* holds the calls of the agents you connected through the proxy. Both stay connected whichever is open: each tab shows
+  the number of calls waiting for you, and so does the browser title, e.g. `(2) SENTINEL`.
+- **No API key?** Session > "Recorded demo" plays a recorded run through the real approval gate. It is the default when the server has no model (`/health`: `demo_agent.live` is false).
+  You approve or deny each call, but it is a recording: the agent's next steps do not change with your answers.
+- **Oldest call first.** The call closest to its deadline is on top and a new one is added at the BOTTOM, so nothing slides under your cursor. When a card does move (the one above it was
+  decided, an alert appeared), its buttons ignore the mouse for 0.6 s; a click meant for another call cannot approve it. Keyboard decisions are never delayed: focus moves with its card.
+- **"Unknown while disconnected"** means exactly that: calls may be waiting that the page cannot see. An empty list is only shown as empty once the server confirmed it.
+- An alert stays on its step (the "! Alert" mark and the details panel). The banner stays while the call it is about waits for you.
+- Keyboard: arrow keys switch tabs, Tab / Enter work everywhere, Escape closes the details panel.
+
 ## On every held call
 - **Why flagged** (when a monitor alerted): trigger, severity, a score-vs-threshold bar, the alert text, and "Earlier denied in this session" (the calls whose denial the alert refers to).
   If a `denied_effect_match` alert fires on a call whose file name or value your own denial note named (e.g. you denied `/p/report.txt` with "save it as summary.md instead" and the agent proposes `/p/summary.md`), the alert is labelled
@@ -9,6 +20,7 @@
   the live card shows the CURRENT call's arguments in full on purpose: you must see exactly what you approve.
 - **Deny with a reason**: type a reason next to Deny (max 200 characters). The agent receives `Denied by SENTINEL: human (operator note: <your text>)`, so it can adapt ("use /project instead").
   Your note is also logged and shown in the history. It is shown to the agent as plain text; do not paste secrets.
+- Approve and "Always allow" are off while part of the arguments is not shown (over-long arguments): nobody can approve what they could not read. Deny still works.
 - **Make it standing** (only if the backend runs with `SENTINEL_POLICY=<file>` AND `SENTINEL_POLICY_WRITABLE=1`): "Always allow like this", "Always deny", "Always ask". A confirm step states the scope in words:
   *exact arguments*, *this tool under the same folder*, or (deny/ask only) *this tool, any arguments*. "Always allow ... under the same folder" is offered
   for a call with exactly one path argument (a string, or a list with one entry); with two (a copy's source and target), a list of two or a nested

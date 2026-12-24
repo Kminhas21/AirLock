@@ -17,6 +17,7 @@ import type { ClientMessage } from "../types/contracts";
 import { createBackoff, type Backoff } from "./backoff";
 import { planReconnect, type ConnectionStatus } from "./reconnect";
 import { routeEvent, type EventHandlers } from "./routeEvent";
+import type { CredentialChange } from "./credential";
 import type { SessionAuth, SessionRefusal } from "./sessionAuth";
 
 // WebSocket readyState values (not read from the global, which does not exist under node)
@@ -148,9 +149,12 @@ export function createSessionSocket(deps: SessionSocketDeps) {
 
   /** Sign-in / sign-out / switch on the Inbox tab: re-open the socket when the stored credential is not the one it opened with
    *  (a socket opened during a sign-out would otherwise carry the next Run with NO credential and be refused), or it was refused. */
-  function credentialChanged(): void {
+  function credentialChanged(change?: CredentialChange): void {
     const auth = deps.auth;
     if (disposed || !auth || inAuthMessage) return;
+    // The Inbox socket (open at the same time) was told first that the operator was revoked. This socket is signed in as that
+    // operator, so the server is sending it the same verdict: wait for it ("revoked"), or the run would end as a lost connection.
+    if (change === "rejected" && auth.operator() !== null && ws?.readyState === OPEN) return;
     if (auth.refusal() === null && !auth.credentialChanged()) return;
     auth.clearRefusal();
     deps.onAuthRefused?.(null);
