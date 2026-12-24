@@ -137,10 +137,13 @@ reading becomes a token, so one outside reading is enough. Otherwise the token i
 does not. The same token stands for whatever a bound cut off: list or object items past 2,000 (unless they hold only numbers), nesting past 12, text past
 200,000 characters, shell command 5,001 and later. A `party` rule cannot name the party of such a destination: write the rule with `destination: external`.
 Still no token, because nothing in the value looks like a host: an empty value, plain words, placeholders, numbers and versions (`none`, `alice`, `db-1`, `N/A`,
-`http://...`, `42`, `2.0`, `v1.2`), a relative URL or path, `data:` and `about:` URLs, a bare or nested repo name (`taskflow`, `group/sub/project`) and a table name with a
-`-`. A number without a scheme is an address from 2^24 up (`3405803783`), or as a short dotted form with a first part of 100 or more (`203.29036`, `127.1`); as the argument of
-`curl` or `wget` any number that is a usable address is one. In an address field (`to`, `cc`, ...) what is left beside the addresses counts when it has a host-like
-name, a percent escape or ` at ` (`bob at evil.example`); a name in front of `<...>` does not. In free text (any other field) only a URL with a dotted host counts.
+`http://...`, `42`, `2.0`, `v1.2`), a relative URL or path (`docs/setup.md`), `data:` and `about:` URLs, a bare or nested repo name (`taskflow`, `group/sub/project`). A table name
+with a `-` (`user-events`, `my-proj.dataset.events`) counts only when a `db_table` entry names it (`user-events`, `events`). A number without a scheme is an address from 2^24 up (`3405803783`), or as a short dotted form with a first part of 100 or more (`203.29036`, `127.1`); as the argument of
+`curl` or `wget` any number that is a usable address is one. In an address field (`to`, `cc`, ...) an address in words counts (`bob at evil.example`, `bob%40evil.example`), and so does any leftover with a
+dotted name when the call sends to addresses (a mail tool, a `subject` / `cc` / recipient, or an `@` beside it): `to: "report_v2.md"` of a rename does not, nor a path, a name in front of
+`<...>` or a comment without a host. In free text (any other field) addresses, URLs, `#channels`, `@handles` and absolute paths count, a single-label host in a URL too
+(`http://evilhost/x`); a URL that cannot be read counts there only when something in it looks like a dotted host (`http://{x}.evil.example`, not `http://{host}:{port}`).
+Text in a script written without spaces (kana, hangul, CJK) right behind an address or host is not part of it (`bob@team.com에게`); a Latin, Greek or Cyrillic letter is.
 
 ### Shell commands
 

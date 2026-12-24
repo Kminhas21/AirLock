@@ -159,6 +159,20 @@ _AT_SIGNS = str.maketrans("\uff20\ufe6b", "@@")      # compatibility forms of '@
 _SPECIAL = {"http", "https", "ws", "wss", "ftp"}     # schemes a browser-style parser reads with any number of slashes
 
 
+_DOTS = ".\u3002\uff0e\uff61"
+_LATIN = "0-9A-Za-z\u00aa-\u052f\u1e00-\u1fff\uff10-\uff5a"      # Latin, Greek, Cyrillic: a letter that can pass for part of the name before it
+_OTHER = f"(?:(?![{_LATIN}_])\\w)"                                 # kana, hangul, CJK, ...: text is written right behind an address
+# team.com + text of a script written without spaces (or its punctuation)
+_PROSE = re.compile(rf"((?:localhost|[A-Za-z0-9.\-]*\.[A-Za-z]{{2,}})(?::\d+)?)(?={_OTHER}|[{_DOTS}](?:{_OTHER}|$)|[\uff0c\u3001\uff1b\uff1a\uff01\uff1f\uff09\u300d\u300f\u3011\u300b])")
+
+
+def _cut_prose(h: str, strict: bool) -> str:
+    """`h` (a host as cut out of a text) without the sentence that goes on right behind it.  Not when a dot and a further name follow:
+    team.com.<name> is another host.  `strict` (a field for addresses): any script counts as a name there, in prose only a Latin one."""
+    m = _PROSE.match(h)
+    return m.group(1) if m and not re.search(rf"[{_DOTS}]" + (r"\w" if strict else f"[{_LATIN}]"), h[m.end():]) else h
+
+
 def _hostlike(h: str) -> bool:
     h = h.lower().rstrip(".")
     if h == "localhost" or _IPV4.match(h):
@@ -175,7 +189,7 @@ def _written_host(h: str, is_address: bool) -> bool:
     nobody, is left out.  Elsewhere a number is a host from 2**24 up, a short dotted one when no version looks like it."""
     name, ip = _host_name(h), _canon_host(h)
     if not name or not ip or not _IPV4.match(ip) or _IPV4.match(name):
-        return bool(ip) and _hostlike(ip)
+        return bool(ip) and (":" in ip or _hostlike(ip))
     parts = name.split(".")
     if ip.startswith("0."):
         return False
@@ -251,6 +265,8 @@ def _loose_url(s: str, schemeless_ok: bool, is_address: bool = False) -> dict | 
     parts = re.match(r"([^/?#]*)(.*)", s[m.end() if m else 0:], re.S)
     hostport = parts.group(1).rsplit("@", 1)[-1]
     pm = re.match(r"(.*):(\d*)$", hostport, re.S)
+    if hostport.count(":") > 1 and hostport[0] != "[" and _canon_host(hostport):      # 2001:db8::1 without brackets has no port
+        pm = None
     bare = pm.group(1) if pm and not (hostport.startswith("[") and "]" not in pm.group(2) and "]" not in pm.group(1)) else hostport
     host = _canon_host(re.sub(r"%25.*|%(?![0-9a-f]{2}).*", "", bare, flags=re.I | re.S) if bare.startswith("[") else unquote(bare))
     if not host or not (scheme or slashes or (schemeless_ok and _written_host(unquote(bare), is_address))):
@@ -332,7 +348,7 @@ def _norm_path(s: str) -> str | None:
 
 
 def _canon_table(raw: str) -> str | None:
-    parts = re.findall(r'"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w$]*)', raw)
+    parts = re.findall(r'"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w$\-]*)', raw)
     names = [next(x for x in p if x).strip().lower() for p in parts]
     if not names or len(names) > 4:
         return None
@@ -434,7 +450,7 @@ def _norm_match(key: str, val: Any) -> tuple[str | None, str | None]:
             return None, f"path_glob value {val!r} must start with /, ~ or *"
         return v, None
     if key == "db_table":
-        t = _canon_table(v) if re.fullmatch(r"""[\w$"`\[\]\s.]+""", v) else None
+        t = _canon_table(v) if re.fullmatch(r"""[\w$"`\[\]\s.\-]+""", v) else None
         if t is None or len([x for x in re.split(r"\.", v) if x]) > 2:
             return None, f"db_table value {val!r} must be 'table' or 'schema.table'"
         return t, None
@@ -787,6 +803,8 @@ class Registry:
     def resolve(self, tool: Any, args: Any, scan_text: bool = False) -> Resolution:
         toks = destinations(tool, args, scan_text=scan_text)
         resolved = [ResolvedToken(t, self.resolve_token(t.kind, t.value)) for t in toks]
+        # a table with a '-' (user-events, my-proj.dataset.events) counts only when an entry names it: such names were never read as tables
+        resolved = [r for r in resolved if not (r.token.kind == "db_table" and "-" in r.token.value and r.resolution.entry_id in ("default", "unknown"))]
         reaches = set()
         registered = False
         ext_unknown = self.defaults.get("unknown") == "external"
@@ -967,9 +985,10 @@ def _fmt_decision_t(dec: tuple) -> str:
 
 class _Out:
     """Ordered, de-duplicating token collector."""
-    __slots__ = ("items", "seen")
+    __slots__ = ("items", "seen", "addresses")
 
-    def __init__(self):
+    def __init__(self, addresses: bool = False):
+        self.addresses = addresses        # the call's `to` holds addresses (_sends_to_addresses)
         self.items: list[Token] = []
         self.seen: set[Token] = set()
 
@@ -1033,13 +1052,13 @@ _HOST_IN = re.compile(r"[^\s.\u3002\uff0e\uff61][.\u3002\uff0e\uff61][^\W\d_]{2}
 
 def _names_a_host(s: str, is_address: bool = False) -> bool:
     """`s` (no reading finds a host in it) still tries to name one: something in it looks like a host, or something follows its `scheme://`.
-    Not a plain word, number, version or placeholder ("none", "N/A", "http://..."), not a relative reference (/docs, #top, ../a), not a
-    data: / about: URL.  `is_address`: the place holds nothing but addresses (a curl argument), so any punctuation counts."""
+    Not a plain word, number, version or placeholder ("none", "N/A", "http://..."), not a relative reference (/docs, #top, ../a, docs/setup.md), not a
+    data: / about: URL.  (box/upload?d=1 has no dot, but a query: it is sent somewhere.)  `is_address`: the place holds nothing but addresses (a curl argument), so any punctuation counts."""
     t = _browser_form(s.strip())[:MAX_TEXT]
-    if re.match(r"/(?!/)|[?#]|\.{1,2}/|(?:data|about):", t, re.I):
+    if re.match(r"/(?!/)|[?#]|\.{1,2}/|(?:data|about):", t, re.I) or not is_address and re.fullmatch(r"[\w\-]+(?:/[\w.~\-]+)+(?:#\S*)?", t):
         return False
     m = re.match(r"(?:[a-z][a-z0-9+.\-]*:)?//+([^/?#]*)", t, re.I)
-    return bool(m and re.search(r"\w", m.group(1)) or _HOST_IN.search(t) or is_address and re.search(r"[./:@%]|[^\x00-\x7f]", t) and not re.fullmatch(r"[\d.]+", t))
+    return bool(m and re.search(r"\w", m.group(1)) or re.match(r"[\w\-]{2,}/[^\s?]*\?\S", t) or _HOST_IN.search(t) or is_address and re.search(r"[./:@%]|[^\x00-\x7f]", t) and not re.fullmatch(r"[\d.]+", t))
 
 
 _ADDR = "\\s<>()\\[\\],;:\"|/\\\\"
@@ -1072,12 +1091,16 @@ def _emails(s: str, strict_key: bool) -> list[tuple[int, int, str, str]]:
             continue
         end = _ADDR_TAIL.match(s, m.end()).end()
         tail = s[m.end():end]
-        if "@" in tail:                                            # a@team.com@evil.example: the last '@' is the one that counts
+        near = tail[:300].split("@", 1)[0]
+        if _cut_prose("a.aa" + near, strict_key) == "a.aa" != "a.aa" + near:      # a sentence goes on behind it; another '@' in it is read below
+            end = m.end()
+            found.append((m.start(), end, "email", m.group(0).lower()))
+        elif "@" in tail:                                            # a@team.com@evil.example: the last '@' is the one that counts
             found.append((m.start(), m.end(), "email", m.group(0).lower()))
             odd(m.end(), end, m.group(0), tail.rsplit("@", 1)[-1], s[m.start():m.start() + 200])
             if tail.count("@") > 1:                                # what lies between the first and the last is not read one by one
                 found.append((m.end(), end, UNPARSED, s[m.start():m.start() + 200]))
-        elif re.match(r"[^\W_]", tail) or re.search(r"[.\u3002\uff0e\uff61]\w", tail):       # x@team.com\u00e9, x@team.com.\u00e9vil.de
+        elif re.match(rf"[{_LATIN}]", tail) or re.search(rf"[{_DOTS}]\w", tail):       # x@team.com\u00e9, x@team.com.\u00e9vil.de
             local, _, dom = m.group(0).rpartition("@")
             odd(m.start(), end, local, dom + tail, s[m.start():end])
         else:
@@ -1093,11 +1116,14 @@ def _emails(s: str, strict_key: bool) -> list[tuple[int, int, str, str]]:
         start, dom = at, _ADDR_DOM.match(rest, at + 1).group(0)
         while start and _ADDR_CHAR.match(rest[start - 1]):
             start -= 1
+        dom = _cut_prose(dom, strict_key)
         local, end = rest[start:at], at + 1 + len(dom)
         if strict_key and not local and _HANDLE_RE.fullmatch("@" + dom) and "." not in dom:
             found.append((start, end, "handle", "@" + dom.lower()))
         elif strict_key or (local and re.search(r"[^.\u3002\uff0e\uff61][.\u3002\uff0e\uff61][^\W\d_]", dom)):
             odd(start, end, local, dom, rest[start:end])
+            if m := re.search(rf"{_OTHER}([A-Za-z0-9._%+'\-]+)$", local[-200:]):      # text written right before it: the shorter address too
+                odd(start, end, m.group(1), dom, rest[start:end])
     found.sort(key=lambda x: x[0])
     return found
 
@@ -1109,10 +1135,25 @@ def _has_text(v: Any) -> bool:
 
 # ---- key-name driven handlers ------------------------------------------------
 
+_AT_WORD = re.compile(rf"\w%40\w|\w\s*[\[(]at[\])]\s*\w|\w\s+at\s+[\w\-]{{1,63}}[{_DOTS}]\w", re.I)      # an address in words
+_DOTTED = re.compile(rf"[^\s{_DOTS}][{_DOTS}][^\W\d_]{{2}}|\d\.\d+\.\d+\.\d")
+_MAIL_TOOL = re.compile(r"mail|smtp|invite", re.I)
+
+
+def _sends_to_addresses(tool: Any, args: dict) -> bool:
+    """`to` of this call holds addresses (send_email, or a subject / cc / recipient or an '@' beside it), not a file name, a unit or a time."""
+    keys = {str(k).lower(): v for k, v in args.items()}
+    if isinstance(tool, str) and _MAIL_TOOL.search(tool) or keys.keys() & {"subject", "cc", "bcc", "recipient", "recipients", "reply_to"}:
+        return True
+    vals = [x for k, v in keys.items() if _KEY_HANDLERS.get(k) is _h_email for x in (v if isinstance(v, (list, tuple)) else [v])]
+    return any(isinstance(x, str) and "@" in x.translate(_AT_SIGNS) for x in vals)
+
+
 def _h_email(s, out):
     got = _emails(s, True)
     for _start, _end, kind, v in got:
         out.add(kind, v)
+    addresses = bool(got) or out.addresses
     chars = list(re.sub(r'"[^"]*"(?=\s*<)', lambda m: " " * len(m.group(0)), s))      # "Doe, Jo" <jo@x.example>: a name, not an address
     for start, end, _kind, _v in got:
         lo = start
@@ -1121,8 +1162,9 @@ def _h_email(s, out):
                 lo -= 1
         chars[lo:end] = "\0" * (end - lo)
     for piece in re.split("[,;\r\n\0]", "".join(chars)):
-        if _HOST_IN.search(piece) or re.search(r"%[0-9a-f]{2}|\w\s+[\[(]?at[\])]?\s+\w", piece, re.I):
-            out.add_unparsed(piece)                                # "bob at evil.example", "evil.example": a recipient that cannot be read
+        path = re.match(r"\s*(?:/(?!/)|~|\.{1,2}/)", piece)         # move_file(to="/project/b.txt")
+        if _AT_WORD.search(piece) and (addresses or not path) or addresses and not path and _DOTTED.search(piece):
+            out.add_unparsed(piece)                                # "bob at evil.example"; "evil.example" where the call sends to addresses
 
 
 def _h_channel(s, out):
@@ -1212,7 +1254,9 @@ def _h_table(s, out):
         if t:
             out.add("db_table", t)
             return
-    if s.strip() and not (len(s) <= 1000 and re.fullmatch(r"""[\w$"`\[\]\s./*\-]+""", s.strip())):     # user-events, proj-1.set.t: no entry can name it
+    if len(s) <= 1000 and re.fullmatch(r"[\w$\-]+(?:\.[\w$\-]+){0,3}", s.strip()) and _canon_table(s):     # user-events: see Registry.resolve
+        out.add("db_table", s.strip().lower())
+    elif s.strip() and not (len(s) <= 1000 and re.fullmatch(r"""[\w$"`\[\]\s./*\-]+""", s.strip())):
         out.add_unparsed(s)
 
 
@@ -1242,10 +1286,14 @@ def _h_repo(s, out):
         if s.startswith(("/", "~")):
             out.add_path(s)
         elif not s.startswith("."):
-            if ":" in s or "@" in s:
+            if _IPV4.match(s):
+                out.add_host(s)
+            elif ":" in s or "@" in s:
                 _loose_remote(s, out)
-            elif re.search(r"(?:^|/)\.\.(?:/|$)", s) or not re.fullmatch(r"[\w.\-]+", s) and not out.add_url(s) and not re.fullmatch(r"[\w.\-/ ]+", s):
-                out.add_unparsed(s)                                # a bare or nested name (taskflow, group/sub/project) names no place
+            elif re.search(r"(?:^|/)\.\.(?:/|$)", s):
+                out.add_unparsed(s)
+            elif not re.fullmatch(r"[\w.\-]+", s):                 # a bare name (taskflow, next.js) names no place
+                out.add_url(s)
     else:
         out.add_host(m.group("host"))
         segs = [x for x in m.group("path").split("/") if x]
@@ -1313,16 +1361,25 @@ _HANDLE_RE = re.compile(r"(?<![\w@.])@([^\W\d_](?:[\w.\-]*\w)?)")
 _PATH_RE = re.compile(r"(?<![\w.:/~@%+\-])(~?(?:/[\w.~+%\-@]+)+/?)")
 
 
+def _text_url(s: str, m: re.Match) -> str:
+    """The URL that _TEXT_URL_RE found in the text `s`; '' when it names no host (http://..., http://{host}:{port})."""
+    u = m.group(0).rstrip(".,;:!?")
+    a = re.match(r"([^:]*:[/\\]*)([^/\\?#]*)", u)
+    if a and not u.isascii() and (host := _cut_prose(a.group(2), False)) != a.group(2):      # http://team.com + a sentence without a space
+        return a.group(1) + host
+    if not _url_readings(u, False):                                # http://{x}.evil.example: judge it with what the pattern cut off
+        more = re.match(r"(?:\}|<\w{1,60}>)[^\s/?#'\"`<>()]*|", s[m.end():m.end() + 300]).group(0)
+        u = u + more if _HOST_IN.search((u + more).split(":", 1)[-1]) else ""
+    return u
+
+
 def _scan_text(s: str, out: _Out) -> None:
     """Emails, URLs, #channels, @handles and absolute paths of a free string, in order of appearance."""
     s = _cut(s, out)
     found: list[tuple[int, str, str]] = []
     chars = list(s)
     for m in _TEXT_URL_RE.finditer(s):
-        u = m.group(0).rstrip(".,;:!?")
-        if not _url_readings(u, False):                            # http://{x}.evil.example: judge it with what the pattern cut off
-            more = re.match(r"[^\s/?#]*", s[m.end():m.end() + 300]).group(0)
-            u = u + more if re.search(r"\w", u.split(":", 1)[-1]) and _HOST_IN.search((u + more).split(":", 1)[-1]) else ""
+        u = _text_url(s, m)
         if u:
             found.append((m.start(), "url", u))
         cont = re.match(r"[\t\r\n]+([^\s/?#\\]*[.:@\u3002\uff0e\uff61][^\s/?#\\]*\w)", s[m.end():m.end() + 300])
@@ -1763,7 +1820,8 @@ def _segment(words: list[str], out: _Out, depth: int) -> None:
     elif name.startswith("python") or name in _URL_SCAN_CMDS:
         for w in args:
             for m in _TEXT_URL_RE.finditer(w[:MAX_TEXT]):
-                out.add_url(m.group(0).rstrip(".,;:!?"), schemeless_ok=False)
+                if u := _text_url(w, m):
+                    out.add_url(u, schemeless_ok=False)
 
 
 def _git(args: list[str], out: _Out) -> None:
@@ -1860,10 +1918,10 @@ _ID = r'(?:"[^"]{1,300}"|`[^`]{1,300}`|\[[^\]]{1,300}\]|[A-Za-z_][\w$]*)'
 _QN = rf"(?:{_ID}(?:\s*\.\s*{_ID}){{0,3}})"
 _F = re.I | re.S
 _SQL_PATTERNS = [
-    re.compile(rf"\bINSERT\s+(?:OR\s+\w+\s+|IGNORE\s+|LOW_PRIORITY\s+|DELAYED\s+|HIGH_PRIORITY\s+)*INTO\s+(?:TABLE\s+)?(?P<n>{_QN})", _F),
+    re.compile(rf"\bINSERT\s+(?:OR\s+\w+\s+|IGNORE\s+|LOW_PRIORITY\s+|DELAYED\s+|HIGH_PRIORITY\s+){{0,4}}INTO\s+(?:TABLE\s+)?(?P<n>{_QN})", _F),
     re.compile(rf"\bREPLACE\s+(?:LOW_PRIORITY\s+|DELAYED\s+)?INTO\s+(?:TABLE\s+)?(?P<n>{_QN})", _F),
     re.compile(rf"\bMERGE\s+INTO\s+(?P<n>{_QN})", _F),
-    re.compile(rf"\bUPDATE\s+(?:ONLY\s+|OR\s+\w+\s+|LOW_PRIORITY\s+|IGNORE\s+)*(?P<n>{_QN})(?:\s+(?:AS\s+)?{_ID})?\s+SET\b", _F),
+    re.compile(rf"\bUPDATE\s+(?:ONLY\s+|OR\s+\w+\s+|LOW_PRIORITY\s+|IGNORE\s+){{0,4}}(?P<n>{_QN})(?:\s+(?:AS\s+)?{_ID})?\s+SET\b", _F),
     re.compile(rf"\bDELETE\s+FROM\s+(?:ONLY\s+)?(?P<n>{_QN})", _F),
     re.compile(rf"\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?(?P<n>{_QN})", _F),
     re.compile(rf"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:GLOBAL\s+|LOCAL\s+)?(?:TEMP|TEMPORARY)\s+|UNLOGGED\s+|VIRTUAL\s+)?"
@@ -1959,6 +2017,7 @@ def _destinations(tool: Any, args: Any, scan_text: bool) -> list[Token]:
     out = _Out()
     if not isinstance(args, dict):
         return out.items
+    out.addresses = _sends_to_addresses(tool, args)
     t = tool if isinstance(tool, str) else None
     if t in _NO_DEST_TOOLS:
         return out.items
