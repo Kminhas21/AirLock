@@ -127,6 +127,11 @@ describe("Inbox", () => {
     expect(rounded).not.toContain("inbox-inexact");
   });
 
+  it("a long wait counts down in hours, not in thousands of seconds", () => {
+    state.pending = [call({ received_at: Date.now(), deadline_at: Date.now() + 7_200_000 })];
+    expect(render()).toMatch(/(2h 00m|1h 59m) left/);
+  });
+
   it("a countdown never shows more than the whole timeout when the clock tick is older than the call", () => {
     state.pending = [call({ received_at: NOW + 900, deadline_at: NOW + 900 + 300_000 })];
     expect(render()).toContain("300s left");

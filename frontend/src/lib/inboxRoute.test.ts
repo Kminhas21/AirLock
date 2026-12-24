@@ -49,7 +49,8 @@ describe("reduceInbox", () => {
 
   it("inbox_pending clamps a hostile deadline and only auto:true counts as auto", () => {
     const s = run([pendingEv({ deadline_s: 1e12, auto: "yes" })]);
-    expect(s.pending[0].deadline_s).toBe(3600);
+    expect(s.pending[0].deadline_s).toBe(86_400);
+    expect(run([pendingEv({ deadline_s: 7200 })]).pending[0].deadline_s).toBe(7200);
     expect(s.pending[0].auto).toBe(false);
   });
 

@@ -69,7 +69,7 @@ function Countdown({ call, nowMs }: { call: PendingCall; nowMs?: number }) {
   const left = Math.max(0, Math.ceil((call.deadline_at - now) / 1000));
   return (
     <span className="inbox-countdown" data-testid="inbox-countdown">
-      {left > 0 ? `${left}s left` : "expired"}
+      {left > 0 ? `${left > 600 ? formatAge(left) : `${left}s`} left` : "expired"}
     </span>
   );
 }

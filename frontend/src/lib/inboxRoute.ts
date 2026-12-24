@@ -12,7 +12,8 @@ export const MAX_PENDING = 2000;
 export const MAX_PENDING_RENDERED = 500;
 export const MAX_SESSIONS = 200;
 const DEFAULT_DEADLINE_S = 300;
-const MAX_DEADLINE_S = 3600;
+/** The longest wait an identity file can set for a team (gate_timeout_s): a shorter cap would count down to 0 on a call still waiting. */
+const MAX_DEADLINE_S = 86_400;
 const MAX_ALERTS = 20;
 
 export type InboxDecision = "approve" | "deny";
