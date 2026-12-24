@@ -92,6 +92,10 @@ class EventLogError(Exception):
     pass
 
 
+class LogInUse(EventLogError):
+    """Another process has the log open for writing (`lock_log`)."""
+
+
 class DuplicateEvent(EventLogError):
     """A second call_proposed / decision for the same (session_id, call_id)."""
 
@@ -151,10 +155,11 @@ def record_mac(key: bytes, seq: int, h: str) -> str:
 
 
 class _Budget:
-    __slots__ = ("n",)
+    __slots__ = ("n", "per_field")
 
-    def __init__(self, n):
+    def __init__(self, n, per_field=False):
         self.n = n
+        self.per_field = per_field
 
 
 def _cut(s: str) -> str:
@@ -191,8 +196,8 @@ def _clean(v: Any, b: _Budget, depth: int) -> Any:
                 break
             key = k if isinstance(k, str) else str(k)
             key = key[:256]
-            if depth == 0:
-                b = _Budget(MAX_NODES)                      # per payload field: huge args never use up the tenant's or the alerts' share
+            if depth == 0 and b.per_field:
+                b = _Budget(MAX_NODES, True)                      # per payload field: huge args never use up the tenant's or the alerts' share
             out[key] = REDACTED if _secret_key(key) else _clean(val, b, depth + 1)
         return out
     if isinstance(v, (list, tuple)):
@@ -260,15 +265,16 @@ def field_truncated(payload: Any, name: str) -> bool:
     return isinstance(cut, list) and name in cut
 
 
-def sanitize_payload(payload: Any, max_bytes: int = 65536) -> dict:
+def sanitize_payload(payload: Any, max_bytes: int = 65536, *, record: bool = True) -> dict:
     """Redact secret-looking keys, cut long strings, replace the bulky fields of an oversize payload by digest stubs (the whole payload only
-    when that is not enough).  Applied BEFORE hashing."""
+    when that is not enough).  Applied BEFORE hashing.  record=False: `payload` is one agent-supplied value for a preview, not a record with
+    fields of ours: one node budget for all of it, and an oversize one is replaced whole."""
     if payload is None:
         payload = {}
     if not isinstance(payload, Mapping):
         raise EventLogError("payload must be an object (dict) or None")
     try:
-        cleaned = _clean(payload, _Budget(MAX_NODES), 0)
+        cleaned = _clean(payload, _Budget(MAX_NODES, record), 0)
         text = canonical_json(cleaned)
     except EventLogError:
         raise
@@ -276,7 +282,7 @@ def sanitize_payload(payload: Any, max_bytes: int = 65536) -> dict:
         raise EventLogError(f"payload cannot be serialised ({type(e).__name__})") from None
     raw = text.encode("utf-8")
     if len(raw) > max_bytes:
-        return _stub_largest(cleaned, len(raw), max_bytes) or _stub(raw)
+        return (_stub_largest(cleaned, len(raw), max_bytes) if record else None) or _stub(raw)
     return cleaned
 
 
@@ -366,7 +372,7 @@ def lock_log(path: str) -> Any:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         fh.close()
-        raise EventLogError(f"event log {path} is in use by another process (a running hub?): stop it first") from None
+        raise LogInUse(f"event log {path} is in use by another process (a running hub?): stop it first") from None
     except OSError as e:
         fh.close()
         raise EventLogError(f"cannot lock {lp}: {e} (the event log needs a local disk)") from None
@@ -874,6 +880,9 @@ class EventStore:
                 conn.close()
                 raise
             self._conn = conn
+            if os.stat(p).st_nlink > 1:                     # not refused: a `cp -al` backup must not take the hub down
+                log.warning("event log %s has another name (a hard link): a hub or rotate / migrate started on THAT name is not kept out by "
+                            "the lock, and would damage this log", p)
             if self._key is None:
                 log.warning("event log %s is UNKEYED: truncation and a rebuilt chain are undetectable (set SENTINEL_LOG_KEY)", p)
             self._since_cp, self._last_cp_time = self._events_since_checkpoint(), float(self._clock())
