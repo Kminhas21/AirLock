@@ -178,7 +178,7 @@ Keep entries fresh: stale entries are the failure mode measured in D12/D13.
 
 `GATE_TIER=weekly scripts/verify.sh` runs backend tests, the legacy seismograph script, frontend type-check/lint/unit/build, Playwright browser tests, offline-vs-live **replay parity** for each monitor family (live alerts must equal the offline detector's alerts on every trace), registry-file freshness checks and the registry UI banner tests. Last it runs `scripts/mutation_check.py`: it re-introduces known bugs (the mutants) one at a time and fails if the test suite does *not* catch each one. The union mode was added with its own parity test over all 60 v3 traces.
 
-Process used to build it: ticketed vertical slices (`docs/v3/tickets/`), implementer -> spec review -> code-quality review -> fix -> re-check (`docs/v3/reviews/`). The matt-pocock and superpowers skills are not installed in this environment, so their methods were followed by hand; this is stated in `DECISIONS.md`.
+Process used to build it: ticketed vertical slices, implementer -> spec review -> code-quality review -> fix -> re-check. The matt-pocock and superpowers skills are not installed in this environment, so their methods were followed by hand; this is stated in `DECISIONS.md`.
 
 ---
 
