@@ -4,7 +4,6 @@ Real MiniLM (skipped if the model cache is absent). Fake model client; the human
 """
 from unittest.mock import ANY
 import asyncio
-import json
 import threading
 
 import pytest

@@ -14,7 +14,7 @@ import policy as policy_mod
 import proposal_monitor
 from identity import IdentityStore, hash_token
 from test_inbox_eventlog import FakeStore, Timeline, logged
-from test_inbox_hub import settle, wait_for
+from test_inbox_hub import wait_for
 from test_inbox_identity import TOK, World, data
 
 

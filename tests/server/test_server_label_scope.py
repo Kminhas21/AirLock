@@ -14,7 +14,7 @@ import identity as identity_mod
 import policy as policy_mod
 import proposal_monitor
 from test_inbox_eventlog import FakeStore, Timeline, logged
-from test_inbox_hub import FakeMonitor, FakePeer, Rig, call, hello, settle, wait_for
+from test_inbox_hub import FakePeer, Rig, call, hello, settle, wait_for
 from test_inbox_identity import World, data
 
 

@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import events as ev
 import live_drift
 from live_drift import SessionDrift, make_embedder, get_embedder
 from seismograph.embedder import StubEmbedder

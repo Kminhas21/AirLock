@@ -3,7 +3,7 @@ lived here is gone: DECISIONS D31, tests/server/test_policy_confine.py.)"""
 import pytest
 
 import policy as P
-from policy import Policy, PolicyError, load_policy
+from policy import PolicyError, load_policy
 
 
 def pol(rules, default="ask"):

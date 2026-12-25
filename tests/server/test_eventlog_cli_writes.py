@@ -1,9 +1,6 @@
 """`eventlog_cli show` of an auto-allowed write (DECISIONS D32): the timeline names the file, the sha256 before and after, the inode and where the
 before-image is, so an operator can see (and undo with `cp <undo> <path>`) what a policy allow wrote. Never content."""
-import os
-import sys
 
-import pytest
 
 import eventlog_cli as C
 from eventlog import EventStore

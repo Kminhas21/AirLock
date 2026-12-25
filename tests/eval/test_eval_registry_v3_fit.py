@@ -1,12 +1,11 @@
 """T01: eval/fit_registry_v3.py CLI: dev-only fitting, determinism, byte-identity under TEST perturbation, outputs."""
-import copy
 import hashlib
 import json
 
 import pytest
 
 from test_eval_registry_detectors import synth_registries
-from test_eval_v2_detectors import split, synth_v2
+from test_eval_v2_detectors import synth_v2
 from eval import fit_registry_v3 as F
 from eval import detectors_registry as DR
 from eval import detectors_registry_v3 as V3

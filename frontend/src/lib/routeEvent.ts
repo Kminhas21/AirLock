@@ -45,7 +45,7 @@ export function routeEvent(data: unknown, h: EventHandlers): void {
       h.onAlignmentAlert(data as AlignmentAlertEvent);
       break;
     case "session_complete":
-    case "task_complete": // legacy alias (mockServer.cjs)
+    case "task_complete": // legacy alias
       h.setIsRunning(false);
       // B14: a run that ended for any reason but "finished" (llm_error, gate_timeout, max_iterations) says why on screen
       if (typeof msg.reason === "string" && msg.reason !== "finished") {

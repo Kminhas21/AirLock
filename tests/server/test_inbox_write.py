@@ -8,7 +8,7 @@ import inbox_hub
 import policy as P
 import proposal_monitor
 from test_inbox_eventlog import FakeStore, Timeline, logged, make
-from test_inbox_hub import Rig, call, settle, wait_for
+from test_inbox_hub import Rig, call, wait_for
 
 
 @pytest.fixture(autouse=True)

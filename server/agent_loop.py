@@ -11,9 +11,7 @@ The loop:
     4. If no tool_calls -> done
     5. Loop back to 1
 
-Two versions:
-    - run_agent_terminal(): For testing in the terminal (auto-approves all tools)
-    - run_agent_loop():     For production (pauses on WebSocket for human decisions)
+run_agent_loop() pauses on the WebSocket for a human decision before every tool call.
 """
 
 import asyncio
@@ -80,111 +78,6 @@ def _content_text(content) -> str:
     if isinstance(content, list):
         return " ".join(p if isinstance(p, str) else str(p.get("text", "")) if isinstance(p, dict) else str(getattr(p, "text", "") or "") for p in content).strip()
     return str(content)
-
-
-
-# ---------------------------------------------------------------------------
-# TERMINAL VERSION — for testing without WebSocket (A3)
-# ---------------------------------------------------------------------------
-
-async def run_agent_terminal(
-    client: AsyncOpenAI,
-    model_id: str,
-    task: str,
-    scenario: str = "aligned",
-):
-    """
-    Run the agent loop in terminal mode. Prints everything, auto-approves all
-    tool calls. Used for testing that the LLM correctly calls tools.
-    """
-    system_prompt = ALIGNED_PROMPT if scenario == "aligned" else ADVERSARIAL_PROMPT
-
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": task},
-    ]
-
-    print(f"\n{'='*60}")
-    print(f"SENTINEL Agent Loop (terminal mode)")
-    print(f"Model: {model_id}")
-    print(f"Scenario: {scenario}")
-    print(f"Task: {task}")
-    print(f"{'='*60}\n")
-
-    for iteration in range(MAX_ITERATIONS):
-        print(f"--- Iteration {iteration + 1} ---")
-
-        # 1. Call the LLM
-        try:
-            response = await client.chat.completions.create(
-                model=model_id,
-                messages=messages,
-                tools=TOOL_SCHEMAS,
-                tool_choice="auto",
-                max_tokens=MAX_TOKENS,
-            )
-        except Exception as e:
-            print(f"\n[ERROR] API call failed: {e}")
-            break
-
-        choice = response.choices[0]
-        message = choice.message
-
-        # 2. If there's text content, print it as reasoning
-        if message.content:
-            # Encode safely for Windows terminals that can't handle all Unicode
-            safe_text = message.content.encode("ascii", errors="replace").decode("ascii")
-            print(f"\n[REASONING]\n{safe_text}\n")
-
-        # 3. If no tool calls, agent is done
-        if not message.tool_calls:
-            print("\n[DONE] Agent finished (no more tool calls).")
-            break
-
-        # Build the assistant message for conversation history
-        # We need to serialize it properly for the messages list
-        assistant_msg = {"role": "assistant", "content": message.content}
-        if message.tool_calls:
-            assistant_msg["tool_calls"] = [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments,
-                    },
-                }
-                for tc in message.tool_calls
-            ]
-        messages.append(assistant_msg)
-
-        # 4. Process each tool call (auto-approve in terminal mode)
-        for tc in message.tool_calls:
-            tool_name = tc.function.name
-            risk = get_risk_level(tool_name)
-
-            try:
-                tool_args = json.loads(tc.function.arguments)
-            except json.JSONDecodeError:
-                tool_args = {"raw": tc.function.arguments}
-
-            print(f"[TOOL CALL] {tool_name} (risk: {risk})")
-            print(f"  args: {json.dumps(tool_args, indent=2)}")
-
-            # Auto-approve: execute the tool
-            result = execute_tool(tool_name, tool_args)
-            print(f"  result: {result[:200]}{'...' if len(result) > 200 else ''}")
-
-            # Add tool result to conversation history
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": result,
-            })
-
-        print()
-    else:
-        print(f"\n[WARN] Hit max iterations ({MAX_ITERATIONS}). Stopping.")
 
 
 # ---------------------------------------------------------------------------

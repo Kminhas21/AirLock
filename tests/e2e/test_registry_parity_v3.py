@@ -7,7 +7,6 @@ same registry), and every alert must precede the tool_pending it concerns. No de
 mismatch is a finding, not something to reconcile.
 """
 import json
-import sys
 from pathlib import Path
 
 import pytest

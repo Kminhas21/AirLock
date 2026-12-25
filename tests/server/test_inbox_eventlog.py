@@ -3,7 +3,6 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from starlette.testclient import TestClient
 

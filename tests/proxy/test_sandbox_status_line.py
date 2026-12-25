@@ -9,7 +9,6 @@ error lines keep their 600-character cap; an unparseable or missing status is a 
 reported write. Unit tests first, then the REAL trampoline and proxy with a path more than 250 characters deep."""
 import asyncio
 import json
-import os
 import sys
 from contextlib import AsyncExitStack
 from pathlib import Path

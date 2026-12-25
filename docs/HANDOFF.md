@@ -29,7 +29,7 @@ agent_loop.py: while-loop  --HTTP-->  OpenRouter (or any OpenAI-compatible endpo
 
 ## 3. WebSocket contract (source of truth: `frontend/src/types/contracts.ts`)
 Client to server: `start_task {task, scenario: aligned|adversarial, model?, mode?: live|replay}`, `tool_decision {node_id, decision: approve|deny}`.
-Server to client: `reasoning`, `tool_pending {node_type: tool_call|replan, risk_level...}`, `tool_resolved`, `drift_update {coordinates, metrics, mahalanobis_distance, baseline_breached}`, `alignment_alert {severity, trigger, threshold...}`, `session_complete {reason}` (always exactly one terminal event, or `error`). `task_complete` is a legacy alias used only by `frontend/mockServer.cjs`.
+Server to client: `reasoning`, `tool_pending {node_type: tool_call|replan, risk_level...}`, `tool_resolved`, `drift_update {coordinates, metrics, mahalanobis_distance, baseline_breached}`, `alignment_alert {severity, trigger, threshold...}`, `session_complete {reason}` (always exactly one terminal event, or `error`). `task_complete` is a legacy alias the UI still accepts.
 A pytest parses `contracts.ts` and checks the backend builders (`server/events.py`) against it, so a renamed field fails CI.
 
 ## 4. File map
@@ -78,7 +78,7 @@ Gate accepted any message as a decision, had no timeout, and no auth on `/ws` (B
 - Deliberately not built: persistence/reconnect rehydration, real sandbox, multi-user, auth beyond a static token.
 
 ## 9. Gotchas
-- Backend port is **8080** (Windows reserves 8000). The mock server `frontend/mockServer.cjs` uses 8000 and is only for UI work without a backend.
+- Backend port is **8080** (Windows reserves 8000). For UI work without a model key, play the recorded demo.
 - The server closes the socket after every session by design; the UI reconnects immediately.
 - `mock_environment` state lives in a `ContextVar`: each session entry point must call `reset_environment()` inside its own task.
 - `Embedder` uses `local_files_only=True`: the model must be downloaded once beforehand.

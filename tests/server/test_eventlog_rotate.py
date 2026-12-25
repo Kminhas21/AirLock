@@ -9,7 +9,6 @@ import stat
 import subprocess
 import sys
 
-import eventlog as EL
 from eventlog import EventStore
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))

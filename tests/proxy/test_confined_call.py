@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from sentinel_proxy import confine, sandbox
+from sentinel_proxy import sandbox
 from sentinel_proxy.backend import Decision
 from sentinel_proxy.config import parse_config
 from sentinel_proxy.proxy import Proxy

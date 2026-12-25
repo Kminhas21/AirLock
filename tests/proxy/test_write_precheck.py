@@ -5,7 +5,6 @@ to copy, in a form the kernel can grant" is `write_confinable: false` and the hu
 import hashlib
 import os
 import stat
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 

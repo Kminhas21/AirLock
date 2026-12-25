@@ -15,7 +15,6 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-import eventlog
 import identity as identity_mod
 import inbox_hub
 from identity import IdentityStore, Principal, hash_token

@@ -85,7 +85,7 @@ export interface ErrorEvent {
   message: string;
 }
 
-/** Legacy terminal event emitted only by frontend/mockServer.cjs. Treated as an alias of session_complete. */
+/** Legacy terminal event (no current server sends it). Treated as an alias of session_complete. */
 export interface TaskCompleteEvent {
   event: "task_complete";
   timestamp: string;

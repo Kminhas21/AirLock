@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 import main
 from fakes import (
-    Events, FakeClient, SERVER_EVENT_NAMES, TERMINAL_EVENTS, approve_all, auth_error, call,
+    Events, FakeClient, SERVER_EVENT_NAMES, approve_all, auth_error, call,
     decision, deny_all, drive, guarded, of, run_session, start_msg, terminals,
     transient_error, turn, validate_event,
 )

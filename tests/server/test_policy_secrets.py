@@ -4,7 +4,7 @@ import json
 import pytest
 
 import policy as P
-from policy import Policy, PolicyError, load_policy
+from policy import PolicyError, load_policy
 import policy_writer
 
 

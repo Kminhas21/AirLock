@@ -1,5 +1,4 @@
 """Policy engine integration in the InboxHub (PE3): docs/plans/POLICY-ENGINE.md "Hub integration"."""
-import asyncio
 import json
 
 import pytest
@@ -8,7 +7,7 @@ import inbox_hub
 import policy as policy_mod
 import proposal_monitor
 from proposal_monitor import SessionMonitor
-from test_inbox_hub import ALERT, FakeMonitor, FakePeer, Rig, call, hello, settle, wait_for
+from test_inbox_hub import ALERT, FakeMonitor, FakePeer, Rig, call, hello, wait_for
 
 
 @pytest.fixture(autouse=True)

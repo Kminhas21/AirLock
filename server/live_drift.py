@@ -73,9 +73,6 @@ def _reset_embedder_cache() -> None:
         pm._reset_factory_cache()
 
 
-MONITOR_ENV_VAR = "SENTINEL_MONITOR"
-
-
 def monitor_info() -> dict:
     """What is ACTUALLY monitoring proposals (reported by /health):
     {"monitor": <active mode>, "requested_monitor": <SENTINEL_MONITOR as asked>, "registry": {"path", "digest",
