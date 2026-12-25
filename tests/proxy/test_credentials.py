@@ -5,7 +5,7 @@ import json
 import pytest
 from websockets.asyncio.server import serve
 
-from conftest import FakeBackend, agent, make_config, run_proxy_exit
+from conftest import agent, make_config, run_proxy_exit
 from test_proxy_integration import _raw_agent
 pytestmark = pytest.mark.slow  # GATE_TIER=pr: a slow, process-based file (scripts/gate_lib.sh, docs/TESTING_REALITY.md "CI tiers")
 
@@ -93,7 +93,6 @@ async def test_close_1008_before_any_frame_exits_3(tmp_path):
 
 
 async def test_http_403_handshake_refusal_exits_3(tmp_path):
-    from websockets.http11 import Response
 
     async def deny(connection, request):
         return connection.respond(403, "forbidden\n")

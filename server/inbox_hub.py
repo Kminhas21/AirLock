@@ -679,13 +679,6 @@ class InboxHub:
         self._outage_task = None
         await self.refresh_identity()
 
-    async def identity_idle(self) -> None:
-        """Test hook: wait until no identity re-check is running."""
-        for _ in range(2000):
-            if not self._identity_busy:
-                return
-            await asyncio.sleep(0.005)
-
     async def refresh_identity(self) -> None:
         """Reload the identity file (when it is file-backed) and re-check EVERY open identity-mode socket: an operator whose
         credential no longer resolves to the SAME principal (revoked, rotated, role / tenant / servers changed, JWT expired, file

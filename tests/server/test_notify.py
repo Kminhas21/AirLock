@@ -6,7 +6,6 @@ import socket
 
 import pytest
 
-import notify
 from notify import Channel, Notifier, build_message, validate_channel
 
 EV = {"tenant": "acme", "agent_id": "ci-bot", "server": "fs", "tool": "write_file", "call_id": "c1", "age_s": 61.7,

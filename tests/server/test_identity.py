@@ -6,7 +6,6 @@ import hmac as stdlib_hmac
 import json
 import logging
 import os
-import stat
 import threading
 import time
 

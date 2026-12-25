@@ -1,7 +1,5 @@
 """A call whose arguments exceed the hub's frame limit is denied LOCALLY with a clear reason; the link (and other pending calls) stay up."""
-import asyncio
 
-import pytest
 
 from sentinel_proxy import backend
 from sentinel_proxy.backend import BackendLink, TOO_LARGE

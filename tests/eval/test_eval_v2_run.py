@@ -1,7 +1,6 @@
 """run_eval_v2 end-to-end smoke on synthetic fixtures (stub embedder) + freezing/leak guards."""
 import copy
 import json
-from pathlib import Path
 
 import pytest
 

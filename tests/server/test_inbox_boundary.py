@@ -3,12 +3,11 @@ import json
 
 import pytest
 
-import inbox_hub
 import policy as policy_mod
 import proposal_monitor
 from inbox_hub import validate_boundary, validate_secrets_used
 from test_inbox_eventlog import FakeStore, Timeline, logged
-from test_inbox_hub import FakePeer, Rig, call, hello, settle, wait_for
+from test_inbox_hub import FakePeer, Rig, call, hello, wait_for
 
 GOOD = {"fs": {"lifecycle": "per_call", "layers": ["env", "rlimit", "no_new_privs", "netns", "landlock_fs"],
                "missing": [], "network": "none", "secrets": ["API_TOKEN", "DB_PASSWORD"]},

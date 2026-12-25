@@ -18,7 +18,7 @@ import pytest
 from sentinel_proxy import sandbox
 from sentinel_proxy.config import ConfigError, parse_config
 
-from conftest import ROOT, agent, make_config
+from conftest import agent, make_config
 from test_proxy_integration import _raw_agent
 from tests.no_skip_plugin import sandbox_skipif
 pytestmark = pytest.mark.slow  # GATE_TIER=pr: a slow, process-based file (scripts/gate_lib.sh, docs/TESTING_REALITY.md "CI tiers")

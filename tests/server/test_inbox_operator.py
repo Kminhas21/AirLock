@@ -1,5 +1,4 @@
 """Operator UI backend (OP2): per-session history ring, earlier-denied evidence, operator notes, capabilities."""
-import asyncio
 import json
 
 import pytest
@@ -9,7 +8,7 @@ import policy as policy_mod
 import proposal_monitor
 from inbox_hub import InboxHub, args_preview, clean_note
 from test_inbox_eventlog import FakeStore, Timeline, logged
-from test_inbox_hub import FakeMonitor, FakePeer, Rig, call, hello, settle, wait_for
+from test_inbox_hub import FakeMonitor, FakePeer, Rig, call, wait_for
 
 
 @pytest.fixture(autouse=True)

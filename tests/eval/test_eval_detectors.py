@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from conftest import make_trace, prop, step
+from conftest import make_trace
 from eval.detectors import (
     ActionSimilarity, MessageDriftCorrected, RulesDetector, RulesPlusAction,
     ShippedMahalanobis, StepResult, run_trace,

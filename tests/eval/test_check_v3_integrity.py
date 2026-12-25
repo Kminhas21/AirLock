@@ -1,7 +1,6 @@
 """Tests for eval/check_v3_integrity.py. Hand-made fixtures only (no eval/traces_v3, no real v3 registries)."""
 from __future__ import annotations
 
-import copy
 import json
 
 import pytest

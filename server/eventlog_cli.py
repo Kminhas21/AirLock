@@ -15,7 +15,6 @@ policy-test: policy errors; replay: no proposals), 2 unreadable file / bad argum
 """
 from __future__ import annotations
 
-import argparse
 import contextlib
 import dataclasses
 import datetime

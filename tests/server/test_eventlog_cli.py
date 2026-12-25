@@ -5,9 +5,7 @@ import sqlite3
 import subprocess
 import sys
 
-import pytest
 
-import eventlog as EL
 import eventlog_cli as C
 from eventlog import EventStore
 

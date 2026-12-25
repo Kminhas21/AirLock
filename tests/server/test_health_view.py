@@ -3,7 +3,6 @@ import pytest
 
 import health_view as hv
 import live_drift
-import proposal_monitor
 from main import app
 
 INFO = {"monitor": "registry_learned_e", "requested_monitor": "registry_learned_e", "embedder": "minilm",

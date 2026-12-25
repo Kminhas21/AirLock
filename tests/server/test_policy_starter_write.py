@@ -1,7 +1,6 @@
 """The starter policy's write rules (DECISIONS D32): `allow-write-docs` / `allow-edit-docs` overwrite an EXISTING documentation or data file, and
 `ask-sensitive-write-path` beats them for anything a tool, a shell, git or CI later runs or obeys. The kernel bounds a write to one inode; these rules
 decide which inodes are worth it. Everything else (creating, moving, source code, Desktop Commander, an extra argument) stays a card."""
-import json
 import os
 
 import pytest

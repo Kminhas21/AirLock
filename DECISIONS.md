@@ -16,7 +16,7 @@ before being accepted as a bug.
 - **Cycle**: trace -> propose -> implement -> `verify.sh` -> if red, trace the failure and repeat. Stop only on GREEN.
 - **Contract authority**: `frontend/src/types/contracts.ts`. The backend conforms to it (the UI renders those shapes);
   a test parses that file so a rename cannot drift silently. Canonical terminal event is `session_complete`;
-  `task_complete` remains accepted by the UI only as a legacy alias for the mock server.
+  `task_complete` remains accepted by the UI only as a legacy alias (the mock server that sent it is gone, D52).
 - Per-module reasoning lives in `docs/decisions/<module>.md`; module specs in `docs/modules/SPEC.md`.
 
 ## D1. Bug register (verified against code at baseline commit 350b7df)
@@ -1124,3 +1124,9 @@ Decision: when the operator approves a call the recording denied, the replay sen
 Not changed: denying a call the recording approved still plays on (the later steps do not depend on it as a claim about the operator). The live agent sends no message, so it shows no note.
 Rejected: recording a second branch (invented text and scores, or a model run to keep up to date); dropping only the alert (the agent would still say "blocked").
 Tests: tests/server/test_replay.py, vitest (routeEvent, SessionError, sessionStore), e2e/recorded-demo.spec.ts. Mutants RD1-RD3.
+
+## D52: cleanup: what was removed, and what only looks unused
+Removed: the terminal version of the demo agent (it approved every call by itself), the frontend's mock server (it predates the recorded demo) with its `ws` package, the second Plotly package,
+the Vite template's icons, `demo/scenarios/` (nothing read it), two unused CSS rules, a test hook and a constant nobody used, and unused imports in `server/`, `sentinel_proxy/` and `tests/`.
+Kept on purpose: everything in `eval/` (frozen research: the published numbers were made with exactly these files, and the per-reviewer and per-generator files are the evidence),
+and `docs/v3`, `docs/plans`, `docs/decisions` and the old changelogs (project history).

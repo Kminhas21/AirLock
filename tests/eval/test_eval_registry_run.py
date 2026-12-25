@@ -9,7 +9,6 @@ import pytest
 from conftest import synthetic_traces, write_traces
 from test_eval_registry_detectors import reg_dict, synth_registries
 from test_eval_v2_detectors import synth_v2
-from eval import detectors_v2 as D2
 from eval import metrics as M
 from eval import run_eval_registry as RR
 from eval import run_eval_v2 as R2

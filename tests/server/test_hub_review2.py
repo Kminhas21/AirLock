@@ -14,7 +14,7 @@ import eventlog_cli
 import inbox_hub
 import notify
 from inbox_hub import InboxHub, parse_frame
-from test_inbox_hub import ALERT, FakeMonitor, FakePeer, Rig, call, hello, settle, wait_for
+from test_inbox_hub import ALERT, FakeMonitor, FakePeer, Rig, call, hello, wait_for
 
 SERVER_DIR = os.path.dirname(os.path.abspath(EL.__file__))
 KEY = "hub-review2-key-0123456789"

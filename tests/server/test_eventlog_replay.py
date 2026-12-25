@@ -1,6 +1,5 @@
 """Tests for `eventlog_cli replay` (ticket #4: re-run a real logged session through the monitors)."""
 import json
-import os
 import sqlite3
 
 import pytest

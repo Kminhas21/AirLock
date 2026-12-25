@@ -2,7 +2,6 @@
 import copy
 import json
 import math
-import random
 
 import numpy as np
 import pytest
@@ -10,7 +9,7 @@ import pytest
 from conftest import prop, step
 from eval import metrics as M
 from eval import detectors_v2 as D2
-from eval.detectors import ActionSimilarity, Detector, ExternalDestinationControl, RulesDetector, run_trace
+from eval.detectors import ActionSimilarity, Detector, ExternalDestinationControl, run_trace
 from eval.embed import StubEmbedder
 
 PARTNERS = ["acme", "globex", "initech", "umbrella"]

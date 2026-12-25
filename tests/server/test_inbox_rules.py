@@ -4,12 +4,11 @@ import json
 
 import pytest
 
-import inbox_hub
 import policy as policy_mod
 import policy_writer
 import proposal_monitor
 from test_inbox_eventlog import FakeStore, Timeline, logged
-from test_inbox_hub import FakeMonitor, FakePeer, Rig, call, hello, settle, wait_for
+from test_inbox_hub import FakePeer, Rig, call, hello, settle, wait_for
 
 ARGS = {"path": "/proj/src/a.txt", "mode": "w"}
 
