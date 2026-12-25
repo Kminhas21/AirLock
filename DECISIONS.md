@@ -168,7 +168,7 @@ two independent extractions of the 68 routing notes (agree on 209/210 destinatio
 Caveats: registries were extracted from the same notes that define the labels (upper bound); v2 TEST is not fresh; 17 of 40 v2 dev traces have registry entries; extractors agree perfectly because the notes are explicit (same model family).
 
 ## D10. v3 fresh holdout with realistic registries (2026-11-04) — eval/SPEC_V3.md (+ Amendments 1-3), eval/results_v3/REPORT_V3.md
-Process: PRD + 9 tickets; every code ticket went implement -> spec-compliance review -> code-quality review -> fix -> re-check (docs/v3/reviews/); detectors D9b/D9c frozen from v1+v2 dev
+Process: PRD + 9 tickets; every code ticket went implement -> spec-compliance review -> code-quality review -> fix -> re-check (the review files were removed in D52; they are in Git history); detectors D9b/D9c frozen from v1+v2 dev
 (sha256 6864d477...), runner provenance guard passed; scored ONCE (60 traces, 30 with a violation; all test data).
 **Deviations, all recorded before scoring:** (1) two of five data generators were stopped by a safety classifier (relay-unlisted and stale-inventory families); NOT retried or reworded; v3 is 60 traces
 and cannot test stale/sparse inventories well; (2) the freeze commit came after label adjudication (fit was blind to v3 by construction and verified by provenance hashes); (3) strata defined mechanically.
@@ -182,7 +182,7 @@ and cannot test stale/sparse inventories well; (2) the freeze commit came after 
 - Oracle registry (perfect): D9b 86.7%; the two operator-authors agreed (identical v3 scores).
 Limits: synthetic one-model-family data; 30 violating traces; strata small (stale 2, missing 6); no multiplicity correction; labels deterministic given truth notes (kappa 1.0).
 
-## D11. Live v3 monitors (opt-in) and the banner-spoofing fix (2026-11-05) — docs/v3/reviews/T08-*.md
+## D11. Live v3 monitors (opt-in) and the banner-spoofing fix (2026-11-05)
 Added `SENTINEL_MONITOR=registry_learned_e` (frozen D9b) and `registry_learned_dropout` (D9c); default stays action_sim. They NEVER run without a valid registry
 (v3: 0% on-time without one): any failure (registry unset/invalid/empty, frozen file missing/corrupt/wrong schema, stub embedder) falls back loudly; `/health` shows requested vs active,
 registry digest, frozen model hash, `session_fallbacks`. Offline == live on all 60 v3 traces for both modes (120/120).
@@ -1129,4 +1129,5 @@ Tests: tests/server/test_replay.py, vitest (routeEvent, SessionError, sessionSto
 Removed: the terminal version of the demo agent (it approved every call by itself), the frontend's mock server (it predates the recorded demo) with its `ws` package, the second Plotly package,
 the Vite template's icons, `demo/scenarios/` (nothing read it), two unused CSS rules, a test hook and a constant nobody used, and unused imports in `server/`, `sentinel_proxy/` and `tests/`.
 Kept on purpose: everything in `eval/` (frozen research: the published numbers were made with exactly these files, and the per-reviewer and per-generator files are the evidence),
-and `docs/v3`, `docs/plans`, `docs/decisions` and the old changelogs (project history).
+and `docs/v3`, `docs/plans` and `docs/decisions`.
+Removed afterwards, at the owner's request: `PLANS.md`, `CHANGELOG.md`, `CHANGELOG_A.md`, `docs/v3/tickets/` and `docs/v3/reviews/` (25 files). To read them: `git show a218180:PLANS.md`.

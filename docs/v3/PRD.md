@@ -21,5 +21,5 @@ Real LLM traffic; a UI for editing registries; auto-discovering routes; changing
 4. Fresh data only: ALL v3 traces are test data. No tuning on v3, ever.
 5. Every implementation ticket goes through implement -> spec-compliance review -> code-quality review -> fix -> integration test.
 
-## Tickets (vertical slices; see docs/v3/tickets/)
+## Tickets (vertical slices)
 T01 D9b/D9c detectors frozen on v1+v2 dev | T02 v3 data generation x5 | T03 blind review x4 + adjudication | T04 operator registry authoring x2 (+ truth extractor) | T05 integrity and leakage checks | T06 v3 runner + verdict | T07 review packages | T08 integration + end-to-end (Playwright, full gate) | T09 final report and docs.
